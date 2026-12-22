@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import type { PendingInvite, Person } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { isLocal } from "./Share.tsx";
-import { Icon, Problem } from "./ui.tsx";
+import { Icon, LinkBox, Problem } from "./ui.tsx";
 
 const day = (t: number) => new Date(t).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
 
@@ -10,8 +10,6 @@ const day = (t: number) => new Date(t).toLocaleDateString("en-AU", { day: "numer
 export function People() {
   const [all, setAll] = useState<{ people: Person[]; invites: PendingInvite[] } | null>(null);
   const [note, setNote] = useState("");
-  const [link, setLink] = useState<string | null>(null);
-  const [copied, setCopied] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const read = () => api.people().then(setAll);
   const attempt = async (fn: () => Promise<unknown>) => {
@@ -36,29 +34,23 @@ export function People() {
               <button type="button" className="link" onClick={() => attempt(() => api.setActive(p.id, !p.active))}>{p.active ? "Turn off access" : "Turn on access"}</button></li>
           ))}
           {all?.invites.map((i) => (
-            <li key={`i${i.id}`} className="row"><span>{i.note || "Invite"}<small>Not used yet, ends {day(i.expiresAt)}</small></span>
-              <button type="button" className="link" onClick={() => attempt(async () => { await api.cancelInvite(i.id); setLink(null); })}>Cancel invite</button></li>
+            <li key={`i${i.id}`}><div className="row"><span>{i.note || "Invite"}<small>Not used yet, ends {day(i.expiresAt)}</small></span>
+              <button type="button" className="link" onClick={() => attempt(() => api.cancelInvite(i.id))}>Cancel invite</button></div>
+              {i.token ? <LinkBox label={`Invite link${i.note && ` for ${i.note}`}`} link={api.link(`#invite=${i.token}`)!} /> : <small>This link was made before links could be shown again. If you no longer have it, cancel it and create a new one.</small>}</li>
           ))}
         </ul>
       )}
+      {all?.invites.some((i) => i.token) && <small>Each link lets in one person, and is deleted when it ends.{isLocal(location.hostname) && " It only opens where this address does, so it won't work for people elsewhere until OpenMarks is online."}</small>}
       <form className="form" onSubmit={(e) => {
         e.preventDefault();
         void attempt(async () => {
-          const { token } = await api.invite(note);
-          setLink(`${location.origin}/#invite=${token}`);
-          setCopied(false);
+          await api.invite(note);
           setNote("");
         });
       }}>
         <label className="field"><span>Who is it for?</span><input value={note} onChange={(e) => setNote(e.target.value)} maxLength={100} placeholder="Name, for your own reference" autoComplete="off" /></label>
         <button className="btn"><Icon name="plus" />Create invite link</button>
       </form>
-      {link && (
-        <div className="form">
-          <label className="field"><span>Invite link</span><input readOnly value={link} onFocus={(e) => e.target.select()} /><small>Works once, for 7 days. It isn't shown again, so copy it now.{isLocal(location.hostname) && " It only opens where this address does, so it won't work for people elsewhere until OpenMarks is online."}</small></label>
-          <button type="button" className="btn primary" onClick={() => navigator.clipboard?.writeText(link).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy link"}</button>
-        </div>
-      )}
       <Problem text={problem} />
     </section>
   );

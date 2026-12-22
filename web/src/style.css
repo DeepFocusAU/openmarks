@@ -118,9 +118,13 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .kind { display: flex; align-items: center; gap: 9px; font-weight: 500; }
 .tag { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px dashed var(--muted); font-size: 14px; color: var(--muted); }
 .tag.yes { border: 1px solid var(--ok); color: var(--ok); }
-.position-row { display: flex; gap: 8px; }
+.position-row { display: flex; gap: 8px; container-type: inline-size; }
 .position-row .position { flex: 1; min-width: 0; }
 .position { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 8px; background: var(--sunk); font-size: 18px; text-align: left; }
+/* The position stays on one line, even beside a scroll bar. */
+.position-row .position { white-space: nowrap; }
+@container (max-width: 345px) { .position-row .position { font-size: 16px; } }
+@container (max-width: 312px) { .position-row .position small { display: none; } }
 .depth-line { display: flex; align-items: baseline; gap: 10px; }
 .depth-line strong { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
@@ -218,7 +222,8 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
 .people { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
 .people h3 { font-size: 16px; font-weight: 600; }
 .people small { color: var(--muted); }
-.people li { padding: 8px 0; justify-content: space-between; }
+.people li { padding: 8px 0; }
+.people li, .people li > .row { justify-content: space-between; }
 .people li + li { border-top: 1px solid var(--line); }
 .people li span { min-width: 0; overflow-wrap: anywhere; }
 .people li small { display: block; }

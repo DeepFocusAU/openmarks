@@ -94,6 +94,7 @@ export type GoogleOutcome = "connected" | "unconnected" | "uninvited" | "off" | 
 export interface Place { name: string; kind: string; near: string; lat: number; lng: number }
 export interface Me { username: string; admin?: boolean }
 export interface Person { id: number; username: string; email: string | null; admin: boolean; active: boolean; marks: number }
-export interface PendingInvite { id: number; note: string; expiresAt: number }
+/** The token is null for an invite made before links could be shown again. */
+export interface PendingInvite { id: number; note: string; expiresAt: number; token: string | null }
 /** A file attached to a mark. */
 export interface MarkDocument { id: number; name: string; mime: string; size: number }

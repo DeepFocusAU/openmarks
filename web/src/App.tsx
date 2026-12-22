@@ -2,7 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
 import { type Collection, type DepthSample, type GoogleOutcome, type Me, type LayerStatus, type Mark } from "../../shared/types.ts";
-import { api, setSignedOutHandler } from "./api.ts";
+import { api, ApiError, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
 import { Collections } from "./Collections.tsx";
@@ -40,12 +40,19 @@ let returned = (() => {
 })();
 
 /** An invite travels after the # so that it's never sent to, or logged by, any server on the way. */
-const invited = new URLSearchParams(location.hash.slice(1)).get("invite");
-if (invited) history.replaceState(null, "", location.pathname);
+const inviteIn = (hash: string) => new URLSearchParams(hash.slice(1)).get("invite");
+/** Kept for the tab, because reloading, going back or a failed trip to Google would otherwise lose it, and with it the only way in. */
+const INVITE = "openmarks.invite";
+const invited = inviteIn(location.hash) ?? sessionStorage.getItem(INVITE);
+if (invited) sessionStorage.setItem(INVITE, invited);
+function forgetInvite() {
+  sessionStorage.removeItem(INVITE);
+  if (inviteIn(location.hash)) history.replaceState(null, "", location.pathname);
+}
 
 /** A public link shows its one mark, whether or not the person has a login. */
 const viewing = publicToken(location.hash);
-addEventListener("hashchange", () => { if (viewing || publicToken(location.hash)) location.reload(); });
+addEventListener("hashchange", () => { if (viewing || publicToken(location.hash) || inviteIn(location.hash)) location.reload(); });
 
 export function App() {
   return viewing ? <PublicPage token={viewing} /> : <Private />;
@@ -54,7 +61,7 @@ export function App() {
 function Private() {
   const [user, setUser] = useState<Me | null | undefined>(undefined);
   const [invite, setInvite] = useState(invited);
-  const load = () => api.me().then(setUser, () => setUser(null));
+  const load = () => api.me().then((me) => { forgetInvite(); setUser(me); }, () => setUser(null));
   useEffect(() => {
     setSignedOutHandler(() => setUser(null));
     void load();
@@ -104,11 +111,18 @@ function Join({ token, onDone, onSignIn }: { token: string; onDone: () => void; 
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [state, setState] = useState<"checking" | "open" | "closed">("checking");
-  const [problem, setProblem] = useState<string | null>(null);
+  // Back from Google without a login. Whether the invite still works is checked again below.
+  const [problem, setProblem] = useState<string | null>(!returned || returned === "uninvited" ? null
+    : returned === "unconnected" ? "That Google account doesn't have a login here yet. Choose Join with Google to make one." : OUTCOMES[returned]);
   const [busy, setBusy] = useState(false);
   const [google, setGoogle] = useState(false);
   useEffect(() => {
-    api.checkInvite(token).then(() => setState("open"), (e: Error) => { setProblem(e.message); setState("closed"); });
+    api.checkInvite(token).then(() => setState("open"), (e: Error) => {
+      if (e instanceof ApiError && e.status === 404) forgetInvite();
+      setProblem(e.message);
+      setState("closed");
+    });
+    returned = null;
     api.loginOptions().then((o) => setGoogle(o.google), () => {});
   }, [token]);
   return (
