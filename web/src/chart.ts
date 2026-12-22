@@ -199,7 +199,7 @@ export class Chart {
   private addDepth(status: LayerStatus, above: string | undefined) {
     const { map } = this;
     const { maxzoom } = status, url = `${location.origin}/tiles/depth/{z}/{x}/{y}.webp?v=${status.version}`;
-    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, worker: true, cacheSize: 120, id: `depth-${status.version}` });
+    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, worker: true, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
     this.dem.setupMaplibre(maplibregl as never);
     const source: RasterDEMSourceSpecification = { type: "raster-dem", encoding: "terrarium", tileSize: 512, maxzoom, tiles: [url] };
     // Colours, shading and 3D sample tiles differently, so each needs its own copy of the source.

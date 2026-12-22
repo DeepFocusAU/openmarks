@@ -142,7 +142,7 @@ test("an opened invite is remembered when the page doesn't send it", async () =>
     };
   };
   const [first, second] = [await invite(), await invite()];
-  const opened = await app.inject({ method: "POST", url: "/api/invite", headers, payload: { token: first } });
+  const opened = await app.inject({ method: "POST", url: "/api/invite", headers, payload: { token: `${first}.&from=chat` } });
   const cookie = opened.cookies.find((c) => c.name === "openmarks_invite")!;
   expect(cookie).toMatchObject({ value: first, httpOnly: true, sameSite: "Lax", path: "/api/google" });
   expect((await app.inject({ method: "POST", url: "/api/invite", headers, payload: { token: "guess" } })).cookies).toEqual([]);

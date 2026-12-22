@@ -8,10 +8,13 @@ import { HttpError, type Store } from "./db.ts";
 export const INVITE_DAYS = 7;
 const NO_INVITE = "This invite link has been used, cancelled or has expired. Ask for a new one.";
 
+/** Chat apps can add to the end of a link, such as a full stop or their own tracking, so only a token's own 43 characters count. */
+const ownToken = (given: string) => given.slice(0, 43);
+
 export function inviteStore(store: Store) {
   const { db } = store;
   const open = (token: unknown) =>
-    typeof token === "string" ? (db.prepare("SELECT id FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?").get(hashToken(token), Date.now()) as { id: number } | undefined) : undefined;
+    typeof token === "string" ? (db.prepare("SELECT id FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?").get(hashToken(ownToken(token)), Date.now()) as { id: number } | undefined) : undefined;
   const dropExpired = () => db.prepare("DELETE FROM invites WHERE used_by IS NULL AND expires_at <= ?").run(Date.now());
   dropExpired();
   return {
@@ -59,7 +62,7 @@ export function addPeopleRoutes(app: FastifyInstance, h: Helpers) {
   app.post("/api/invite", async (req, reply) => {
     const token = (req.body as { token?: unknown } | null)?.token;
     if (typeof token !== "string" || !invites.open(token)) throw new HttpError(404, NO_INVITE);
-    h.keepInvite(reply, token);
+    h.keepInvite(reply, ownToken(token));
     return { ok: true };
   });
   app.post("/api/join", async (req, reply) => {
