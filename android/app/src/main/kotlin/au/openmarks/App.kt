@@ -50,7 +50,7 @@ class Files(private val root: File, private val site: Site) {
         if (r.status != 200) return null
         // Written beside and then moved, so that a half-written file is never used.
         val to = file(kind, id)
-        val part = File.createTempFile("in", null, root)
+        val part = File.createTempFile("incoming", null, root)
         part.writeBytes(r.body)
         check(part.renameTo(to))
         return to

@@ -85,7 +85,7 @@ export async function signIn(server: string, username: string, password: string)
   const r = await native<{ status: number; error: string | null; account: Account | null }>("signIn", { server, username, password });
   if (!r.account) {
     if (r.status === 0) throw new ApiError(0, `Can't reach OpenMarks at ${server}. Check the address, that OpenMarks is running, and that this phone is on the same Wi-Fi.`);
-    throw new ApiError(r.status, r.error ?? "That address isn't an OpenMarks website, or it needs an update first.");
+    throw new ApiError(r.status, r.error ?? (r.status === 401 ? "That username and password don't match." : "That address isn't an OpenMarks website, or it needs an update first."));
   }
   account = r.account;
   await library.sync();
