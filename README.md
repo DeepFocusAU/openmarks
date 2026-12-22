@@ -1,0 +1,66 @@
+# OpenMarks
+
+A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and spearing spots in collections, over real seabed depths, and export them to GPX or Google Earth. It runs in a browser on a computer, tablet or phone, behind a username and password.
+
+**Not for navigation.** OpenMarks is for planning and record keeping. It has no live position, tides or routing, and its depths come from surveys of different ages.
+
+## What it does
+
+- **Marks:** name, type, position, description, origin, confirmed or not, photos, created and modified dates. A mark can be in several collections.
+- **Chart:** depth colours in three palettes, over all depths, those on screen, or a range you choose. Contours at three densities, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode.
+- **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
+- **Your own surveys:** load GeoTIFF depth grids, or images such as aerial photos and scanned charts, singly or in a ZIP. Where surveys overlap, the finest wins.
+- **Import and export:** GPX, KML and KMZ, with photos in KMZ.
+
+## Try it on Windows
+
+`windows/package.sh <output folder> [data folder]` makes a folder that runs on 64-bit Windows 10 or 11 with nothing else installed. Double-click **Start OpenMarks** in it, choose a password, and the chart opens in your browser.
+
+To use it from a phone on the same Wi-Fi, use **Start for phone and tablet** instead and open the address it shows. That connection isn't encrypted, so only do this on a network you trust.
+
+## Run from source
+
+Needs Node.js 22.18 or newer.
+
+```sh
+npm install
+npm run build
+npm run user -- add yourname
+INSECURE_COOKIES=1 npm start
+```
+
+Then open http://localhost:8080. For development, run `npm run dev:server` and `npm run dev` side by side.
+
+## Host it
+
+Point a domain at a server with Docker, then:
+
+```sh
+echo "DOMAIN=marks.example.com" > .env
+docker compose up -d --build
+docker compose exec app node server/cli.ts add yourname
+```
+
+Caddy gets the HTTPS certificate. Everything you create is in `data/`. A copy of the marks and photos is saved to `data/backups/` at each start and daily, and the last 14 are kept. Copy that folder to another machine too, because a backup on the same disk won't survive losing it.
+
+| Setting | Meaning | Default |
+|---|---|---|
+| `DATA_DIR` | Where marks, photos and depth files are kept | `data` |
+| `HOST`, `PORT` | Address to listen on | `127.0.0.1`, `8080` |
+| `TRUST_PROXY=1` | Set behind a reverse proxy, so sign-in limits see real addresses | off |
+| `INSECURE_COOKIES=1` | Allows signing in over plain HTTP. Only for trying it locally | off |
+
+## Depth data
+
+No depth data is included. Add it in the app from **Chart layers > Add GeoTIFF**. Free sources for Australia, both CC BY 4.0:
+
+- [NSW bathymetry from multibeam and marine lidar](https://datasets.seed.nsw.gov.au/dataset/nsw-bathymetry-sourced-from-multibeam-and-marine-lidar-surveys), 5 m. It comes as an ArcGIS grid, so convert it first with `gdal_translate -co TILED=YES -co COMPRESS=DEFLATE -a_srs EPSG:7856 ml_mb_dem0 nsw.tif`.
+- AusBathyTopo 250 m, from Geoscience Australia.
+
+Very large files convert faster with `pipeline/build_depth.py`, which needs Python and rasterio.
+
+## Tests
+
+`npm test` covers the server, file formats and depth conversion. `python3 -m pytest pipeline` covers the Python converter.
+
+MIT licence.

@@ -325,8 +325,8 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
 
   if (existsSync(opts.webDir)) {
     app.register(fastifyStatic, {
-      root: opts.webDir,
-      setHeaders: (res, path) => res.header("cache-control", path.includes("/assets/") ? "public, max-age=31536000, immutable" : "no-cache"),
+      root: opts.webDir, preCompressed: true,
+      setHeaders: (res, path) => res.header("cache-control", /[\\/]assets[\\/]/.test(path) ? "public, max-age=31536000, immutable" : "no-cache"),
     });
   }
   return app;

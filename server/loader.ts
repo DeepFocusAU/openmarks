@@ -56,6 +56,7 @@ export class Loader {
     this.work = work;
     // Anything here was left by a conversion that was interrupted.
     if (existsSync(work)) for (const f of readdirSync(work)) rmSync(join(work, f), { recursive: true, force: true });
+    for (const f of readdirSync(layers.dir)) if (/\.mbtiles\.(partial|blocks)$/.test(f)) rmSync(join(layers.dir, f), { force: true });
   }
 
   async receive(body: Readable, opts: LoadOptions): Promise<LayerJob> {

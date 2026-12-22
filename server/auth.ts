@@ -14,7 +14,8 @@ export async function hashPassword(password: string): Promise<string> {
 
 export async function verifyPassword(password: string, stored: string): Promise<boolean> {
   const [, N, r, p, salt, key] = stored.split("$");
-  const want = Buffer.from(key!, "base64");
+  if (!key) return false;
+  const want = Buffer.from(key, "base64");
   const got = await derive(password, Buffer.from(salt!, "base64"), { N: Number(N), r: Number(r), p: Number(p), maxmem: COST.maxmem });
   return timingSafeEqual(got, want);
 }

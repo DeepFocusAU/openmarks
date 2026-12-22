@@ -23,6 +23,7 @@ export function MarkDetail({ mark, collections, sources, coords, onBack, onEdit,
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
+  const [removing, setRemoving] = useState(false);
   const [photo, setPhoto] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
@@ -102,12 +103,21 @@ export function MarkDetail({ mark, collections, sources, coords, onBack, onEdit,
         )}
       </footer>
       {photo !== null && (
-        <dialog ref={viewer} className="viewer" aria-label={`Photo of ${mark.name}`} onClose={() => setPhoto(null)} onClick={(e) => e.target === viewer.current && viewer.current!.close()}>
+        <dialog ref={viewer} className="viewer" aria-label={`Photo of ${mark.name}`} onClose={() => { setPhoto(null); setRemoving(false); }} onClick={(e) => e.target === viewer.current && viewer.current!.close()}>
           <img src={`/api/photos/${photo}`} alt={mark.name} />
           <div className="viewer-bar">
-            {mark.photoIds.length > 1 && <button type="button" className="btn" onClick={() => setPhoto(mark.photoIds[(mark.photoIds.indexOf(photo) + 1) % mark.photoIds.length]!)}>Next photo</button>}
-            <button type="button" className="btn" onClick={() => attempt("Removing…", async () => { await api.deletePhoto(photo); viewer.current?.close(); await onChanged(); })}>Remove photo</button>
-            <button type="button" className="btn primary" onClick={() => viewer.current!.close()}>Close</button>
+            {removing ? (
+              <>
+                <button type="button" className="btn" autoFocus onClick={() => setRemoving(false)}>Keep it</button>
+                <button type="button" className="btn danger" onClick={() => attempt("Removing…", async () => { await api.deletePhoto(photo); viewer.current?.close(); await onChanged(); })}>Delete photo for good</button>
+              </>
+            ) : (
+              <>
+                <button type="button" className="btn primary" autoFocus onClick={() => viewer.current!.close()}>Close</button>
+                {mark.photoIds.length > 1 && <button type="button" className="btn" onClick={() => setPhoto(mark.photoIds[(mark.photoIds.indexOf(photo) + 1) % mark.photoIds.length]!)}>Next photo</button>}
+                <button type="button" className="btn" onClick={() => setRemoving(true)}>Remove photo</button>
+              </>
+            )}
           </div>
         </dialog>
       )}
