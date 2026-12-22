@@ -30,10 +30,11 @@ final class Google
         [$state, $verifier, $nonce, $browser] = [newToken(), newToken(), newToken(), newToken()];
         $this->scratch->remember($state, compact('verifier', 'nonce', 'browser', 'linkTo', 'invite'), 600_000);
         return ['browser' => $browser, 'url' => 'https://accounts.google.com/o/oauth2/v2/auth?' . http_build_query([
-            'client_id' => $this->clientId, 'redirect_uri' => $this->origin . self::CALLBACK, 'response_type' => 'code', 'scope' => 'openid email', 'state' => $state, 'nonce' => $nonce,
+            'client_id' => $this->clientId, 'redirect_uri' => $this->origin . self::CALLBACK, 'scope' => 'openid email', 'state' => $state, 'nonce' => $nonce,
             'code_challenge' => base64url(hash('sha256', $verifier, true)), 'code_challenge_method' => 'S256', 'prompt' => 'select_account',
-            // Google's answer includes its own web address. Many web hosts' firewalls refuse that in a query, so it comes back after the # instead.
-            'response_mode' => 'fragment',
+            // Google's answer includes its own web address. Many web hosts' firewalls refuse that in a query, so it has to come back after the # instead.
+            // For a code alone Google ignores response_mode=fragment, but with an id_token it always does it. That token is dropped by the page, unused.
+            'response_type' => 'code id_token',
         ])];
     }
 
