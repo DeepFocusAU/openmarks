@@ -71,7 +71,7 @@ describe("staying signed in", () => {
     const { token } = await deviceLogin();
     const call = (method: Method, url: string, payload?: object) => app.inject({ method, url, payload, headers: { ...headers, authorization: `Bearer ${token}` } });
     store.db.prepare("UPDATE devices SET created_at = '2001-01-01T00:00:00.000Z', seen_at = '2001-01-01T00:00:00.000Z'").run();
-    expect((await call("GET", "/api/me")).json()).toEqual({ username: "damo" });
+    expect((await call("GET", "/api/me")).json()).toMatchObject({ username: "damo" });
     expect(JSON.stringify(store.db.prepare("SELECT * FROM devices").all())).not.toContain(token);
     for (const [method, url] of [["POST", "/api/password"], ["GET", "/api/google"], ["POST", "/api/google/connect"], ["DELETE", "/api/google"], ["GET", "/api/devices"], ["DELETE", "/api/devices/1"], ["POST", "/%61pi/password"]] as const)
       expect((await call(method, url, {})).statusCode).toBe(403);

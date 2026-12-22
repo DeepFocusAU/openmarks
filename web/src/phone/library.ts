@@ -131,7 +131,7 @@ export class Library {
     const settle = (ids: number[]) => (ids.length || home === undefined ? ids : [home]);
     for (const o of this.s.ops) {
       const m = "id" in o ? marks.get(o.op === "addPhoto" ? o.mark : o.id) : undefined;
-      if (o.op === "addMark") marks.set(o.id, { ...o.input, collectionIds: settle(o.input.collectionIds), id: o.id, photoIds: [], createdAt: o.at, updatedAt: o.at });
+      if (o.op === "addMark") marks.set(o.id, { ...o.input, collectionIds: settle(o.input.collectionIds), id: o.id, photoIds: [], documents: [], createdAt: o.at, updatedAt: o.at });
       else if (o.op === "editMark" && m) marks.set(o.id, { ...m, ...o.set, collectionIds: settle(this.moved(m.collectionIds, o)), updatedAt: o.at });
       else if (o.op === "deleteMark") marks.delete(o.id);
       else if (o.op === "addCollection") collections = [...collections, { id: o.id, name: o.name, description: o.description, isDefault: false }];

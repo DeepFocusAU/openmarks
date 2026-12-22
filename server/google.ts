@@ -35,7 +35,7 @@ export class GoogleError extends Error {
   }
 }
 
-interface Pending { verifier: string; nonce: string; browser: string; linkTo: number | null; expires: number }
+interface Pending { verifier: string; nonce: string; browser: string; linkTo: number | null; invite: string | null; expires: number }
 
 /** Signs people in with Google, using the authorization code flow with PKCE. */
 export class Google {
@@ -47,11 +47,11 @@ export class Google {
     this.fetch = fetcher;
   }
 
-  /** `linkTo` is the signed-in user who is connecting their Google account, or null for a sign-in. */
-  start(linkTo: number | null): { url: string; browser: string } {
+  /** `linkTo` is the signed-in user who is connecting their Google account, or null for a sign-in. `invite` lets a new person join. */
+  start(linkTo: number | null, invite: string | null = null): { url: string; browser: string } {
     const now = Date.now();
     for (const [k, p] of this.pending) if (p.expires < now || this.pending.size > 500) this.pending.delete(k);
-    const state = newToken(), p: Pending = { verifier: newToken(), nonce: newToken(), browser: newToken(), linkTo, expires: now + LIFETIME };
+    const state = newToken(), p: Pending = { verifier: newToken(), nonce: newToken(), browser: newToken(), linkTo, invite, expires: now + LIFETIME };
     this.pending.set(state, p);
     const q = new URLSearchParams({
       client_id: this.config.clientId, redirect_uri: this.config.origin + CALLBACK, response_type: "code", scope: "openid email", state, nonce: p.nonce,
@@ -61,7 +61,7 @@ export class Google {
   }
 
   /** `browser` is the cookie set at the start, which proves the same browser is finishing. */
-  async finish(state: string, code: string, browser: string | undefined): Promise<{ sub: string; email: string; linkTo: number | null }> {
+  async finish(state: string, code: string, browser: string | undefined): Promise<{ sub: string; email: string; verified: boolean; linkTo: number | null; invite: string | null }> {
     const p = this.pending.get(state);
     this.pending.delete(state);
     if (!p || p.expires < Date.now() || p.browser !== browser) throw new GoogleError("expired");
@@ -82,6 +82,6 @@ export class Google {
     const issued = c.iss === "https://accounts.google.com" || c.iss === "accounts.google.com";
     if (!issued || c.aud !== this.config.clientId || c.nonce !== p.nonce || typeof c.sub !== "string" || !c.sub || typeof c.exp !== "number" || c.exp * 1000 < Date.now())
       throw new GoogleError("failed");
-    return { sub: c.sub, email: typeof c.email === "string" ? c.email : "", linkTo: p.linkTo };
+    return { sub: c.sub, email: typeof c.email === "string" ? c.email : "", verified: c.email_verified === true, linkTo: p.linkTo, invite: p.invite };
   }
 }

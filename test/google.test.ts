@@ -27,7 +27,7 @@ beforeEach(() => {
   store.createUser("damo", hash);
   store.createUser("guest", hash);
   const layers = new Layers(mkdtempSync(join(tmpdir(), "depth-")));
-  app = buildApp({ store, layers, loader: new Loader(layers, mkdtempSync(join(tmpdir(), "work-"))), webDir: "/nonexistent", secureCookies: false, google: google() });
+  app = buildApp({ store, layers, loader: new Loader(layers, mkdtempSync(join(tmpdir(), "work-"))), webDir: "/nonexistent", secureCookies: false, google: google(), adminEmail: "owner@example.com" });
   answer = { status: 200 };
 });
 
@@ -36,8 +36,8 @@ const session = async (username: string) => {
   return { openmarks_session: r.cookies[0]!.value };
 };
 /** Goes to Google and back. `change` alters what Google says, and `cookies` what the browser sends on return. */
-async function trip(as?: Record<string, string>, change: Record<string, unknown> = {}, cookies?: Record<string, string>) {
-  const r = await app.inject({ method: "POST", url: as ? "/api/google/connect" : "/api/google/start", headers, cookies: as, payload: { current: PASSWORD } });
+async function trip(as?: Record<string, string>, change: Record<string, unknown> = {}, cookies?: Record<string, string>, invite?: string) {
+  const r = await app.inject({ method: "POST", url: as ? "/api/google/connect" : "/api/google/start", headers, cookies: as, payload: { current: PASSWORD, invite } });
   expect(r.statusCode).toBe(200);
   const q = new URL(r.json().url).searchParams;
   claims = { iss: "https://accounts.google.com", aud: "me", sub: "g-1", email: "damo@example.com", exp: Date.now() / 1000 + 600, nonce: q.get("nonce"), ...change };
@@ -50,11 +50,11 @@ test("a connected Google account signs in, and the password still works", async 
   const me = await session("damo");
   const linked = await trip(me);
   expect(linked.to).toBe("/?google=connected");
-  expect((await app.inject({ url: "/api/google", headers, cookies: me })).json()).toEqual({ available: true, email: "damo@example.com" });
+  expect((await app.inject({ url: "/api/google", headers, cookies: me })).json()).toEqual({ available: true, email: "damo@example.com", password: true });
   const r = await trip();
   expect(r.to).toBe("/");
   expect(r.session).toMatchObject({ httpOnly: true, sameSite: "Strict" });
-  expect((await app.inject({ url: "/api/me", headers, cookies: { openmarks_session: r.session!.value } })).json()).toEqual({ username: "damo" });
+  expect((await app.inject({ url: "/api/me", headers, cookies: { openmarks_session: r.session!.value } })).json()).toMatchObject({ username: "damo" });
   expect(createHash("sha256").update(asked.get("code_verifier")!).digest("base64url")).toBe(r.q.get("code_challenge"));
   await session("damo");
 });
@@ -118,4 +118,33 @@ test("a library made before Google sign-in keeps its logins", () => {
     expect(s.googleEmail(1)).toBeNull();
     s.db.close();
   }
+});
+
+const owner = { sub: "own", email: "Owner@example.com", email_verified: true };
+test("the owner's Google address opens the admin login, once", async () => {
+  expect((await trip(undefined, { ...owner, email_verified: false })).to).toBe("/?google=unconnected");
+  const r = await trip(undefined, owner);
+  expect((await app.inject({ url: "/api/me", headers, cookies: { openmarks_session: r.session!.value } })).json()).toEqual({ username: "damo", admin: true });
+  // Someone who later gets hold of the address, under another Google account, isn't let in.
+  expect((await trip(undefined, { ...owner, sub: "someone else" })).to).toBe("/?google=unconnected");
+  expect((await trip(undefined, owner)).to).toBe("/");
+  expect(store.listUsers()).toHaveLength(2);
+});
+test("an invite lets one person join with Google", async () => {
+  const me = await session("damo");
+  const { token } = (await app.inject({ method: "POST", url: "/api/invites", headers, cookies: me, payload: { note: "Sam" } })).json();
+  const sam = { sub: "sam", email: "guest@example.com" };
+  const r = await trip(undefined, sam, undefined, token);
+  const as = { openmarks_session: r.session!.value };
+  expect((await app.inject({ url: "/api/me", headers, cookies: as })).json()).toEqual({ username: "guest2", admin: false });
+  expect((await trip(undefined, { sub: "x" }, undefined, token)).to).toBe("/?google=uninvited");
+  // With no password yet, dropping Google would lock them out.
+  expect((await app.inject({ method: "DELETE", url: "/api/google", headers, cookies: as })).statusCode).toBe(400);
+  expect((await app.inject({ method: "POST", url: "/api/login", headers, payload: { username: "guest2", password: "" } })).statusCode).toBe(401);
+  expect((await app.inject({ method: "POST", url: "/api/password", headers, cookies: as, payload: { next: "a new long password" } })).statusCode).toBe(200);
+  expect((await app.inject({ method: "DELETE", url: "/api/google", headers, cookies: as })).statusCode).toBe(200);
+  const id = store.findUser("guest2")!.id;
+  store.connectGoogle(id, "sam", "guest@example.com");
+  store.setActive(id, false);
+  expect((await trip(undefined, sam)).to).toBe("/?google=off");
 });

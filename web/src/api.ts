@@ -1,4 +1,4 @@
-import type { Collection, DepthSample, Device, ExportFormat, ImportResult, LayerStatus, Mark, MarkInput, MarkType, Place } from "../../shared/types.ts";
+import type { Collection, DepthSample, Device, ExportFormat, ImportResult, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -54,15 +54,21 @@ export interface LayerOptions {
 }
 
 export const api = {
-  me: () => json<{ username: string }>("GET", "/api/me"),
+  me: () => json<Me>("GET", "/api/me"),
   login: (username: string, password: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
   places: (q: string, near: [number, number] | null, signal: AbortSignal) =>
     json<Place[]>("GET", `/api/places?${new URLSearchParams({ q, ...(near && { lng: String(near[0]), lat: String(near[1]) }) })}`, undefined, signal),
   loginOptions: () => json<{ google: boolean }>("GET", "/api/login-options"),
   /** Leaves the page for Google. */
-  googleSignIn: async () => location.assign((await json<{ url: string }>("POST", "/api/google/start", {})).url),
+  googleSignIn: async (invite?: string) => location.assign((await json<{ url: string }>("POST", "/api/google/start", { invite })).url),
+  checkInvite: (token: string) => json("POST", "/api/invite", { token }),
+  join: (token: string, username: string, password: string) => json<{ username: string }>("POST", "/api/join", { token, username, password }),
+  people: () => json<{ people: Person[]; invites: PendingInvite[] }>("GET", "/api/people"),
+  setActive: (id: number, active: boolean) => json("PUT", `/api/people/${id}`, { active }),
+  invite: (note: string) => json<{ token: string; expiresAt: number }>("POST", "/api/invites", { note }),
+  cancelInvite: (id: number) => json("DELETE", `/api/invites/${id}`),
   googleConnect: async (current: string) => location.assign((await json<{ url: string }>("POST", "/api/google/connect", { current })).url),
-  google: () => json<{ available: boolean; email: string | null }>("GET", "/api/google"),
+  google: () => json<{ available: boolean; email: string | null; password: boolean }>("GET", "/api/google"),
   devices: () => json<Device[]>("GET", "/api/devices"),
   removeDevice: (id: number) => json("DELETE", `/api/devices/${id}`),
   googleDisconnect: () => json("DELETE", "/api/google"),
@@ -77,6 +83,10 @@ export const api = {
     json<{ id?: number }>(id ? "PUT" : "POST", id ? `/api/collections/${id}` : "/api/collections", { name, description }),
   deleteCollection: (id: number) => json("DELETE", `/api/collections/${id}`),
   addPhoto: (markId: number, file: Blob) => json<{ id: number }>("POST", `/api/marks/${markId}/photos`, file),
+  addDocument: (markId: number, file: File) => json<MarkDocument>("POST", `/api/marks/${markId}/documents?name=${encodeURIComponent(file.name)}`, file),
+  deleteDocument: (id: number) => json("DELETE", `/api/documents/${id}`),
+  /** Shows a PDF, picture or text file in a new tab, and saves anything else. */
+  openDocument: async (d: MarkDocument) => void window.open(`/api/documents/${d.id}`, "_blank", "noopener"),
   deletePhoto: (id: number) => json("DELETE", `/api/photos/${id}`),
   import: (file: Blob, o: ImportOptions) => {
     const q = new URLSearchParams({ type: o.type, origin: o.origin, confirmed: o.confirmed ? "1" : "0" });

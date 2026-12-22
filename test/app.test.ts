@@ -44,7 +44,7 @@ describe("sign-in", () => {
     const r = await app.inject({ method: "POST", url: "/api/login", headers: { "x-openmarks": "1" }, payload: { username: "DAMO", password: PASSWORD } });
     expect(r.cookies[0]).toMatchObject({ httpOnly: true, secure: true, sameSite: "Strict" });
     const call = await client("damo");
-    expect((await call("GET", "/api/me")).json()).toEqual({ username: "damo" });
+    expect((await call("GET", "/api/me")).json()).toMatchObject({ username: "damo" });
     await call("POST", "/api/logout");
     expect((await call("GET", "/api/me")).statusCode).toBe(401);
   });
@@ -174,5 +174,79 @@ describe("depth", () => {
     const g = decodeTerrarium(data, info.channels);
     expect([g[50], g[300]]).toEqual([-24.75, -5000]);
     expect(project(0, 0, 0)).toEqual([256, 256]);
+  });
+});
+
+describe("people", () => {
+  const post = (url: string, payload: object) => app.inject({ method: "POST", url, headers: { "x-openmarks": "1" }, payload });
+  const next = "another long password";
+  test("nobody can join without a good invite", async () => {
+    for (const token of [undefined, "", "guess", 5, null]) {
+      expect((await post("/api/invite", { token })).statusCode).toBe(404);
+      expect((await post("/api/join", { token, username: "sam", password: next })).statusCode).toBe(404);
+    }
+    const n = store.listUsers().length, call = await client("damo");
+    const { token } = (await call("POST", "/api/invites", { note: "Old" })).json();
+    store.db.prepare("UPDATE invites SET expires_at = 1").run();
+    expect((await post("/api/join", { token, username: "sam", password: next })).statusCode).toBe(404);
+    const second = (await call("POST", "/api/invites", { note: "Oops" })).json();
+    const [invite] = (await call("GET", "/api/people")).json().invites;
+    expect(invite.note).toBe("Oops");
+    await call("DELETE", `/api/invites/${invite.id}`);
+    expect((await post("/api/join", { token: second.token, username: "sam", password: next })).statusCode).toBe(404);
+    expect(store.listUsers()).toHaveLength(n);
+  });
+  test("an invite makes one login, with its own marks, and access can be turned off", async () => {
+    const call = await client("damo");
+    await call("POST", "/api/marks", input);
+    const { token } = (await call("POST", "/api/invites", { note: "Sam" })).json();
+    expect((await post("/api/invite", { token })).statusCode).toBe(200);
+    expect((await post("/api/join", { token, username: "DAMO", password: next })).statusCode).toBe(409);
+    expect((await post("/api/join", { token, username: "sam", password: "short" })).statusCode).toBe(400);
+    const both = await Promise.all(["sam", "eve"].map((username) => post("/api/join", { token, username, password: next })));
+    expect(both.map((r) => r.statusCode).sort()).toEqual([200, 404]);
+    const joined = both.find((r) => r.statusCode === 200)!, name = joined.json().username as string;
+    const cookies = { openmarks_session: joined.cookies[0]!.value };
+    const as = (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object) => app.inject({ method, url, cookies, headers: { "x-openmarks": "1" }, payload });
+    expect((await as("GET", "/api/me")).json()).toEqual({ username: name, admin: false });
+    expect((await as("GET", "/api/marks")).json()).toEqual([]);
+    for (const [m, u] of [["GET", "/api/people"], ["POST", "/api/invites"], ["DELETE", "/api/invites/1"], ["PUT", "/api/people/1"], ["DELETE", "/api/layers/x"]] as const)
+      expect((await as(m, u, m === "GET" ? undefined : {})).statusCode, u).toBe(403);
+    const { people } = (await call("GET", "/api/people")).json();
+    const [me, them] = [people.find((p: { admin: boolean }) => p.admin), people.find((p: { username: string }) => p.username === name)];
+    expect((await call("PUT", `/api/people/${me.id}`, { active: false })).statusCode).toBe(400);
+    expect((await call("PUT", `/api/people/${them.id}`, { active: false })).statusCode).toBe(200);
+    expect((await as("GET", "/api/me")).statusCode).toBe(401);
+    expect((await post("/api/login", { username: name, password: next })).statusCode).toBe(403);
+    await call("PUT", `/api/people/${them.id}`, { active: true });
+    expect((await post("/api/login", { username: name, password: next })).statusCode).toBe(200);
+  });
+});
+
+describe("documents", () => {
+  test("are kept with their mark, and only its owner can reach them", async () => {
+    const call = await client("damo"), mark = (await call("POST", "/api/marks", input)).json() as Mark, bytes = Buffer.from("%PDF-1.7 test");
+    const add = (name: string, body: Buffer = bytes) => call("POST", `/api/marks/${mark.id}/documents?name=${encodeURIComponent(name)}`, body);
+    const doc = (await add("C:\\survey\\Dive \u201cplan\u201d (1)\u202e.PDF")).json();
+    expect(doc).toEqual({ id: 1, name: "Dive \u201cplan\u201d (1).pdf", mime: "application/pdf", size: bytes.length });
+    expect(((await call("GET", "/api/marks")).json() as Mark[]).find((m) => m.id === mark.id)!.documents).toEqual([doc]);
+    const got = await call("GET", `/api/documents/${doc.id}`);
+    expect(got.rawPayload.equals(bytes)).toBe(true);
+    expect(got.headers).toMatchObject({ "content-type": "application/pdf", "x-content-type-options": "nosniff" });
+    expect(got.headers["content-disposition"]).toBe("inline; filename*=UTF-8''Dive%20%E2%80%9Cplan%E2%80%9D%20%281%29.pdf");
+    for (const bad of ["page.html", "x.svg", "run.exe", "noending", ".pdf", "", "a.constructor", "a.pdf.html"]) expect((await add(bad)).statusCode, bad).toBe(400);
+    expect((await add("empty.pdf", Buffer.alloc(0))).statusCode).toBe(400);
+    expect((await add("big.pdf", Buffer.alloc((25 << 20) + 1))).statusCode).toBe(413);
+    const word = (await add("log.docx")).json();
+    expect((await call("GET", `/api/documents/${word.id}`)).headers["content-disposition"]).toMatch(/^attachment/);
+    const other = await client("other");
+    expect((await other("GET", `/api/documents/${doc.id}`)).statusCode).toBe(404);
+    expect((await other("DELETE", `/api/documents/${doc.id}`)).statusCode).toBe(404);
+    expect((await other("POST", `/api/marks/${mark.id}/documents?name=a.pdf`, bytes)).statusCode).toBe(404);
+    expect((await call("DELETE", `/api/documents/${word.id}`)).statusCode).toBe(200);
+    // A deleted document's number isn't given to the next one.
+    expect((await add("next.txt")).json().id).toBe(word.id + 1);
+    await call("DELETE", `/api/marks/${mark.id}`);
+    expect((await call("GET", `/api/documents/${doc.id}`)).statusCode).toBe(404);
   });
 });

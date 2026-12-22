@@ -20,8 +20,8 @@ export function deviceStore(store: Store) {
     },
     /** Doesn't expire. It ends when the person removes the device, signs out on it or changes their password. */
     find(token: string) {
-      const row = db.prepare("SELECT d.id AS device, d.seen_at AS seen, u.id, u.username FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ?")
-        .get(hashToken(token)) as { device: number; seen: string; id: number; username: string } | undefined;
+      const row = db.prepare("SELECT d.id AS device, d.seen_at AS seen, u.id, u.username, u.admin FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ? AND u.active = 1")
+        .get(hashToken(token)) as { device: number; seen: string; id: number; username: string; admin: number } | undefined;
       if (row && Date.now() - Date.parse(row.seen) > 60_000) db.prepare("UPDATE devices SET seen_at = ? WHERE id = ?").run(new Date().toISOString(), row.device);
       return row;
     },

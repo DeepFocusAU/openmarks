@@ -5,6 +5,7 @@ services:
     init: true
     environment:
       PUBLIC_URL: https://${DOMAIN}
+      ADMIN_EMAIL: ${ADMIN_EMAIL:-}
     volumes:
       - ./data:/app/data
   caddy:

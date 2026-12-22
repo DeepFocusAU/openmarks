@@ -3,6 +3,7 @@ import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type Collection, type Device, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
+import { People } from "./People.tsx";
 import { Dialog, GoogleLogo, Problem, Segmented, Toggle } from "./ui.tsx";
 
 export function ExportDialog({ title, marks, onClose }: { title: string; marks: Mark[]; onClose: () => void }) {
@@ -31,6 +32,7 @@ export function ExportDialog({ title, marks, onClose }: { title: string; marks: 
       <form className="form" onSubmit={go}>
         <Segmented label="Format" value={format} onChange={setFormat} options={[["gpx", "GPX"], ["kml", "KML"], ["kmz", "KMZ"]]} />
         <p>{about[format]}</p>
+        {marks.some((m) => m.documents.length) && <p className="hint">Attached documents stay in OpenMarks and aren't exported.</p>}
         <Problem text={problem} />
         <button className="btn primary" disabled={busy}>{busy ? "Preparing…" : `Export ${format.toUpperCase()}`}</button>
       </form>
@@ -111,7 +113,7 @@ export function ImportDialog({ collections, onClose, onDone }: { collections: Co
 }
 
 function GoogleAccount({ note }: { note?: string }) {
-  const [state, setState] = useState<{ available: boolean; email: string | null } | null>(null);
+  const [state, setState] = useState<{ available: boolean; email: string | null; password: boolean } | null>(null);
   const [asking, setAsking] = useState(false);
   const [current, setCurrent] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
@@ -152,21 +154,25 @@ function Phones() {
   );
 }
 
-export function AccountDialog({ username, note, onClose, onSignedOut }: { username: string; note?: string; onClose: () => void; onSignedOut: () => void }) {
+export function AccountDialog({ username, admin, note, onClose, onSignedOut }: { username: string; admin: boolean; note?: string; onClose: () => void; onSignedOut: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  const [hasPassword, setHas] = useState(true);
+  useEffect(() => { api.google().then((g) => setHas(g.password), () => {}); }, []);
   return (
     <Dialog title={username} onClose={onClose}>
       <GoogleAccount note={note} />
       <Phones />
+      {admin && <People />}
       <form className="form" onSubmit={async (e) => {
         e.preventDefault();
         setProblem(null);
         try {
           await api.changePassword(current, next);
           setSaved(true);
+          setHas(true);
           setCurrent("");
           setNext("");
         } catch (err) {
@@ -174,11 +180,11 @@ export function AccountDialog({ username, note, onClose, onSignedOut }: { userna
         }
       }}>
         <input type="text" name="username" value={username} autoComplete="username" readOnly hidden />
-        <label className="field"><span>Current password</span><input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required /></label>
+        {hasPassword && <label className="field"><span>Current password</span><input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required /></label>}
         <label className="field"><span>New password</span><input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={10} required /><small>At least 10 characters.</small></label>
         <Problem text={problem} />
         {saved && <p role="status">Password changed. Other devices, including phones with the app, have been signed out.</p>}
-        <div className="row"><button className="btn primary">Change password</button><button type="button" className="btn" onClick={() => api.logout().finally(onSignedOut)}>Sign out</button></div>
+        <div className="row"><button className="btn primary">{hasPassword ? "Change password" : "Set a password"}</button><button type="button" className="btn" onClick={() => api.logout().finally(onSignedOut)}>Sign out</button></div>
       </form>
     </Dialog>
   );

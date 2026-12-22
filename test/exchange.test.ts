@@ -6,7 +6,7 @@ import type { Mark } from "../shared/types.ts";
 
 const mark: Mark = {
   id: 1, name: `Tom & Jerry's <"reef">`, type: "wreck", lat: -33.8512345, lng: 151.2901234, description: "Line one\nLine <two>",
-  origin: "Old chart", confirmed: true, collectionIds: [2], photoIds: [7], createdAt: "2026-01-02T03:04:05.000Z", updatedAt: "2026-02-02T03:04:05.000Z",
+  origin: "Old chart", confirmed: true, collectionIds: [2], photoIds: [7], documents: [], createdAt: "2026-01-02T03:04:05.000Z", updatedAt: "2026-02-02T03:04:05.000Z",
 };
 const jpg = await sharp({ create: { width: 8, height: 8, channels: 3, background: "red" } }).jpeg().toBuffer();
 const extras = { collections: () => ["Sydney"], photo: () => ({ mime: "image/jpeg", image: jpg }) };

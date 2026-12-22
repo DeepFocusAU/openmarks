@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { HttpError } from "../shared/errors.ts";
-import type { Collection, Mark, MarkInput, MarkType } from "../shared/types.ts";
+import type { Collection, Mark, MarkInput, MarkDocument, MarkType, Person } from "../shared/types.ts";
 
 export { HttpError };
 
@@ -56,6 +56,15 @@ CREATE TABLE IF NOT EXISTS photos (
   thumb BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS photos_mark ON photos(mark_id);
+CREATE TABLE IF NOT EXISTS documents (
+  id INTEGER PRIMARY KEY,
+  mark_id INTEGER NOT NULL REFERENCES marks(id) ON DELETE CASCADE,
+  name TEXT NOT NULL,
+  mime TEXT NOT NULL,
+  size INTEGER NOT NULL,
+  data BLOB NOT NULL
+);
+CREATE INDEX IF NOT EXISTS documents_mark ON documents(mark_id);
 CREATE TABLE IF NOT EXISTS devices (
   id INTEGER PRIMARY KEY,
   user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -70,6 +79,14 @@ CREATE TABLE IF NOT EXISTS sync_keys (
   id INTEGER NOT NULL,
   PRIMARY KEY (user_id, key)
 );
+CREATE TABLE IF NOT EXISTS invites (
+  id INTEGER PRIMARY KEY,
+  token_hash TEXT NOT NULL UNIQUE,
+  note TEXT NOT NULL,
+  created_at INTEGER NOT NULL,
+  expires_at INTEGER NOT NULL,
+  used_by INTEGER REFERENCES users(id) ON DELETE SET NULL
+);
 CREATE TABLE IF NOT EXISTS last_ids (kind TEXT PRIMARY KEY, id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
@@ -77,16 +94,17 @@ CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 interface MarkRow {
   id: number; name: string; type: MarkType; lat: number; lng: number; description: string;
-  origin: string; confirmed: number; created_at: string; updated_at: string; cols: string | null; pics: string | null;
+  origin: string; confirmed: number; created_at: string; updated_at: string; cols: string | null; pics: string | null; docs: string;
 }
 const ids = (list: string | null) => (list ?? "").split(",").filter(Boolean).map(Number);
 const toMark = (r: MarkRow): Mark => ({
   id: r.id, name: r.name, type: r.type, lat: r.lat, lng: r.lng, description: r.description,
   origin: r.origin, confirmed: !!r.confirmed, createdAt: r.created_at, updatedAt: r.updated_at,
-  collectionIds: ids(r.cols), photoIds: ids(r.pics).sort((a, b) => a - b),
+  collectionIds: ids(r.cols), photoIds: ids(r.pics).sort((a, b) => a - b), documents: JSON.parse(r.docs) as MarkDocument[],
 });
 const MARK_SELECT = `SELECT m.*, (SELECT group_concat(collection_id) FROM mark_collections WHERE mark_id = m.id) AS cols,
-  (SELECT group_concat(id) FROM photos WHERE mark_id = m.id) AS pics FROM marks m`;
+  (SELECT group_concat(id) FROM photos WHERE mark_id = m.id) AS pics,
+  (SELECT json_group_array(json_object('id', id, 'name', name, 'mime', mime, 'size', size) ORDER BY id) FROM documents WHERE mark_id = m.id) AS docs FROM marks m`;
 
 export interface Photo { mime: string; image: Buffer; thumb: Buffer }
 
@@ -102,11 +120,15 @@ export function openStore(path: string) {
   if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'google_id'").get())
     db.exec("ALTER TABLE users ADD COLUMN google_id TEXT; ALTER TABLE users ADD COLUMN google_email TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_id) WHERE google_id IS NOT NULL");
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'admin'").get())
+    db.exec("ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1");
+  // The first login made is the owner's.
+  db.exec("UPDATE users SET admin = 1 WHERE id = (SELECT min(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE admin = 1)");
   const now = () => new Date().toISOString();
   db.prepare("INSERT OR IGNORE INTO facts VALUES ('library', ?)").run(randomUUID());
 
   /** SQLite hands the number of a deleted last row to the next one. A phone that was away would take the two for the same thing. */
-  const nextId = (kind: "marks" | "photos" | "collections"): number =>
+  const nextId = (kind: "marks" | "photos" | "documents" | "collections"): number =>
     (db.prepare(`INSERT INTO last_ids VALUES ('${kind}', (SELECT coalesce(max(id), 0) + 1 FROM ${kind}))
       ON CONFLICT (kind) DO UPDATE SET id = max(id + 1, excluded.id) RETURNING id`).get() as { id: number }).id;
 
@@ -137,16 +159,31 @@ export function openStore(path: string) {
   const store = {
     db,
     createUser: db.transaction((username: string, passwordHash: string): number => {
-      const id = Number(db.prepare("INSERT INTO users (username, password_hash, created_at) VALUES (?, ?, ?)")
+      const id = Number(db.prepare("INSERT INTO users (username, password_hash, created_at, admin) VALUES (?, ?, ?, NOT EXISTS (SELECT 1 FROM users))")
         .run(username, passwordHash, now()).lastInsertRowid);
       db.prepare("INSERT INTO collections (user_id, name, is_default) VALUES (?, 'Unsorted', 1)").run(id);
       return id;
     }),
     findUser: (username: string) =>
-      db.prepare("SELECT id, username, password_hash AS passwordHash FROM users WHERE username = ?").get(username) as
-        { id: number; username: string; passwordHash: string } | undefined,
+      db.prepare("SELECT id, username, password_hash AS passwordHash, active FROM users WHERE username = ?").get(username) as
+        { id: number; username: string; passwordHash: string; active: number } | undefined,
     listUsers: () => db.prepare("SELECT username, created_at AS createdAt FROM users ORDER BY username").all() as
       { username: string; createdAt: string }[],
+    /** The owner's login. */
+    findAdmin: () =>
+      db.prepare("SELECT id, username, password_hash AS passwordHash, google_id AS googleId FROM users WHERE admin = 1 ORDER BY id LIMIT 1").get() as
+        { id: number; username: string; passwordHash: string; googleId: string | null } | undefined,
+    listPeople: (): Person[] =>
+      (db.prepare(`SELECT id, username, google_email AS email, admin, active, (SELECT count(*) FROM marks WHERE user_id = users.id) AS marks FROM users ORDER BY admin DESC, username`)
+        .all() as (Omit<Person, "admin" | "active"> & { admin: number; active: number })[]).map((p) => ({ ...p, admin: !!p.admin, active: !!p.active })),
+    /** Turning access off signs the person out everywhere at once. Their marks stay. */
+    setActive: db.transaction((userId: number, active: boolean): boolean => {
+      if (!active) {
+        db.prepare("DELETE FROM sessions WHERE user_id = ?").run(userId);
+        db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
+      }
+      return db.prepare("UPDATE users SET active = ? WHERE id = ?").run(+active, userId).changes > 0;
+    }),
     /** Changing a password signs out every phone app, and every session except the one that made the change. */
     setPassword: db.transaction((userId: number, hash: string, keepSession?: string) => {
       db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
@@ -154,7 +191,7 @@ export function openStore(path: string) {
       db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
     }),
     findGoogleUser: (googleId: string) =>
-      db.prepare("SELECT id, username FROM users WHERE google_id = ?").get(googleId) as { id: number; username: string } | undefined,
+      db.prepare("SELECT id, username, active FROM users WHERE google_id = ?").get(googleId) as { id: number; username: string; active: number } | undefined,
     googleEmail: (userId: number) =>
       (db.prepare("SELECT google_email AS email FROM users WHERE id = ? AND google_id IS NOT NULL").get(userId) as { email: string } | undefined)?.email ?? null,
     connectGoogle: (userId: number, googleId: string | null, email: string | null) =>
@@ -164,8 +201,8 @@ export function openStore(path: string) {
       db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run(tokenHash, userId, expiresAt);
     },
     sessionUser: (tokenHash: string) =>
-      db.prepare(`SELECT u.id, u.username FROM sessions s JOIN users u ON u.id = s.user_id
-        WHERE s.token_hash = ? AND s.expires_at > ?`).get(tokenHash, Date.now()) as { id: number; username: string } | undefined,
+      db.prepare(`SELECT u.id, u.username, u.admin FROM sessions s JOIN users u ON u.id = s.user_id
+        WHERE s.token_hash = ? AND s.expires_at > ? AND u.active = 1`).get(tokenHash, Date.now()) as { id: number; username: string; admin: number } | undefined,
     dropSession: (tokenHash: string) => void db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash),
 
     listCollections: (userId: number): Collection[] =>
@@ -214,6 +251,21 @@ export function openStore(path: string) {
     deleteMark(userId: number, id: number) {
       if (!db.prepare("DELETE FROM marks WHERE id = ? AND user_id = ?").run(id, userId).changes)
         throw new HttpError(404, "That mark no longer exists.");
+    },
+    addDocument(markId: number, d: { name: string; mime: string; data: Buffer }): MarkDocument {
+      const id = nextId("documents"), size = d.data.length;
+      db.prepare("INSERT INTO documents (id, mark_id, name, mime, size, data) VALUES (?, ?, ?, ?, ?, ?)").run(id, markId, d.name, d.mime, size, d.data);
+      return { id, name: d.name, mime: d.mime, size };
+    },
+    getDocument(userId: number, id: number) {
+      const d = db.prepare(`SELECT d.name, d.mime, d.data FROM documents d JOIN marks m ON m.id = d.mark_id
+        WHERE d.id = ? AND m.user_id = ?`).get(id, userId) as { name: string; mime: string; data: Buffer } | undefined;
+      if (!d) throw new HttpError(404, "That document no longer exists.");
+      return d;
+    },
+    deleteDocument(userId: number, id: number) {
+      if (!db.prepare("DELETE FROM documents WHERE id = ? AND mark_id IN (SELECT id FROM marks WHERE user_id = ?)").run(id, userId).changes)
+        throw new HttpError(404, "That document no longer exists.");
     },
     addPhoto: (markId: number, p: Photo): number =>
       Number(db.prepare("INSERT INTO photos (id, mark_id, mime, image, thumb) VALUES (?, ?, ?, ?, ?)").run(nextId("photos"), markId, p.mime, p.image, p.thumb).lastInsertRowid),

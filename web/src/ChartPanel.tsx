@@ -10,6 +10,8 @@ interface Props {
   change: (patch: Partial<Settings>) => void;
   status: LayerStatus;
   view3d: boolean;
+  /** Layers are shared by everyone, so only the admin can change them. */
+  admin: boolean;
   onAdd: () => void;
   onRemove: (id: string) => Promise<void>;
   onZoomTo: (l: ChartLayer) => void;
@@ -33,7 +35,7 @@ function Range({ label, value, onChange }: { label: string; value: [number, numb
   return <div className="range">{field(0, "from")}<span>to</span>{field(1, "to")}<span>m</span></div>;
 }
 
-export function ChartPanel({ settings: s, change, status, view3d, onAdd, onRemove, onZoomTo, onClose }: Props) {
+export function ChartPanel({ settings: s, change, status, view3d, admin, onAdd, onRemove, onZoomTo, onClose }: Props) {
   const depth = status.layers.some((l) => l.kind === "depth");
   return (
     <section className="card layers" aria-label="Chart layers">
@@ -90,17 +92,17 @@ export function ChartPanel({ settings: s, change, status, view3d, onAdd, onRemov
         {!status.layers.length && <p className="hint">None loaded yet. Add a GeoTIFF to see depths.</p>}
         <ul className="sources">
           {status.layers.map((l) => (
-            <Source key={l.id} layer={l} opacity={s.images[l.id] ?? 100} onOpacity={(v) => change({ images: { ...s.images, [l.id]: v } })} onRemove={() => onRemove(l.id)} onZoomTo={() => onZoomTo(l)} />
+            <Source key={l.id} layer={l} opacity={s.images[l.id] ?? 100} onOpacity={(v) => change({ images: { ...s.images, [l.id]: v } })} onRemove={admin ? () => onRemove(l.id) : undefined} onZoomTo={() => onZoomTo(l)} />
           ))}
           {status.jobs.map((j) => (
             <li key={j.id}>
               <span className="name">{j.name}</span>
-              {j.error ? <><Problem text={j.error} /><button type="button" className="link" onClick={() => onRemove(j.id)}>Dismiss</button></>
+              {j.error ? <><Problem text={j.error} />{admin && <button type="button" className="link" onClick={() => onRemove(j.id)}>Dismiss</button>}</>
                 : <><progress value={j.progress} max={1} aria-label={`Converting ${j.name}`} /><small>Converting, {Math.floor(j.progress * 100)}%. You can keep using the chart.</small></>}
             </li>
           ))}
         </ul>
-        <button type="button" className="btn" onClick={onAdd}><Icon name="plus" />Add GeoTIFF</button>
+        {admin && <button type="button" className="btn" onClick={onAdd}><Icon name="plus" />Add GeoTIFF</button>}
       </fieldset>
       <fieldset>
         <Toggle label="Mark names" checked={s.labels} onChange={(labels) => change({ labels })} />
@@ -114,13 +116,13 @@ export function ChartPanel({ settings: s, change, status, view3d, onAdd, onRemov
   );
 }
 
-function Source({ layer: l, opacity, onOpacity, onRemove, onZoomTo }: { layer: ChartLayer; opacity: number; onOpacity: (v: number) => void; onRemove: () => Promise<void>; onZoomTo: () => void }) {
+function Source({ layer: l, opacity, onOpacity, onRemove, onZoomTo }: { layer: ChartLayer; opacity: number; onOpacity: (v: number) => void; onRemove?: () => Promise<void>; onZoomTo: () => void }) {
   const [asking, setAsking] = useState(false);
   return (
     <li>
       <div className="row">
         <button type="button" className="name" title="Show on the chart" onClick={onZoomTo}>{l.name}<small>{l.kind === "image" ? "Image" : "Depth"}</small></button>
-        <button type="button" className="icon-btn" aria-label={`Remove ${l.name}`} onClick={() => setAsking(!asking)}><Icon name="trash" /></button>
+        {onRemove && <button type="button" className="icon-btn" aria-label={`Remove ${l.name}`} onClick={() => setAsking(!asking)}><Icon name="trash" /></button>}
       </div>
       {asking && <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Keep it</button><button type="button" className="btn danger" onClick={onRemove}>Remove layer</button></div>}
       {l.kind === "image" && <Slider label="Opacity" value={opacity} min={0} max={100} step={5} text={opacity ? `${opacity}%` : "Hidden"} onChange={onOpacity} />}
