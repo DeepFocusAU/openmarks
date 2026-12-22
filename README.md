@@ -7,6 +7,7 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 ## What it does
 
 - **Marks:** name, type, position, description, origin, confirmed or not, photos, created and modified dates. A mark can be in several collections.
+- **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees.
 - **Chart:** depth colours in three palettes, over all depths, those on screen, or a range you choose. Contours at three densities, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode.
 - **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
 - **Your own surveys:** load GeoTIFF depth grids, or images such as aerial photos and scanned charts, singly or in a ZIP. Where surveys overlap, the finest wins.

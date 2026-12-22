@@ -1,5 +1,4 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { parsePosition } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type Collection, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
 import { api } from "./api.ts";
@@ -106,26 +105,6 @@ export function ImportDialog({ collections, onClose, onDone }: { collections: Co
         <Toggle label="Confirmed" checked={confirmed} onChange={setConfirmed} />
         <Problem text={problem} />
         <button className="btn primary" disabled={busy}>{busy ? "Importing…" : "Import marks"}</button>
-      </form>
-    </Dialog>
-  );
-}
-
-export function GoToDialog({ onGo, onClose }: { onGo: (p: LngLat) => void; onClose: () => void }) {
-  const [text, setText] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
-  return (
-    <Dialog title="Go to position" onClose={onClose}>
-      <form className="form" onSubmit={(e) => {
-        e.preventDefault();
-        const p = parsePosition(text);
-        if (!p) return setProblem("That position can't be read. Try 33° 51.234' S, 151° 17.400' E or -33.8539, 151.29.");
-        onGo([p.lng, p.lat]);
-        onClose();
-      }}>
-        <label className="field"><span>Position</span><input className="mono" value={text} onChange={(e) => setText(e.target.value)} placeholder="33 51.234 S, 151 17.400 E" autoFocus autoComplete="off" /></label>
-        <Problem text={problem} />
-        <button className="btn primary">Go to position</button>
       </form>
     </Dialog>
   );

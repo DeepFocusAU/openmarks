@@ -8,6 +8,8 @@ import { distance } from "../shared/geo.ts";
 import { hashPassword, hashToken, LoginThrottle, newToken, passwordProblem, verifyPassword } from "./auth.ts";
 import { HttpError, type Photo, type Store } from "./db.ts";
 import { CALLBACK, GoogleError, type Google } from "./google.ts";
+import { findPlaces } from "../shared/places.ts";
+import { places } from "./places.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
 import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "./exchange.ts";
@@ -199,6 +201,12 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
       if (!(e instanceof GoogleError)) throw e;
       return done(e.code);
     }
+  });
+
+  app.get("/api/places", async (req) => {
+    const q = req.query as Record<string, unknown>;
+    const lat = Number(q.lat), lng = Number(q.lng);
+    return findPlaces(places(), String(q.q ?? "").slice(0, 100), q.lat !== undefined && Number.isFinite(lat) && Number.isFinite(lng) ? { lat, lng } : null);
   });
 
   app.get("/api/collections", async (req) => store.listCollections(req.user.id));

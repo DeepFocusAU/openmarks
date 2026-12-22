@@ -1,22 +1,12 @@
-export type CoordFormat = "ddm" | "dd" | "dms";
-
-const pad = (n: number, w: number) => String(n).padStart(w, "0");
+/** DDM is degrees and decimal minutes, as most GPS units show. DD is signed decimal degrees, as apps and spreadsheets use. */
+export type CoordFormat = "ddm" | "dd";
 
 export function formatCoord(value: number, axis: "lat" | "lng", format: CoordFormat): string {
+  if (format === "dd") return (Math.round(value * 1e5) / 1e5 || 0).toFixed(5);
   const hemi = axis === "lat" ? (value < 0 ? "S" : "N") : value < 0 ? "W" : "E";
-  const width = axis === "lat" ? 2 : 3;
-  const abs = Math.abs(value);
-  if (format === "dd") return `${abs.toFixed(6)}° ${hemi}`;
-  if (format === "ddm") {
-    // Work in whole thousandths of a minute so rounding can never print 60.000'.
-    const total = Math.round(abs * 60000);
-    const deg = Math.floor(total / 60000);
-    return `${pad(deg, width)}° ${((total % 60000) / 1000).toFixed(3).padStart(6, "0")}' ${hemi}`;
-  }
-  const total = Math.round(abs * 36000);
-  const deg = Math.floor(total / 36000);
-  const min = Math.floor((total % 36000) / 600);
-  return `${pad(deg, width)}° ${pad(min, 2)}' ${((total % 600) / 10).toFixed(1).padStart(4, "0")}" ${hemi}`;
+  // Work in whole thousandths of a minute so rounding can never print 60.000'.
+  const total = Math.round(Math.abs(value) * 60000);
+  return `${String(Math.floor(total / 60000)).padStart(axis === "lat" ? 2 : 3, "0")}° ${((total % 60000) / 1000).toFixed(3).padStart(6, "0")}' ${hemi}`;
 }
 
 export function formatPosition(lat: number, lng: number, format: CoordFormat): string {
@@ -46,15 +36,36 @@ export function parseCoord(text: string, axis: "lat" | "lng"): number | null {
   return Math.abs(v) <= (axis === "lat" ? 90 : 180) ? v : null;
 }
 
-/** Reads "lat, lng" as one string, such as a position pasted from another app. */
-export function parsePosition(text: string): { lat: number; lng: number } | null {
+/** Reads a whole position in any common form, such as one pasted from another app or a map link. */
+export function parsePosition(input: string): { lat: number; lng: number } | null {
+  let text = input.trim().replace(/[−–]/g, "-").replace(/[()[\]]/g, " ");
+  // In Google Maps links, !3d!4d is the pin and @ only the middle of the view. Phones share geo:lat,lng.
+  const link = decodeSafely(text);
+  const spot = link.match(/!3d(-?\d+\.\d+)!4d(-?\d+\.\d+)/) ?? link.match(/(?:@|[?&](?:q|ll|query|daddr)=|^geo:)(-?\d+(?:\.\d+)?),\s*(-?\d+(?:\.\d+)?)/i);
+  if (spot) text = `${spot[1]}, ${spot[2]}`;
+  text = text
+    .replace(/\b(?:latitude|longitude|lat|long|lng|lon)\b\.?\s*[:=]?/gi, " ")
+    .replace(/\b(north|south|east|west)\b/gi, (w) => w[0]!)
+    .replace(/\b(?:degrees|degree|deg)\b\.?|(?<=\d)\s*(?:degrees|degree|deg|d)(?![a-z])\.?/gi, "° ")
+    .replace(/(?<=\d)\s*(?:minutes|minute|mins|min|m)(?![a-z])\.?/gi, "' ")
+    .replace(/(?<=\d)\s*(?:seconds|second|secs|sec)(?![a-z])\.?/gi, "\" ")
+    // After minutes, "14s S" is seconds then south, but "14S, 151" is just south.
+    .replace(/('\s*\d+(?:\.\d+)?)\s*s(?=\s*(?:[NS]|[EW]\s*$))/gi, "$1\" ")
+    .replace(/\s+/g, " ").trim();
   const tries: [string, string][] = [];
-  const byHemi = text.match(/^(.*?[NS])[\s,;]*(.*[EW])\s*$/i) ?? text.match(/^\s*([NS].*?)[\s,;]*([EW].*)$/i);
-  if (byHemi) tries.push([byHemi[1]!, byHemi[2]!]);
-  const byComma = text.split(/[,;]/);
-  if (byComma.length === 2) tries.push([byComma[0]!, byComma[1]!]);
-  const bySpace = text.trim().split(/\s+/);
-  if (bySpace.length === 2) tries.push([bySpace[0]!, bySpace[1]!]);
+  const add = (a?: string, b?: string) => {
+    if (a && b) tries.push([a, b]);
+  };
+  const after = text.match(/^([^NSEW]*[NS])[\s,;/]*([^NSEW]*[EW])$/i) ?? text.match(/^([NS][^NSEW]*?)[\s,;/]*([EW][^NSEW]*)$/i);
+  add(after?.[1], after?.[2]);
+  // Longitude first is only taken when letters say so.
+  const swapped = text.match(/^([^NSEW]*[EW])[\s,;/]*([^NSEW]*[NS])$/i) ?? text.match(/^([EW][^NSEW]*?)[\s,;/]*([NS][^NSEW]*)$/i);
+  add(swapped?.[2], swapped?.[1]);
+  const halves = text.split(/[,;/]/);
+  if (halves.length === 2) add(halves[0], halves[1]);
+  // Without a comma, the numbers have to split evenly: 33 51.2 151 17.4.
+  const words = text.split(" ");
+  if (words.length % 2 === 0) add(words.slice(0, words.length / 2).join(" "), words.slice(words.length / 2).join(" "));
   for (const [a, b] of tries) {
     const lat = parseCoord(a, "lat");
     const lng = parseCoord(b, "lng");
@@ -62,3 +73,10 @@ export function parsePosition(text: string): { lat: number; lng: number } | null
   }
   return null;
 }
+const decodeSafely = (s: string) => {
+  try {
+    return decodeURIComponent(s);
+  } catch {
+    return s;
+  }
+};
