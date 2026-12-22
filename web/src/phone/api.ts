@@ -138,6 +138,7 @@ export const phoneApi: Api = {
   google: async () => ({ available: false, email: null, password: true }),
   googleSignIn: websiteOnly, googleConnect: websiteOnly, googleDisconnect: websiteOnly, changePassword: websiteOnly, addLayer: websiteOnly,
   devices: async () => [], removeDevice: websiteOnly,
+  checkInvite: websiteOnly, join: websiteOnly, people: websiteOnly, setActive: websiteOnly, invite: websiteOnly, cancelInvite: websiteOnly,
 
   marks: async () => library.marks,
   collections: async () => library.collections,

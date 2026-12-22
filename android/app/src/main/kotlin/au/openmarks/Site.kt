@@ -66,6 +66,7 @@ class Site(context: Context) {
     val server get() = prefs.getString("server", null)
     private val token get() = prefs.getString("token", null)
     @Volatile private var awayUntil = 0L
+    private val busy = java.util.concurrent.Semaphore(2)
 
     fun account(): JSONObject? = server?.let { JSONObject().put("server", it).put("username", prefs.getString("username", "")) }
 
@@ -86,7 +87,14 @@ class Site(context: Context) {
     /** For the many small requests of a chart. Once one fails, the rest give up straight away for a while instead of each waiting. */
     fun tile(path: String): Reply {
         if (System.currentTimeMillis() < awayUntil) return Reply(0, ByteArray(0))
-        val r = ask("GET", path, connectMs = 2500)
+        // Shared web hosts allow a person only a few requests at once.
+        busy.acquire()
+        val r = try {
+            if (System.currentTimeMillis() < awayUntil) return Reply(0, ByteArray(0))
+            ask("GET", path, connectMs = 2500)
+        } finally {
+            busy.release()
+        }
         if (r.status == 0) awayUntil = System.currentTimeMillis() + 15_000
         return r
     }
