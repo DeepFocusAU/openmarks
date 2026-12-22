@@ -114,11 +114,11 @@ SQL;
     public function __construct(string $path)
     {
         $this->db = connect($path);
-        if (!one($this->db, "SELECT 1 FROM sqlite_master WHERE name = 'facts'") || !one($this->db, "SELECT 1 FROM facts WHERE name = 'library'") || !$this->hasColumn('admin') || !$this->hasTable('documents') || !$this->hasTable('public_links')) $this->prepare();
+        if (!one($this->db, "SELECT 1 FROM sqlite_master WHERE name = 'facts'") || !one($this->db, "SELECT 1 FROM facts WHERE name = 'library'") || !$this->hasColumn('admin') || !$this->hasTable('documents') || !$this->hasTable('public_links') || !$this->hasColumn('token', 'invites')) $this->prepare();
     }
-    private function hasColumn(string $name): bool
+    private function hasColumn(string $name, string $table = 'users'): bool
     {
-        return (bool) one($this->db, "SELECT 1 FROM pragma_table_info('users') WHERE name = ?", [$name]);
+        return (bool) one($this->db, "SELECT 1 FROM pragma_table_info(?) WHERE name = ?", [$table, $name]);
     }
     private function hasTable(string $name): bool
     {
@@ -132,6 +132,8 @@ SQL;
             foreach (['google_id TEXT', 'google_email TEXT', 'admin INTEGER NOT NULL DEFAULT 0', 'active INTEGER NOT NULL DEFAULT 1'] as $column)
                 if (!$this->hasColumn(strtok($column, ' '))) $this->db->exec("ALTER TABLE users ADD COLUMN $column");
             $this->db->exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_id) WHERE google_id IS NOT NULL');
+            // Invites made before their links could be shown again have no token here.
+            if (!$this->hasColumn('token', 'invites')) $this->db->exec('ALTER TABLE invites ADD COLUMN token TEXT');
             // The first login made is the owner's.
             $this->db->exec('UPDATE users SET admin = 1 WHERE id = (SELECT min(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE admin = 1)');
             $id = bin2hex(random_bytes(16));
@@ -425,12 +427,19 @@ SQL;
         $token = newToken();
         $now = nowMs();
         $expires = $now + 7 * 86400_000;
-        run($this->db, 'INSERT INTO invites (token_hash, note, created_at, expires_at) VALUES (?, ?, ?, ?)', [hashToken($token), $note, $now, $expires]);
+        $this->dropExpiredInvites();
+        run($this->db, 'INSERT INTO invites (token_hash, token, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?)', [hashToken($token), $token, $note, $now, $expires]);
         return ['token' => $token, 'expiresAt' => $expires];
     }
+    private function dropExpiredInvites(): void
+    {
+        run($this->db, 'DELETE FROM invites WHERE used_by IS NULL AND expires_at <= ?', [nowMs()]);
+    }
+    /** Unused invites, with their links so that the admin can copy one again. */
     public function pendingInvites(): array
     {
-        return all($this->db, 'SELECT id, note, expires_at AS expiresAt FROM invites WHERE used_by IS NULL AND expires_at > ? ORDER BY id DESC', [nowMs()]);
+        $this->dropExpiredInvites();
+        return all($this->db, 'SELECT id, note, expires_at AS expiresAt, token FROM invites WHERE used_by IS NULL ORDER BY id DESC');
     }
     public function cancelInvite(int $id): bool
     {
@@ -443,7 +452,7 @@ SQL;
             $invite = $this->openInvite($token);
             if ($invite === null) return null;
             $id = $makeUser();
-            run($this->db, 'UPDATE invites SET used_by = ? WHERE id = ?', [$id, $invite]);
+            run($this->db, 'UPDATE invites SET used_by = ?, token = NULL WHERE id = ?', [$id, $invite]);
             return $id;
         });
     }
