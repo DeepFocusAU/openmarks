@@ -289,6 +289,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     setPopup({ at: p, depth: null });
     if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old && old.at === p ? { at: p, depth: d! } : old)), () => {});
   };
+  // A touch screen has no pointer to follow, so the bar shows the place last tapped.
+  const spot = cursor ?? popup?.at ?? null, spotDepth = cursor ? cursorDepth : popup?.depth;
   const list = (name: "marks" | "collections") => {
     setView(name === "marks" ? { name } : { name });
     if (isPhone() && sheet === "low") setSheet("half");
@@ -334,12 +336,10 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
         {measure && <Measure path={measure} hasDepth={sources.length > 0} unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)} />}
 
         <div className="status">
-          {sources.length > 0 && settings.shading && (
-            <div className="scale" role="img" aria-label={`Depth colours from ${scale.stops[0]!.depth} to ${Math.round(scale.stops.at(-1)!.depth)} metres`}>
-              {scale.stops.map((s) => <span key={s.color} style={{ background: s.color }}><small>{Math.round(s.depth)}</small></span>)}<b>m</b>
-            </div>
-          )}
-          {cursor && <p className="readout mono">{formatPosition(cursor[1], cursor[0], settings.coords)}{sources.length > 0 && <strong>{cursorDepth ? depthText(cursorDepth.elevation) : "…"}</strong>}</p>}
+          <p className="readout mono">
+            {spot ? formatPosition(spot[1], spot[0], settings.coords) : <span>{matchMedia("(hover: none)").matches ? "Tap the map for a position" : "Point at the map for a position"}</span>}
+            {spot && sources.length > 0 && <strong>{spotDepth ? depthText(spotDepth.elevation) : "…"}</strong>}
+          </p>
           <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
           <p className="warning">Not for navigation</p>
         </div>
