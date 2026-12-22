@@ -83,6 +83,11 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .item:hover { background: var(--sunk); }
 .item .name { flex: 1; min-width: 0; overflow-wrap: anywhere; font-weight: 500; line-height: 1.3; }
 .item small { display: block; font-weight: 400; }
+.list .group { padding: 16px 16px 6px; }
+.public-link { padding-top: 14px; border-top: 1px solid var(--line); }
+.public-head { padding: 14px 16px; }
+.public-foot { justify-content: space-between; color: var(--muted); }
+.group h3 { font-size: 15px; font-weight: 600; color: var(--muted); }
 .collection { display: flex; align-items: center; padding-right: 8px; }
 .empty { padding: 28px 16px; color: var(--muted); }
 
@@ -97,6 +102,7 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .types input { position: absolute; opacity: 0; }
 .types label:focus-within { outline: 3px solid var(--accent); outline-offset: 1px; }
 .checks { display: grid; }
+.checks small { display: block; }
 .checks label { display: flex; align-items: center; gap: 10px; min-height: 38px; cursor: pointer; }
 .inline { display: flex; gap: 8px; margin: 4px 0; }
 .toggle { display: flex; align-items: flex-start; gap: 12px; min-height: 34px; cursor: pointer; }
@@ -118,7 +124,7 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .depth-line { display: flex; align-items: baseline; gap: 10px; }
 .depth-line strong { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
 .photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 6px; }
-.photos button { border: 0; padding: 0; border-radius: 8px; overflow: hidden; background: var(--sunk); aspect-ratio: 4 / 3; }
+.photos :is(button, a) { border: 0; padding: 0; border-radius: 8px; overflow: hidden; background: var(--sunk); aspect-ratio: 4 / 3; }
 .photos img { width: 100%; height: 100%; object-fit: cover; display: block; }
 .description { white-space: pre-line; overflow-wrap: anywhere; max-width: 65ch; }
 dl { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 5px 16px; }
@@ -220,6 +226,7 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
 .documents ul { width: 100%; }
 .documents li + li { border-top: 1px solid var(--line); }
 .documents .open { display: flex; align-items: center; gap: 10px; flex: 1; min-width: 0; min-height: 48px; padding: 4px 0; border: 0; background: none; text-align: left; font-weight: 500; overflow-wrap: anywhere; }
+.documents a.open { color: inherit; text-decoration: none; }
 .documents .open:hover { text-decoration: underline; }
 .documents .open .icon { flex: none; }
 .documents .open span { min-width: 0; }

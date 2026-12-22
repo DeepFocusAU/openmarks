@@ -1,4 +1,4 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash } from "node:crypto";
 import type { LayerStatus, MarkInput, SyncState } from "../shared/types.ts";
 import { hashToken, newToken } from "./auth.ts";
@@ -42,6 +42,14 @@ interface Helpers {
   param: (req: FastifyRequest) => number;
 }
 
+/** Saves sending a phone what it already has. */
+export function sendIfChanged(req: FastifyRequest, reply: FastifyReply, value: unknown) {
+  const body = JSON.stringify(value), tag = `"${createHash("sha256").update(body).digest("base64url")}"`;
+  reply.header("etag", tag).header("cache-control", "no-cache");
+  if (req.headers["if-none-match"] === tag) return reply.code(304).send();
+  return reply.type("application/json").send(body);
+}
+
 export function addSyncRoutes(app: FastifyInstance, h: Helpers) {
   const { store, layers, devices } = h;
   const { db } = store;
@@ -61,11 +69,7 @@ export function addSyncRoutes(app: FastifyInstance, h: Helpers) {
       library: (db.prepare("SELECT value FROM facts WHERE name = 'library'").get() as { value: string }).value,
       marks: store.listMarks(req.user.id), collections: store.listCollections(req.user.id), layers: h.status().layers,
     };
-    const body = JSON.stringify(state);
-    const tag = `"${createHash("sha256").update(body).digest("base64url")}"`;
-    reply.header("etag", tag).header("cache-control", "no-cache");
-    if (req.headers["if-none-match"] === tag) return reply.code(304).send();
-    return reply.type("application/json").send(body);
+    return sendIfChanged(req, reply, state);
   });
 
   /**

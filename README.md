@@ -56,7 +56,9 @@ Caddy gets the HTTPS certificate. Everything you create is in `data/`. A copy of
 
 ## Who can use it
 
-There is no open sign-up. The first login made is the admin's. The admin creates invite links from the account menu, each letting in one person within 7 days, and can turn anyone's access off again. Everyone keeps their own marks. Chart layers are shared, and only the admin can change them.
+There is no open sign-up. The first login made is the admin's. The admin creates invite links from the account menu, each letting in one person within 7 days, and can turn anyone's access off again. Everyone keeps their own marks, and nobody else sees them unless they are shared. Chart layers are shared, and only the admin can change them.
+
+A mark or a collection can be shared with everyone who has a login, or with chosen people. They can look at it and export it, but not change it. The address in the browser always names the open mark or collection, and works for people who can see it. A single mark can also have a public link, which shows it to anyone without a login until its owner turns the link off. See [sharing](docs/sharing.md).
 
 Set `ADMIN_EMAIL` to the owner's Google address and signing in with that account opens the admin's login, with no password needed first. It works once: after that the login is tied to the Google account itself.
 

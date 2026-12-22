@@ -142,6 +142,8 @@ export const phoneApi: Api = {
 
   marks: async () => library.marks,
   collections: async () => library.collections,
+  shared: async () => ({ marks: [], collections: [] }), shares: async () => ({ people: [], shares: [], links: [] }), setShare: websiteOnly, setPublic: websiteOnly,
+  link: (hash) => new URL(`/${hash}`, account!.server.includes("://") ? account!.server : `https://${account!.server}`).href,
   saveMark: (m, id) => changed(library.saveMark(m, id)),
   deleteMark: (id) => changed(library.deleteMark(id)),
   bulk: (c) => changed(library.bulk(c)),

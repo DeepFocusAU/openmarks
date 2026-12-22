@@ -15,6 +15,8 @@ export interface Mark extends MarkInput {
   id: number;
   photoIds: number[];
   documents: MarkDocument[];
+  /** Who shared it. Only set on a mark that belongs to someone else, which can be looked at but not changed. */
+  owner?: string;
   createdAt: string;
   updatedAt: string;
 }
@@ -24,6 +26,20 @@ export interface Collection {
   description: string;
   /** The "Unsorted" collection, which catches marks that belong nowhere else. */
   isDefault: boolean;
+  /** Who shared it. Only set on a collection that belongs to someone else. */
+  owner?: string;
+}
+export type ItemKind = "mark" | "collection";
+/** What other people have shared with this person. */
+export interface SharedItems { marks: Mark[]; collections: Collection[] }
+/** Who can see one of this person's own marks or collections. */
+export interface Share { kind: ItemKind; id: number; everyone: boolean; users: number[] }
+export interface Sharing { people: { id: number; username: string }[]; shares: Share[]; links: PublicLink[] }
+/** Lets anyone who has the token look at one mark, without a login. */
+export interface PublicLink { mark: number; token: string }
+/** What a public link shows. It leaves out who made the mark, where it came from and the collections it's in. */
+export interface PublicMark extends Pick<Mark, "name" | "type" | "lat" | "lng" | "description" | "confirmed" | "photoIds" | "documents"> {
+  depth: { elevation: number | null; source: string | null };
 }
 export const EXPORT_FORMATS = ["gpx", "kml", "kmz"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];

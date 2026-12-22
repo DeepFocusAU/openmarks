@@ -11,6 +11,7 @@ const ICONS = {
   panel: "M4 5h16v14H4zM10 5v14", undo: "M9 6 4 11l5 5M4 11h10a6 6 0 0 1 0 12", trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", edit: "M4 20l1-4L16 5l3 3L8 19l-4 1Z",
   download: "M12 4v11M7 11l5 5 5-5M5 20h14", upload: "M12 16V5M7 9l5-5 5 5M5 20h14", check: "M5 12.500 10 17 19 7",
   phone: "M7 3h10v18H7zM11 18h2",
+  share: "M18 3a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM6 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM18 16a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM8.200 10.800l7.600-4.100M8.200 13.200l7.600 4.100",
   cube: "M12 3 4 7.500v9L12 21l8-4.500v-9L12 3ZM4 7.500l8 4.500 8-4.500M12 12v9",
 } as const;
 export type IconName = keyof typeof ICONS;

@@ -1,4 +1,4 @@
-import type { Collection, DepthSample, Device, ExportFormat, ImportResult, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place } from "../../shared/types.ts";
+import type { Collection, DepthSample, Device, ExportFormat, ImportResult, ItemKind, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place, SharedItems, Sharing } from "../../shared/types.ts";
 
 import { phoneApi } from "./phone/api.ts";
 
@@ -96,6 +96,13 @@ const webApi = {
   saveCollection: (name: string, description: string, id?: number) =>
     json<{ id?: number }>(id ? "PUT" : "POST", id ? `/api/collections/${id}` : "/api/collections", { name, description }),
   deleteCollection: (id: number) => json("DELETE", `/api/collections/${id}`),
+  shared: () => json<SharedItems>("GET", "/api/shared"),
+  shares: () => json<Sharing>("GET", "/api/shares"),
+  setShare: (kind: ItemKind, id: number, who: { everyone: boolean; users: number[] }) => json("PUT", `/api/shares/${kind}/${id}`, who),
+  /** The full web address of something in OpenMarks. */
+  link: (hash: string) => `${location.origin}/${hash}`,
+  /** Makes or turns off the link that shows a mark to anyone, without a login. */
+  setPublic: (mark: number, on: boolean) => json<{ token: string | null }>("PUT", `/api/marks/${mark}/link`, { on }),
   addPhoto: (markId: number, file: Blob) => json<{ id: number }>("POST", `/api/marks/${markId}/photos`, file),
   addDocument: (markId: number, file: File) => json<MarkDocument>("POST", `/api/marks/${markId}/documents?name=${encodeURIComponent(file.name)}`, file),
   deleteDocument: (id: number) => json("DELETE", `/api/documents/${id}`),
