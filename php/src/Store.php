@@ -418,9 +418,19 @@ SQL;
         return run($this->db, 'DELETE FROM devices WHERE id = ? AND user_id = ?', [$id, $user])->rowCount() > 0;
     }
 
+    /** Chat apps can add to the end of a link, such as a full stop or their own tracking, so only a token's own 43 characters count. */
+    private static function inviteHash(mixed $token): string
+    {
+        return hashToken(is_string($token) ? substr($token, 0, 43) : '');
+    }
     public function openInvite(mixed $token): ?int
     {
-        return is_string($token) ? one($this->db, 'SELECT id FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?', [hashToken($token), nowMs()])['id'] ?? null : null;
+        return one($this->db, 'SELECT id FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?', [self::inviteHash($token), nowMs()])['id'] ?? null;
+    }
+    /** The number of an invite that's been used. Cancelled and expired ones are deleted, so they can't be told from a wrong link. */
+    public function usedInvite(mixed $token): ?int
+    {
+        return one($this->db, 'SELECT id FROM invites WHERE token_hash = ? AND used_by IS NOT NULL', [self::inviteHash($token)])['id'] ?? null;
     }
     public function createInvite(string $note): array
     {

@@ -386,10 +386,10 @@ final class App
     private function checkInvite(): array
     {
         $token = $this->body()['token'] ?? null;
-        $open = $this->store->openInvite($token) !== null;
-        $this->note('invite', ['open' => $open]);
-        if (!$open) throw new HttpError(404, self::NO_INVITE);
-        $this->cookie(self::INVITE_COOKIE, $token, 7 * 86400, '/api/google', 'Lax');
+        $open = $this->store->openInvite($token);
+        $this->note('invite', ['open' => $open, 'used' => $this->store->usedInvite($token), 'length' => is_string($token) ? strlen($token) : null]);
+        if ($open === null) throw new HttpError(404, self::NO_INVITE);
+        $this->cookie(self::INVITE_COOKIE, substr($token, 0, 43), 7 * 86400, '/api/google', 'Lax');
         return ['ok' => true];
     }
     private function join(): array
