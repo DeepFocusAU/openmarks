@@ -150,6 +150,8 @@ export function openStore(path: string) {
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_id) WHERE google_id IS NOT NULL");
   if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'admin'").get())
     db.exec("ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1");
+  // Invites made before their links could be shown again have no token here.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('invites') WHERE name = 'token'").get()) db.exec("ALTER TABLE invites ADD COLUMN token TEXT");
   // The first login made is the owner's.
   db.exec("UPDATE users SET admin = 1 WHERE id = (SELECT min(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE admin = 1)");
   const now = () => new Date().toISOString();

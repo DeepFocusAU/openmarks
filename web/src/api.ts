@@ -99,8 +99,8 @@ const webApi = {
   shared: () => json<SharedItems>("GET", "/api/shared"),
   shares: () => json<Sharing>("GET", "/api/shares"),
   setShare: (kind: ItemKind, id: number, who: { everyone: boolean; users: number[] }) => json("PUT", `/api/shares/${kind}/${id}`, who),
-  /** The full web address of something in OpenMarks. */
-  link: (hash: string) => `${location.origin}/${hash}`,
+  /** The full web address of something in OpenMarks. Null if it's only on this phone so far. */
+  link: (hash: string): string | null => `${location.origin}/${hash}`,
   /** Makes or turns off the link that shows a mark to anyone, without a login. */
   setPublic: (mark: number, on: boolean) => json<{ token: string | null }>("PUT", `/api/marks/${mark}/link`, { on }),
   addPhoto: (markId: number, file: Blob) => json<{ id: number }>("POST", `/api/marks/${markId}/photos`, file),

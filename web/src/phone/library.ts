@@ -1,4 +1,4 @@
-import type { ChartLayer, Collection, Mark, MarkDocument, MarkInput, SyncState } from "../../../shared/types.ts";
+import type { ChartLayer, Collection, ItemKind, Mark, MarkDocument, MarkInput, SharedItems, Sharing, SyncState } from "../../../shared/types.ts";
 
 /**
  * The phone's copy of the marks. It holds the website's version as last seen, plus the changes made here
@@ -47,10 +47,14 @@ interface Saved {
   ids: Record<string, [Kind, number]>;
   ops: Op[];
   notices: Notice[];
+  /** What others share with this person. It is only ever replaced whole, so what they stop sharing goes. */
+  shared: SharedItems & { etag: string | null };
+  /** Who can see this person's own things, by the website's numbers. */
+  sharing: Sharing;
   /** Counts everything made here, for numbering it. */
   count: number;
 }
-const EMPTY: Saved = { library: null, etag: null, syncedAt: null, marks: [], collections: [], layers: [], ids: {}, ops: [], notices: [], count: 0 };
+const EMPTY: Saved = { library: null, etag: null, syncedAt: null, marks: [], collections: [], layers: [], ids: {}, ops: [], notices: [], shared: { etag: null, marks: [], collections: [] }, sharing: { people: [], shares: [], links: [] }, count: 0 };
 
 export type Phase = "idle" | "syncing" | "offline" | "signedOut" | "different" | "failed";
 export interface SyncStatus { phase: Phase; pending: number; syncedAt: string | null; notices: Notice[]; message: string | null }
@@ -119,12 +123,28 @@ export class Library {
   get collections() {
     return this.current().collections;
   }
+  get shared(): SharedItems {
+    const { marks, collections } = this.s.shared;
+    return { marks, collections };
+  }
+  get sharing(): Sharing {
+    const here = this.numbers(), { people, shares, links } = this.s.sharing;
+    return { people, shares: shares.map((s) => ({ ...s, id: here(s.id, s.kind === "mark" ? "m" : "c") })), links: links.map((l) => ({ ...l, mark: here(l.mark, "m") })) };
+  }
+  /** Changes who can see something. Only the website can do this, so it needs a connection. */
+  async share(kind: ItemKind, id: number, send: (websiteId: number) => Promise<unknown>) {
+    if (this.remote(id) === null) await this.sync();
+    const remote = this.remote(id);
+    if (remote === null) throw new LibraryError(`This ${kind} has to reach your OpenMarks website before it can be shared. Connect and try again.`);
+    await send(remote);
+    await this.sync();
+  }
   /** Every photo in use: its number here, and the website's number for it if it has one. */
   get photos(): { id: number; remote: number | null }[] {
-    return this.marks.flatMap((m) => m.photoIds.map((id) => ({ id, remote: this.remote(id) })));
+    return [...this.marks, ...this.s.shared.marks].flatMap((m) => m.photoIds.map((id) => ({ id, remote: this.remote(id) })));
   }
   get documents(): { id: number; remote: number | null }[] {
-    return this.marks.flatMap((m) => m.documents.map(({ id }) => ({ id, remote: this.remote(id) })));
+    return [...this.marks, ...this.s.shared.marks].flatMap((m) => m.documents.map(({ id }) => ({ id, remote: this.remote(id) })));
   }
   private remote = (id: number): number | null => (id > 0 ? id : this.s.ids[id]?.[1] ?? null);
 
@@ -285,6 +305,7 @@ export class Library {
           this.onChange(true);
           if (this.s.ops.length === 0) await this.pull();
         }
+        await this.pullSharing();
       } while (this.again);
       this.phase = "idle";
     } catch (e) {
@@ -324,6 +345,24 @@ export class Library {
     const here = this.numbers();
     this.s.collections = found.collections.map((c) => ({ ...c, id: here(c.id, "c") }));
     this.s.layers = found.layers;
+    await this.save();
+    this.onChange(true);
+  }
+
+  private async pullSharing() {
+    const old = this.s.shared, r = await this.ask("GET", "/api/shared", { etag: old.etag ?? undefined });
+    const mine = await this.ask("GET", "/api/shares");
+    const next = { shared: old, sharing: this.s.sharing };
+    // A website from before sharing answers 404.
+    if (r.status === 404) next.shared = EMPTY.shared;
+    else if (r.status !== 304) {
+      const found = this.parse<SharedItems>(r.body);
+      if (!Array.isArray(found.marks) || !Array.isArray(found.collections)) throw new Stop("offline");
+      next.shared = { etag: r.etag ?? null, marks: found.marks, collections: found.collections };
+    }
+    next.sharing = mine.status === 404 ? EMPTY.sharing : this.parse<Sharing>(mine.body);
+    if (JSON.stringify(next) === JSON.stringify({ shared: old, sharing: this.s.sharing })) return;
+    Object.assign(this.s, next);
     await this.save();
     this.onChange(true);
   }

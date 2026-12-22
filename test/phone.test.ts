@@ -8,6 +8,7 @@ import { hashPassword } from "../server/auth.ts";
 import { openStore, type Store } from "../server/db.ts";
 import { Layers } from "../server/layers.ts";
 import { Loader } from "../server/loader.ts";
+import { shareStore } from "../server/shares.ts";
 import { Library, type Host, type Reply } from "../web/src/phone/library.ts";
 import type { Mark, MarkInput } from "../shared/types.ts";
 
@@ -279,5 +280,49 @@ describe("changes in both places", () => {
     expect(sort(lib.marks)).toEqual(sort(site.marks()));
     const names = (ms: Mark[], cs: { id: number; name: string }[]) => ms.map((m) => `${m.name}:${m.collectionIds.map((i) => cs.find((c) => c.id === i)?.name).sort()}`).sort();
     expect(names(lib.marks, lib.collections)).toEqual(names(site.marks(), site.collections()));
+  });
+});
+
+describe("sharing", () => {
+  const other = () => (store.createUser("kim", hash), 2);
+  const share = (kind: "mark" | "collection", id: number, users: number[]) => shareStore(store).set(2, kind, id, false, users);
+  test("shared marks work offline, keep out of my own, and go when sharing stops", async () => {
+    const { lib, net, restart } = await phone();
+    const kim = other(), col = store.createCollection(kim, "Reefs", "");
+    const theirs = store.createMark(kim, { ...input, name: "Kim's reef", collectionIds: [col] });
+    await lib.sync();
+    expect(lib.shared.marks).toEqual([]);
+    share("collection", col, [1]);
+    await lib.sync();
+    net.online = false;
+    const again = await restart();
+    expect(again.shared.marks).toMatchObject([{ id: theirs, name: "Kim's reef", owner: "kim", collectionIds: [col] }]);
+    expect(again.shared.collections).toMatchObject([{ id: col, owner: "kim" }]);
+    expect(again.marks).toEqual([]);
+    await expect(again.saveMark({ ...input, name: "x" }, theirs)).rejects.toThrow();
+    net.online = true;
+    share("collection", col, []);
+    await again.sync();
+    expect(again.shared).toEqual({ marks: [], collections: [] });
+  });
+  test("a mark made on the phone can be shared, and shows as shared under its own number here", async () => {
+    const { lib, token } = await phone();
+    other();
+    await lib.sync();
+    const m = await lib.saveMark(input);
+    await lib.share("mark", m.id, async (id) => {
+      const r = await app.inject({ method: "PUT", url: `/api/shares/mark/${id}`, headers: { ...headers, "x-openmarks-device": token }, payload: { everyone: false, users: [2] } });
+      expect(r.statusCode).toBe(200);
+    });
+    expect(m.id).toBeLessThan(0);
+    expect(lib.sharing.shares).toEqual([{ kind: "mark", id: m.id, everyone: false, users: [2] }]);
+    expect(lib.sharing.people).toEqual([{ id: 2, username: "kim" }]);
+  });
+  test("sharing needs the website", async () => {
+    const { lib, net } = await phone();
+    await lib.sync();
+    net.online = false;
+    const m = await lib.saveMark(input);
+    await expect(lib.share("mark", m.id, async () => {})).rejects.toThrow("before it can be shared");
   });
 });

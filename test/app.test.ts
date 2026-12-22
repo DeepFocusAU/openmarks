@@ -191,7 +191,9 @@ describe("people", () => {
     expect((await post("/api/join", { token, username: "sam", password: next })).statusCode).toBe(404);
     const second = (await call("POST", "/api/invites", { note: "Oops" })).json();
     const [invite] = (await call("GET", "/api/people")).json().invites;
-    expect(invite.note).toBe("Oops");
+    expect(invite).toMatchObject({ note: "Oops", token: second.token });
+    // The one that expired is gone, not just hidden.
+    expect(store.db.prepare("SELECT count(*) FROM invites").pluck().get()).toBe(1);
     await call("DELETE", `/api/invites/${invite.id}`);
     expect((await post("/api/join", { token: second.token, username: "sam", password: next })).statusCode).toBe(404);
     expect(store.listUsers()).toHaveLength(n);

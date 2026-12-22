@@ -142,8 +142,20 @@ export const phoneApi: Api = {
 
   marks: async () => library.marks,
   collections: async () => library.collections,
-  shared: async () => ({ marks: [], collections: [] }), shares: async () => ({ people: [], shares: [], links: [] }), setShare: websiteOnly, setPublic: websiteOnly,
-  link: (hash) => new URL(`/${hash}`, account!.server.includes("://") ? account!.server : `https://${account!.server}`).href,
+  shared: async () => library.shared,
+  shares: async () => library.sharing,
+  setShare: (kind, id, who) => library.share(kind, id, (n) => online("PUT", `/api/shares/${kind}/${n}`, { json: who })),
+  async setPublic(mark, on) {
+    let made: { token: string | null } = { token: null };
+    await library.share("mark", mark, async (n) => { made = JSON.parse((await online("PUT", `/api/marks/${n}/link`, { json: { on } })).body) as typeof made; });
+    return made;
+  },
+  link(hash) {
+    // Something made here has the website's number in its link, once it has one.
+    const [, kind, id] = /^#(mark|collection)=(-\d+)$/.exec(hash) ?? [];
+    const there = id && library.websiteId(Number(id));
+    return there === null ? null : `${account!.server}/${there ? `#${kind}=${there}` : hash}`;
+  },
   saveMark: (m, id) => changed(library.saveMark(m, id)),
   deleteMark: (id) => changed(library.deleteMark(id)),
   bulk: (c) => changed(library.bulk(c)),
@@ -189,8 +201,8 @@ export const phoneApi: Api = {
     return JSON.parse(r.body) as ImportResult;
   },
   async export(format, title, markIds) {
-    const wanted = new Set(markIds), marks = library.marks.filter((m) => wanted.has(m.id));
-    const names = new Map(library.collections.map((c) => [c.id, c]));
+    const wanted = new Set(markIds), { shared } = library, marks = [...library.marks, ...shared.marks].filter((m) => wanted.has(m.id));
+    const names = new Map([...library.collections, ...shared.collections].map((c) => [c.id, c]));
     const pictures = new Map<number, { mime: string; image: Uint8Array }>();
     if (format === "kmz")
       for (const id of marks.flatMap((m) => m.photoIds)) {
