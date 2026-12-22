@@ -65,7 +65,8 @@ export function buildApp(o: { store: Store; layers: Layers; secureCookies: boole
             statusCode: r.status, headers: r.headers as Record<string, string>, rawPayload: r.raw, body: r.raw.toString(), json: () => JSON.parse(r.raw.toString()),
             cookies: ((r.headers["set-cookie"] as string[] | undefined) ?? []).map((line) => {
               const [pair, ...rest] = line.split("; "), at = pair!.indexOf("="), flags = new Map(rest.map((f) => f.split("=") as [string, string?]).map(([k, v]) => [k.toLowerCase(), v]));
-              return { name: pair!.slice(0, at), value: decodeURIComponent(pair!.slice(at + 1)), path: flags.get("path"), sameSite: flags.get("samesite"), ...(flags.has("httponly") && { httpOnly: true }), ...(flags.has("secure") && { secure: true }) };
+              // PHP clears a cookie by sending the word "deleted", already expired.
+              return { name: pair!.slice(0, at), value: flags.get("max-age") === "0" ? "" : decodeURIComponent(pair!.slice(at + 1)), path: flags.get("path"), sameSite: flags.get("samesite"), ...(flags.has("httponly") && { httpOnly: true }), ...(flags.has("secure") && { secure: true }) };
             }),
           };
         } catch (e) {
