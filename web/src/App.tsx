@@ -54,7 +54,7 @@ export function App() {
 }
 
 function SignIn({ onDone }: { onDone: () => void }) {
-  const [server, setServer] = useState("");
+  const [server, setServer] = useState(import.meta.env.VITE_SITE ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | null>(returned && OUTCOMES[returned]);

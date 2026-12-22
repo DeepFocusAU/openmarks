@@ -80,7 +80,7 @@ function Maps({ status, view, onShow }: { status: LayerStatus; view: () => Chart
   return (
     <section className="form" aria-label="Offline maps">
       <h3>Offline maps</h3>
-      <p className="hint">Your marks and photos are always on this phone. Download the chart for the places you go, and it works there without a connection.</p>
+      <p className="hint">Your marks, photos and documents are always on this phone. Download the chart for the places you go, and it works there without a connection.</p>
       {maps.areas.length > 0 && <ul className="sources">{maps.areas.map((a) => <AreaRow key={a.id} area={a} onShow={() => onShow(a.bounds)} />)}</ul>}
       {adding ? <AddArea status={status} view={view} onDone={() => setAdding(false)} /> : <button type="button" className="btn" onClick={() => setAdding(true)}><Icon name="download" />Download an area</button>}
     </section>

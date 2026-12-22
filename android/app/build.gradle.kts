@@ -32,7 +32,7 @@ android {
     lint { checkReleaseBuilds = false }
 }
 
-val webBuilt by tasks.registering {
+val webBuilt = tasks.register("webBuilt") {
     doLast { check(web.resolve("index.html").exists()) { "Run `npm run build:phone` first." } }
 }
 tasks.named("preBuild") { dependsOn(webBuilt) }

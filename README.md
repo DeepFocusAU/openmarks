@@ -13,6 +13,7 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 - **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
 - **Your own surveys:** load GeoTIFF depth grids, or images such as aerial photos and scanned charts, singly or in a ZIP. Where surveys overlap, the finest wins.
 - **Import and export:** GPX, KML and KMZ, with photos in KMZ.
+- **Android app:** works offline with downloaded charts and syncs with the website. See [android](android/README.md).
 
 ## Try it on Windows
 
