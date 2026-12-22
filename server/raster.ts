@@ -1,5 +1,6 @@
 import { fromFile, type GeoTIFF, type GeoTIFFImage } from "geotiff";
 import proj4 from "proj4";
+import { Blocks, needsRetiling, retile } from "./retile.ts";
 import { HALF, metresPerPixel } from "./tiler.ts";
 import { TILE } from "./terrarium.ts";
 
@@ -35,6 +36,8 @@ export interface RasterOptions {
   epsg?: number;
   /** For files that store depth as a positive number. */
   positiveDepths?: boolean;
+  /** A copy made by `rearrange`, to read from instead of the file itself. */
+  blocks?: string;
 }
 
 /** Heights outside this range are treated as gaps, because some files don't declare their empty value. */
@@ -49,6 +52,7 @@ export class Raster {
   private noData: number | null;
   private palette: number[] | null;
   private sign: number;
+  private blocks: Blocks | null;
 
   private constructor(tiff: GeoTIFF, image: GeoTIFFImage, info: RasterInfo, m: number[], opts: RasterOptions, palette: number[] | null) {
     this.tiff = tiff;
@@ -56,6 +60,7 @@ export class Raster {
     this.info = info;
     this.noData = image.getGDALNoData();
     this.palette = palette;
+    this.blocks = opts.blocks ? new Blocks(opts.blocks) : null;
     this.sign = opts.positiveDepths ? -1 : 1;
     const [a, b, c, d, e, f] = m as [number, number, number, number, number, number];
     const det = a * e - b * d;
@@ -120,7 +125,14 @@ export class Raster {
     return new Raster(tiff, image, { kind, width, height, epsg, maxzoom, bounds: [w, s, e, n] }, m, opts, palette);
   }
 
+  /** Makes a faster copy at `path` if this file needs one. */
+  async rearrange(path: string, onProgress: (fraction: number) => void): Promise<boolean> {
+    if (!needsRetiling(this.image)) return false;
+    await retile(this.image, path, onProgress);
+    return true;
+  }
   close() {
+    this.blocks?.close();
     return this.tiff.close();
   }
 
@@ -143,7 +155,7 @@ export class Raster {
     const right = Math.min(width, Math.ceil(maxX) + 2), bottom = Math.min(height, Math.ceil(maxY) + 2);
     if (left >= right || top >= bottom || !(await this.hasData(left, top, right, bottom))) return null;
     const w = right - left, h = bottom - top;
-    const bands = (await this.image.readRasters({ window: [left, top, right, bottom] })) as unknown as ArrayLike<number>[];
+    const bands = this.blocks ? this.blocks.read(left, top, right, bottom) : ((await this.image.readRasters({ window: [left, top, right, bottom] })) as unknown as ArrayLike<number>[]);
     const position = (r: number, q: number): [number, number] => {
       const j = Math.floor(r / STEP), i = Math.floor(q / STEP), v = (r - j * STEP + 0.5) / STEP, u = (q - i * STEP + 0.5) / STEP, k = j * n + i;
       const mix = (g: Float64Array) => (g[k]! * (1 - u) + g[k + 1]! * u) * (1 - v) + (g[k + n]! * (1 - u) + g[k + n + 1]! * u) * v;

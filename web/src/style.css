@@ -44,7 +44,7 @@ small { font-size: 13.500px; color: var(--muted); }
 .app.panel-shut { grid-template-columns: minmax(0, 1fr); }
 .panel-shut .panel { display: none; }
 .panel { grid-column: 1; grid-row: 1; display: flex; flex-direction: column; min-height: 0; background: var(--surface); border-right: 1px solid var(--line); }
-.chart { grid-column: 2; grid-row: 1; position: relative; min-width: 0; overflow: hidden; background: #d9f1ec; }
+.chart { grid-column: 2; grid-row: 1; position: relative; min-width: 0; overflow: hidden; background: #dde2e4; }
 .panel-shut .chart { grid-column: 1; }
 .map { position: absolute; inset: 0; z-index: 0; }
 .sheet-handle { display: none; }

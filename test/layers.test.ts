@@ -1,5 +1,5 @@
 import { zipSync } from "fflate";
-import { writeArrayBuffer } from "geotiff";
+import { fromArrayBuffer, writeArrayBuffer } from "geotiff";
 import { mkdtempSync, readdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import sharp from "sharp";
 import { beforeEach, describe, expect, test } from "vitest";
 import { Layers } from "../server/layers.ts";
 import { Loader } from "../server/loader.ts";
+import { Blocks, needsRetiling, retile } from "../server/retile.ts";
 import { projection } from "../server/raster.ts";
 import { decodeTerrarium } from "../server/terrarium.ts";
 
@@ -104,6 +105,22 @@ describe("loading GeoTIFFs", () => {
     expect(layers.remove(layers.info[0]!.id)).toBe(true);
     expect(layers.remove("nope")).toBe(false);
     expect(readdirSync(layers.dir)).toEqual(["broken.mbtiles"]);
+  });
+  test("rearranges a wide file stored in rows without changing any value", async () => {
+    const w = 2300, h = 700;
+    const values = Float32Array.from({ length: w * h }, (_, i) => (i % w < 1100 ? -9999 : Math.sin(i / 50) * 40));
+    const image = await (await fromArrayBuffer((await writeArrayBuffer(values, {
+      width: w, height: h, GeographicTypeGeoKey: 4326, GTModelTypeGeoKey: 2, ModelPixelScale: [0.001, 0.001, 0], ModelTiepoint: [0, 0, 0, 150, -33, 0], BitsPerSample: [32], SampleFormat: [3],
+    } as never)) as ArrayBuffer)).getImage();
+    expect(needsRetiling(image)).toBe(true);
+    const path = join(work, "copy");
+    await retile(image, path);
+    const blocks = new Blocks(path);
+    for (const window of [[0, 0, w, h], [1000, 500, 1600, 530], [2299, 699, 2300, 700]] as [number, number, number, number][]) {
+      const [want] = (await image.readRasters({ window })) as unknown as Float32Array[];
+      expect(Buffer.compare(Buffer.from((blocks.read(...window)[0] as Float32Array).buffer), Buffer.from(want!.buffer, want!.byteOffset, want!.byteLength))).toBe(0);
+    }
+    blocks.close();
   });
   test("knows the Australian grids", () => {
     for (const code of [4326, 28356, 7856, 32756, 3857, 3577, 3308, 3111]) expect(projection(code)).toBeTruthy();

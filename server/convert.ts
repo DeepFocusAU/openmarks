@@ -55,14 +55,25 @@ export interface ConvertOptions extends RasterOptions {
 export async function convert(input: string, output: string, opts: ConvertOptions): Promise<RasterInfo> {
   const raster = await Raster.open(input, opts);
   const info = raster.info;
-  await raster.close();
+  const copy = `${output}.blocks`;
+  rmSync(copy, { force: true });
+  let head = 0;
+  try {
+    if (await raster.rearrange(copy, (p) => opts.onProgress?.(p * 0.4))) head = 0.4;
+  } catch (e) {
+    rmSync(copy, { force: true });
+    throw e;
+  } finally {
+    await raster.close();
+  }
+  const progress = (p: number) => opts.onProgress?.(head + (1 - head) * p);
   const z = info.maxzoom, n = Math.min(BLOCK, 2 ** z);
   const blocks = blocksFor(info.bounds, z, n);
   const partial = `${output}.partial`;
   rmSync(partial, { force: true });
   const db = new Database(partial);
   const threads = Math.max(1, Math.min(6, availableParallelism() - 1, blocks.length));
-  const pool = new Pool(threads, { path: input, opts: { epsg: opts.epsg, positiveDepths: opts.positiveDepths }, z, n });
+  const pool = new Pool(threads, { path: input, opts: { epsg: opts.epsg, positiveDepths: opts.positiveDepths, blocks: head ? copy : undefined }, z, n });
   try {
     db.pragma("journal_mode = OFF");
     db.pragma("synchronous = OFF");
@@ -75,7 +86,7 @@ export async function convert(input: string, output: string, opts: ConvertOption
     await pool.run(blocks.map((block) => ({ block })), (tiles) => {
       save(z)(tiles);
       found += tiles.length;
-      opts.onProgress?.((++done / blocks.length) * 0.85);
+      progress((++done / blocks.length) * 0.85);
     });
     if (!found) throw new RasterError(info.kind === "depth" ? "No usable depths were found in this file." : "This image is empty.");
     for (let level = z - 1; level >= 0; level--) {
@@ -92,7 +103,7 @@ export async function convert(input: string, output: string, opts: ConvertOption
         }
       };
       await pool.run(jobs(), save(level));
-      opts.onProgress?.(0.85 + (0.15 * (z - level)) / z);
+      progress(0.85 + (0.15 * (z - level)) / z);
     }
     const meta = {
       name: opts.name, attribution: opts.attribution, datum: "", format: "webp", minzoom: 0, maxzoom: z, bounds: info.bounds.map((v) => v.toFixed(6)).join(","),
@@ -109,5 +120,6 @@ export async function convert(input: string, output: string, opts: ConvertOption
     throw e;
   } finally {
     await pool.close();
+    rmSync(copy, { force: true });
   }
 }

@@ -11,7 +11,7 @@ maplibregl.setWorkerUrl(workerUrl);
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 const LAND = "#efe6cf";
-const PLAIN_STYLE: StyleSpecification = { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#d4ebf0" } }] };
+const PLAIN_STYLE: StyleSpecification = { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#dde2e4" } }] };
 const EMPTY = { type: "FeatureCollection" as const, features: [] };
 
 /** Shallow to deep, evenly spaced over the depth range being shown. */
@@ -79,7 +79,8 @@ export async function loadStyle(): Promise<{ style: StyleSpecification; basemap:
     const style = (await res.json()) as StyleSpecification;
     for (const l of style.layers) {
       if (l.type === "background") l.paint = { "background-color": LAND };
-      if (l.id === "water" && l.type === "fill") l.paint = { ...l.paint, "fill-color": "#d9f1ec" };
+      // Water without depth data is grey, so it can't be mistaken for shallows.
+      if (l.id === "water" && l.type === "fill") l.paint = { ...l.paint, "fill-color": "#dde2e4" };
       if (l.id === "landcover_wood" && l.type === "fill") l.paint = { ...l.paint, "fill-color": "#dfdcbd" };
       if (l.id === "landuse_residential" && l.type === "fill") l.paint = { ...l.paint, "fill-color": "#e8dcc2" };
     }
@@ -318,7 +319,9 @@ export class Chart {
 
   /** Moves to a point, keeping it clear of the panel that covers part of the map. */
   goTo(p: LngLat, zoom: number, padding: Padding) {
-    this.map.flyTo({ center: p, zoom: Math.max(this.map.getZoom(), zoom), padding, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900 });
+    // An offset, because the map would keep padding and add it to every later move.
+    const offset: [number, number] = [(padding.left - padding.right) / 2, (padding.top - padding.bottom) / 2];
+    this.map.flyTo({ center: p, zoom: Math.max(this.map.getZoom(), zoom), offset, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900 });
   }
   fitBounds([w, s, e, n]: [number, number, number, number], padding: Padding) {
     this.fit([{ lng: w, lat: s }, { lng: e, lat: n }], padding, 16);

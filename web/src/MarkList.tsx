@@ -84,7 +84,7 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onOpen, 
         {shown.map((m) => (
           <li key={m.id}>
             {picked ? (
-              <label className="item"><input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(m.id)} /><Symbol type={m.type} confirmed={m.confirmed} /><span className="name">{m.name}</span></label>
+              <label className="item"><input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(m.id)} /><Symbol type={m.type} confirmed={m.confirmed} /><span className="name">{m.name}<small>{typeLabel(m.type)}{m.confirmed ? "" : ", not confirmed"}</small></span></label>
             ) : (
               <button type="button" className="item" onClick={() => onOpen(m)}><Symbol type={m.type} confirmed={m.confirmed} /><span className="name">{m.name}<small>{typeLabel(m.type)}{m.confirmed ? "" : ", not confirmed"}</small></span></button>
             )}
