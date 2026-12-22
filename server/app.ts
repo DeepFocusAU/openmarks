@@ -13,6 +13,7 @@ import { places } from "./places.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
 import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "./exchange.ts";
+import { addSyncRoutes, deviceStore } from "./sync.ts";
 import { preparePhoto } from "./photos.ts";
 import { projection } from "./raster.ts";
 
@@ -22,6 +23,8 @@ const COOKIE = "openmarks_session";
 declare module "fastify" {
   interface FastifyRequest {
     user: { id: number; username: string };
+    /** Set when the request comes from the phone app, by the number of its sign-in. */
+    device?: number;
   }
 }
 
@@ -58,11 +61,14 @@ const param = (req: FastifyRequest) => {
   return id;
 };
 
-const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", CALLBACK]);
+const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", "/api/device-login", CALLBACK]);
+/** A phone app stays signed in for good, so it can't change who gets in: that takes a sign-in on the website. */
+const NOT_FOR_DEVICES = /^\/api\/(password|google|devices|logout)(\/|$)/;
 
 export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; google?: Google | null; trustProxy?: boolean }) {
   const { store, layers, loader, google = null } = opts;
   const app = Fastify({ bodyLimit: 1 << 20, trustProxy: opts.trustProxy ?? false });
+  const devices = deviceStore(store);
   const throttle = new LoginThrottle();
   // Checked when a username doesn't exist, so that both failures take the same time.
   const decoy = hashPassword(newToken());
@@ -99,6 +105,15 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     // A cross-site form can't add a header, which with the strict cookie rules out forged requests.
     if (req.method !== "GET" && req.headers["x-openmarks"] !== "1") throw new HttpError(403, "That request was blocked.");
     if (OPEN.has(path)) return;
+    const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
+    if (bearer) {
+      const found = devices.find(bearer);
+      if (!found) throw new HttpError(401, "Sign in to continue.");
+      if (NOT_FOR_DEVICES.test(path)) throw new HttpError(403, "Do this on the OpenMarks website.");
+      req.user = { id: found.id, username: found.username };
+      req.device = found.device;
+      return;
+    }
     const token = req.cookies[COOKIE];
     const user = token && store.sessionUser(hashToken(token));
     if (!user) throw new HttpError(401, "Sign in to continue.");
@@ -120,7 +135,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   };
 
   app.get("/api/health", async () => ({ ok: true }));
-  app.post("/api/login", async (req, reply) => {
+  const checkLogin = async (req: FastifyRequest) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const username = text(b.username, 100, "Username");
     const password = typeof b.password === "string" ? b.password.slice(0, 200) : "";
@@ -134,8 +149,17 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
       throw new HttpError(401, "That username and password don't match.");
     }
     throttle.clear(keys);
+    return user;
+  };
+  app.post("/api/login", async (req, reply) => {
+    const user = await checkLogin(req);
     signIn(reply, user.id);
     return { username: user.username };
+  });
+  app.post("/api/device-login", async (req) => {
+    const user = await checkLogin(req);
+    const name = text((req.body as { device?: unknown }).device, 100, "Device name") || "Phone";
+    return { username: user.username, token: devices.add(user.id, name) };
   });
   app.post("/api/logout", async (req, reply) => {
     store.dropSession(hashToken(req.cookies[COOKIE]!));
@@ -352,6 +376,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   });
 
   const status = (): LayerStatus => ({ layers: layers.info, jobs: loader.jobs, maxzoom: layers.maxzoom, version: layers.version });
+  addSyncRoutes(app, { store, layers, status, devices, readMark, required, text, param });
   app.get("/api/layers", async () => status());
   app.post("/api/layers", async (req) => {
     const q = req.query as Record<string, string | undefined>;

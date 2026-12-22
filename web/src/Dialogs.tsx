@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { LngLat } from "../../shared/geo.ts";
-import { MARK_TYPES, type Collection, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
+import { MARK_TYPES, type Collection, type Device, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
 import { Dialog, GoogleLogo, Problem, Segmented, Toggle } from "./ui.tsx";
@@ -134,6 +134,24 @@ function GoogleAccount({ note }: { note?: string }) {
   );
 }
 
+/** Phones stay signed in, so a lost one has to be removable from here. */
+function Phones() {
+  const [devices, setDevices] = useState<Device[]>([]);
+  const [problem, setProblem] = useState<string | null>(null);
+  const read = () => api.devices().then(setDevices, () => {});
+  useEffect(() => { void read(); }, []);
+  if (!devices.length) return null;
+  return (
+    <section className="form" aria-label="Phones">
+      {devices.map((d) => (
+        <div className="row" key={d.id}><span>{d.name}<br /><small>Last synced {new Date(d.seenAt).toLocaleString("en-AU", { dateStyle: "medium", timeStyle: "short" })}</small></span>
+          <button type="button" className="link" onClick={() => api.removeDevice(d.id).then(read, (e: Error) => setProblem(e.message))}>Sign out</button></div>
+      ))}
+      <Problem text={problem} />
+    </section>
+  );
+}
+
 export function AccountDialog({ username, note, onClose, onSignedOut }: { username: string; note?: string; onClose: () => void; onSignedOut: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -142,6 +160,7 @@ export function AccountDialog({ username, note, onClose, onSignedOut }: { userna
   return (
     <Dialog title={username} onClose={onClose}>
       <GoogleAccount note={note} />
+      <Phones />
       <form className="form" onSubmit={async (e) => {
         e.preventDefault();
         setProblem(null);
@@ -158,7 +177,7 @@ export function AccountDialog({ username, note, onClose, onSignedOut }: { userna
         <label className="field"><span>Current password</span><input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required /></label>
         <label className="field"><span>New password</span><input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={10} required /><small>At least 10 characters.</small></label>
         <Problem text={problem} />
-        {saved && <p role="status">Password changed. Other devices have been signed out.</p>}
+        {saved && <p role="status">Password changed. Other devices, including phones with the app, have been signed out.</p>}
         <div className="row"><button className="btn primary">Change password</button><button type="button" className="btn" onClick={() => api.logout().finally(onSignedOut)}>Sign out</button></div>
       </form>
     </Dialog>

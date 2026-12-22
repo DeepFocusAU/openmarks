@@ -1,0 +1,449 @@
+import type { ChartLayer, Collection, Mark, MarkInput, SyncState } from "../../../shared/types.ts";
+
+/**
+ * The phone's copy of the marks. It holds the website's version as last seen, plus the changes made here
+ * since, in order. What the person sees is the two combined, so everything works without a connection.
+ * The website is the master: where both changed the same thing, its version is kept and the person is told.
+ *
+ * Things made on the phone get negative numbers, which they keep here for good. `ids` says which number the
+ * website gave them, so nothing on screen changes identity when a sync finishes.
+ */
+
+export interface Reply { status: number; body: string; etag?: string }
+export interface Host {
+  load(): Promise<string | null>;
+  save(json: string): Promise<void>;
+  /** Status 0 means the website couldn't be reached. */
+  http(method: string, path: string, send?: { json?: unknown; file?: string; etag?: string }): Promise<Reply>;
+}
+
+type Kind = "m" | "p" | "c";
+type Fields = Omit<MarkInput, "collectionIds">;
+const FIELDS = ["name", "type", "lat", "lng", "description", "origin", "confirmed"] as const satisfies (keyof Fields)[];
+const LABELS: Record<string, string> = { name: "name", type: "type", lat: "position", description: "description", origin: "origin", confirmed: "confirmed" };
+
+type Op = { n: number; at: string } & (
+  | { op: "addMark"; id: number; key: string; input: MarkInput }
+  | { op: "editMark"; id: number; set: Partial<Fields>; was: Partial<Fields>; add: number[]; remove: number[] }
+  | { op: "deleteMark"; id: number; was: Fields }
+  | { op: "addCollection"; id: number; key: string; name: string; description: string }
+  | { op: "editCollection"; id: number; name: string; description: string; was: { name: string; description: string } }
+  | { op: "deleteCollection"; id: number }
+  | { op: "addPhoto"; id: number; mark: number; key: string; file: string }
+  | { op: "deletePhoto"; id: number }
+);
+type NewOp = Op extends infer O ? (O extends Op ? Omit<O, "n" | "at"> : never) : never;
+
+export interface Notice { id: number; at: string; text: string }
+interface Saved {
+  library: string | null;
+  etag: string | null;
+  syncedAt: string | null;
+  marks: Mark[];
+  collections: Collection[];
+  layers: ChartLayer[];
+  ids: Record<string, [Kind, number]>;
+  ops: Op[];
+  notices: Notice[];
+  /** Counts everything made here, for numbering it. */
+  count: number;
+}
+const EMPTY: Saved = { library: null, etag: null, syncedAt: null, marks: [], collections: [], layers: [], ids: {}, ops: [], notices: [], count: 0 };
+
+export type Phase = "idle" | "syncing" | "offline" | "signedOut" | "different" | "failed";
+export interface SyncStatus { phase: Phase; pending: number; syncedAt: string | null; notices: Notice[]; message: string | null }
+
+export class LibraryError extends Error {}
+/** Ends a sync early. What is still waiting stays waiting. */
+class Stop extends Error {
+  phase: Phase;
+  constructor(phase: Phase, message = "") {
+    super(message);
+    this.phase = phase;
+  }
+}
+
+const fieldsOf = (m: Fields): Fields => ({ name: m.name, type: m.type, lat: m.lat, lng: m.lng, description: m.description, origin: m.origin, confirmed: m.confirmed });
+const differ = (a: Partial<Fields>, b: Partial<Fields>, keys: readonly (keyof Fields)[] = FIELDS) => keys.filter((k) => a[k] !== b[k]);
+const show = (m: Partial<Fields>, k: keyof Fields) =>
+  k === "lat" ? `position ${m.lat!.toFixed(5)}, ${m.lng!.toFixed(5)}` : k === "confirmed" ? (m.confirmed ? "confirmed" : "not confirmed") : `${LABELS[k]} “${String(m[k]) || "blank"}”`;
+const list = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
+
+export class Library {
+  private s: Saved = structuredClone(EMPTY);
+  private host: Host;
+  private uuid: () => string;
+  private running: Promise<void> | null = null;
+  private again = false;
+  private phase: Phase = "idle";
+  private message: string | null = null;
+  private writing: Promise<void> = Promise.resolve();
+  private view: { marks: Mark[]; collections: Collection[] } | null = null;
+  /** Called after anything changes. `data` is false when only the sync status did. */
+  onChange: (data: boolean) => void = () => {};
+
+  constructor(host: Host, uuid: () => string = () => crypto.randomUUID()) {
+    this.host = host;
+    this.uuid = uuid;
+  }
+
+  async open() {
+    const text = await this.host.load();
+    this.s = text ? { ...structuredClone(EMPTY), ...(JSON.parse(text) as Saved) } : structuredClone(EMPTY);
+    this.view = null;
+  }
+  async clear() {
+    await this.running?.catch(() => {});
+    this.s = structuredClone(EMPTY);
+    this.phase = "idle";
+    await this.save();
+  }
+  /** Finishes only once the change is safely on the phone. */
+  private save() {
+    this.view = null;
+    this.writing = this.writing.catch(() => {}).then(() => this.host.save(JSON.stringify(this.s)));
+    return this.writing;
+  }
+
+  get status(): SyncStatus {
+    return { phase: this.phase, pending: this.s.ops.length, syncedAt: this.s.syncedAt, notices: this.s.notices, message: this.message };
+  }
+  get layers() {
+    return this.s.layers;
+  }
+  get marks() {
+    return this.current().marks;
+  }
+  get collections() {
+    return this.current().collections;
+  }
+  /** Every photo in use: its number here, and the website's number for it if it has one. */
+  get photos(): { id: number; remote: number | null }[] {
+    return this.marks.flatMap((m) => m.photoIds.map((id) => ({ id, remote: this.remote(id) })));
+  }
+  private remote = (id: number): number | null => (id > 0 ? id : this.s.ids[id]?.[1] ?? null);
+
+  private current() {
+    if (this.view) return this.view;
+    const marks = new Map(this.s.marks.map((m) => [m.id, m]));
+    let collections = this.s.collections;
+    const home = collections.find((c) => c.isDefault)?.id;
+    const settle = (ids: number[]) => (ids.length || home === undefined ? ids : [home]);
+    for (const o of this.s.ops) {
+      const m = "id" in o ? marks.get(o.op === "addPhoto" ? o.mark : o.id) : undefined;
+      if (o.op === "addMark") marks.set(o.id, { ...o.input, collectionIds: settle(o.input.collectionIds), id: o.id, photoIds: [], createdAt: o.at, updatedAt: o.at });
+      else if (o.op === "editMark" && m) marks.set(o.id, { ...m, ...o.set, collectionIds: settle(this.moved(m.collectionIds, o)), updatedAt: o.at });
+      else if (o.op === "deleteMark") marks.delete(o.id);
+      else if (o.op === "addCollection") collections = [...collections, { id: o.id, name: o.name, description: o.description, isDefault: false }];
+      else if (o.op === "editCollection") collections = collections.map((c) => (c.id === o.id ? { ...c, name: o.name, description: o.description } : c));
+      else if (o.op === "deleteCollection") {
+        collections = collections.filter((c) => c.id !== o.id);
+        for (const x of marks.values()) if (x.collectionIds.includes(o.id)) marks.set(x.id, { ...x, collectionIds: settle(x.collectionIds.filter((c) => c !== o.id)) });
+      } else if (o.op === "addPhoto" && m) marks.set(o.mark, { ...m, photoIds: [...m.photoIds, o.id] });
+      else if (o.op === "deletePhoto") for (const x of marks.values()) if (x.photoIds.includes(o.id)) marks.set(x.id, { ...x, photoIds: x.photoIds.filter((p) => p !== o.id) });
+    }
+    const order = new Intl.Collator("en", { sensitivity: "base" }).compare;
+    return (this.view = {
+      marks: [...marks.values()].sort((a, b) => order(a.name, b.name)),
+      collections: [...collections].sort((a, b) => +a.isDefault - +b.isDefault || order(a.name, b.name)),
+    });
+  }
+  private moved = (ids: number[], o: { add: number[]; remove: number[] }) => [...new Set([...ids, ...o.add])].filter((c) => !o.remove.includes(c));
+
+  private async record(...ops: NewOp[]) {
+    const at = new Date().toISOString();
+    this.s.ops.push(...ops.map((o) => ({ ...o, n: ++this.s.count, at }) as Op));
+    await this.save();
+    this.onChange(true);
+  }
+  private newId = () => -++this.s.count;
+  private mark(id: number): Mark {
+    const m = this.marks.find((x) => x.id === id);
+    if (!m) throw new LibraryError("That mark no longer exists.");
+    return m;
+  }
+  private freeName(name: string, except?: number) {
+    if (this.collections.some((c) => c.id !== except && c.name.toLowerCase() === name.toLowerCase())) throw new LibraryError("You already have a collection with that name.");
+  }
+
+  async saveMark(input: MarkInput, id?: number): Promise<Mark> {
+    const clean: MarkInput = { ...input, name: input.name.trim(), description: input.description.trim(), origin: input.origin.trim(), collectionIds: [...new Set(input.collectionIds)] };
+    if (!clean.name) throw new LibraryError("Name is required.");
+    if (id === undefined) {
+      id = this.newId();
+      await this.record({ op: "addMark", id, key: this.uuid(), input: clean });
+    } else {
+      const edit = this.edit(this.mark(id), clean);
+      if (edit) await this.record(edit);
+    }
+    return this.mark(id);
+  }
+  /** Only what the person changed is sent, so edits to other parts of the same mark on the website survive. */
+  private edit(m: Mark, next: MarkInput): NewOp | null {
+    const changed = new Set(differ(m, next));
+    if (changed.has("lat") || changed.has("lng")) changed.add("lat").add("lng");
+    const pick = (from: Fields) => Object.fromEntries([...changed].map((k) => [k, from[k]])) as Partial<Fields>;
+    const add = next.collectionIds.filter((c) => !m.collectionIds.includes(c)), remove = m.collectionIds.filter((c) => !next.collectionIds.includes(c));
+    if (!changed.size && !add.length && !remove.length) return null;
+    return { op: "editMark", id: m.id, set: pick(next), was: pick(m), add, remove };
+  }
+  async deleteMark(id: number) {
+    await this.record({ op: "deleteMark", id, was: fieldsOf(this.mark(id)) });
+  }
+  async bulk(c: { ids: number[]; addCollection?: number; removeCollection?: number; type?: Mark["type"]; confirmed?: boolean; delete?: boolean }) {
+    const home = this.collections.find((x) => x.isDefault)?.id;
+    const ops = [...new Set(c.ids)].flatMap((id): NewOp[] => {
+      const m = this.mark(id);
+      if (c.delete) return [{ op: "deleteMark", id, was: fieldsOf(m) }];
+      let cols = m.collectionIds.filter((x) => x !== c.removeCollection);
+      // Filing a mark somewhere takes it out of Unsorted.
+      if (c.addCollection !== undefined) cols = [...new Set([...cols.filter((x) => x !== home || c.addCollection === home), c.addCollection])];
+      const edit = this.edit(m, { ...m, collectionIds: cols, type: c.type ?? m.type, confirmed: c.confirmed ?? m.confirmed });
+      return edit ? [edit] : [];
+    });
+    if (ops.length) await this.record(...ops);
+  }
+  async saveCollection(name: string, description: string, id?: number): Promise<number> {
+    [name, description] = [name.trim(), description.trim()];
+    if (!name) throw new LibraryError("Name is required.");
+    this.freeName(name, id);
+    if (id === undefined) {
+      id = this.newId();
+      await this.record({ op: "addCollection", id, key: this.uuid(), name, description });
+      return id;
+    }
+    const old = this.collections.find((c) => c.id === id);
+    if (!old || old.isDefault) throw new LibraryError("That collection can't be changed.");
+    await this.record({ op: "editCollection", id, name, description, was: { name: old.name, description: old.description } });
+    return id;
+  }
+  async deleteCollection(id: number) {
+    if (this.collections.find((c) => c.id === id)?.isDefault !== false) throw new LibraryError("That collection can't be deleted.");
+    await this.record({ op: "deleteCollection", id });
+  }
+  /** `store` keeps the picture on the phone under the number it's given, and returns the file to send later. */
+  async addPhoto(mark: number, store: (id: number) => Promise<string>): Promise<number> {
+    if (this.mark(mark).photoIds.length >= 50) throw new LibraryError("A mark can have up to 50 photos.");
+    const id = this.newId();
+    await this.record({ op: "addPhoto", id, mark, key: this.uuid(), file: await store(id) });
+    return id;
+  }
+  deletePhoto(id: number) {
+    return this.record({ op: "deletePhoto", id });
+  }
+  async dismiss(id: number) {
+    this.s.notices = this.s.notices.filter((n) => n.id !== id);
+    await this.save();
+    this.onChange(false);
+  }
+
+  /** Sends what is waiting and fetches what is new. A call during a sync makes it go round once more. */
+  sync(): Promise<void> {
+    if (this.running) {
+      this.again = true;
+      return this.running;
+    }
+    return (this.running = this.run().finally(() => {
+      this.running = null;
+      this.onChange(false);
+    }));
+  }
+  private async run() {
+    this.phase = "syncing";
+    this.message = null;
+    this.onChange(false);
+    try {
+      do {
+        this.again = false;
+        await this.pull();
+        while (this.s.ops.length) {
+          await this.push(this.s.ops[0]!);
+          this.onChange(true);
+          if (this.s.ops.length === 0) await this.pull();
+        }
+      } while (this.again);
+      this.phase = "idle";
+    } catch (e) {
+      if (!(e instanceof Stop)) console.error("Sync failed", e);
+      this.phase = e instanceof Stop ? e.phase : "failed";
+      this.message = (e as Error).message || null;
+    }
+  }
+
+  private async ask(method: string, path: string, send?: Parameters<Host["http"]>[2]): Promise<Reply & { error: string }> {
+    const r = await this.host.http(method, path, send);
+    if (r.status === 0) throw new Stop("offline");
+    if (r.status === 401) throw new Stop("signedOut");
+    let error = "";
+    if (r.status >= 400) {
+      // Something that isn't OpenMarks can answer at the same address, such as a hotel's Wi-Fi page.
+      try { error = String((JSON.parse(r.body) as { error?: unknown }).error ?? ""); } catch { throw new Stop("offline"); }
+      if (r.status >= 500 || r.status === 429 || r.status === 403) throw new Stop("failed", error);
+    }
+    return { ...r, error };
+  }
+  private parse<T>(body: string): T {
+    try { return JSON.parse(body) as T; } catch { throw new Stop("offline"); }
+  }
+
+  private async pull() {
+    const r = await this.ask("GET", "/api/sync", { etag: this.s.etag ?? undefined });
+    if (r.status === 404) throw new Stop("failed", "The website needs an update before it can sync with this app.");
+    this.s.syncedAt = new Date().toISOString();
+    if (r.status === 304) return void (await this.save());
+    const found = this.parse<SyncState>(r.body);
+    if (!found.library || !Array.isArray(found.marks)) throw new Stop("offline");
+    if (this.s.library && this.s.library !== found.library) throw new Stop("different");
+    this.s.library = found.library;
+    this.s.etag = r.etag ?? null;
+    this.s.marks = found.marks.map(this.fromSite());
+    const here = this.numbers();
+    this.s.collections = found.collections.map((c) => ({ ...c, id: here(c.id, "c") }));
+    this.s.layers = found.layers;
+    await this.save();
+    this.onChange(true);
+  }
+
+  /** Website numbers to the ones used here. Marks, photos and collections are numbered separately there. */
+  private numbers() {
+    const back = new Map(Object.entries(this.s.ids).map(([id, [kind, remote]]) => [kind + remote, Number(id)]));
+    return (id: number, kind: Kind) => back.get(kind + id) ?? id;
+  }
+  private fromSite() {
+    const here = this.numbers();
+    return (m: Mark): Mark => ({ ...m, id: here(m.id, "m"), collectionIds: m.collectionIds.map((c) => here(c, "c")), photoIds: m.photoIds.map((p) => here(p, "p")) });
+  }
+
+  private tell(text: string) {
+    this.s.notices.push({ id: ++this.s.count, at: new Date().toISOString(), text });
+  }
+  /** Collections deleted on the website are left out, and the website files the mark under Unsorted if none remain. */
+  private toSite(m: MarkInput) {
+    const known = new Set(this.s.collections.map((c) => c.id));
+    return { ...fieldsOf(m), collectionIds: m.collectionIds.filter((c) => known.has(c)).map((c) => this.remote(c)!) };
+  }
+  private put(mark: Mark) {
+    const m = this.fromSite()(mark);
+    this.s.marks = [...this.s.marks.filter((x) => x.id !== m.id), m];
+  }
+
+  /** Sends one change, then takes it off the list. If the phone stops in between, sending it again does no harm. */
+  private async push(o: Op) {
+    for (let tries = 0; !(await this.attempt(o)); tries++) {
+      if (tries === 4) throw new Stop("failed", "A mark kept changing on the website. It will be tried again.");
+      await this.pull();
+    }
+    this.s.ops = this.s.ops.filter((x) => x.n !== o.n);
+    this.s.etag = null;
+    await this.save();
+  }
+  /** False means the website changed in the meantime, so it needs another look first. */
+  private async attempt(o: Op): Promise<boolean> {
+    const on = (id: number) => this.s.marks.find((m) => m.id === id);
+    const refused = (what: string, error: string) => this.tell(`${what} couldn't be saved on the website. ${error}`);
+    switch (o.op) {
+      case "addMark": {
+        const r = await this.ask("POST", "/api/sync/marks", { json: { ...this.toSite(o.input), key: o.key, createdAt: o.at } });
+        if (r.status < 300) {
+          const mark = this.parse<Mark>(r.body);
+          this.s.ids[o.id] = ["m", mark.id];
+          this.put(mark);
+        } else if (r.status !== 404) refused(`The mark ${list(FIELDS.filter((k) => k !== "lng").map((k) => show(o.input, k)))}`, r.error);
+        return true;
+      }
+      case "editMark": {
+        const now = on(o.id);
+        if (!now) {
+          this.tell(`A mark you changed here was deleted on the website, so it's gone here too. Your change was: ${list(differ(o.set, {}).filter((k) => k !== "lng").map((k) => show(o.set, k))) || "its collections"}.`);
+          return true;
+        }
+        const keys = Object.keys(o.set) as (keyof Fields)[];
+        const moved = keys.includes("lat") && (now.lat !== o.was.lat || now.lng !== o.was.lng) && (now.lat !== o.set.lat || now.lng !== o.set.lng);
+        const lost = keys.filter((k) => (k === "lat" || k === "lng" ? moved : now[k] !== o.was[k] && now[k] !== o.set[k]));
+        const kept = Object.fromEntries(keys.filter((k) => !lost.includes(k)).map((k) => [k, o.set[k]])) as Partial<Fields>;
+        const next: MarkInput = { ...fieldsOf(now), ...kept, collectionIds: this.moved(now.collectionIds, o) };
+        const r = await this.ask("PUT", `/api/sync/marks/${this.remote(o.id)}`, { json: { ...this.toSite(next), unchangedSince: now.updatedAt } });
+        if (r.status === 409 || r.status === 404) return false;
+        if (r.status < 300) {
+          this.put(this.parse<Mark>(r.body));
+          if (lost.length) this.tell(`“${now.name}” was changed both here and on the website, and the website's version was kept. Yours was: ${list(lost.filter((k) => k !== "lng").map((k) => show(o.set, k)))}.`);
+        } else refused(`Your change to “${now.name}”`, r.error);
+        return true;
+      }
+      case "deleteMark": {
+        const now = on(o.id);
+        if (!now) return true;
+        if (differ(now, o.was).length) {
+          this.tell(`You deleted “${o.was.name}” here, but it had been changed on the website, so it was kept.`);
+          return true;
+        }
+        const r = await this.ask("DELETE", `/api/sync/marks/${this.remote(o.id)}?${new URLSearchParams({ unchangedSince: now.updatedAt })}`);
+        if (r.status === 409) return false;
+        if (r.status < 300 || r.status === 404) this.s.marks = this.s.marks.filter((m) => m.id !== o.id);
+        else refused(`Deleting “${now.name}”`, r.error);
+        return true;
+      }
+      case "addCollection": {
+        const r = await this.ask("POST", "/api/sync/collections", { json: { key: o.key, name: o.name, description: o.description } });
+        if (r.status >= 300) refused(`The collection “${o.name}”`, r.error);
+        else {
+          const { id } = this.parse<{ id: number }>(r.body);
+          this.s.ids[o.id] = ["c", id];
+          // One of the same name on the website is now this one, so marks here have to point at it.
+          const swap = (c: number) => (c === id ? o.id : c);
+          this.s.marks = this.s.marks.map((m) => ({ ...m, collectionIds: m.collectionIds.map(swap) }));
+          for (const x of this.s.ops) {
+            if (x.op === "addMark") x.input.collectionIds = x.input.collectionIds.map(swap);
+            if (x.op === "editMark") [x.add, x.remove] = [x.add.map(swap), x.remove.map(swap)];
+          }
+          const old = this.s.collections.find((c) => c.id === id);
+          this.s.collections = [...this.s.collections.filter((c) => c.id !== id && c.id !== o.id), { id: o.id, name: old?.name ?? o.name, description: old?.description ?? o.description, isDefault: false }];
+        }
+        return true;
+      }
+      case "editCollection": {
+        const now = this.s.collections.find((c) => c.id === o.id);
+        if (!now) return true;
+        const name = now.name === o.was.name ? o.name : now.name, description = now.description === o.was.description ? o.description : now.description;
+        if (name !== o.name || description !== o.description) this.tell(`The collection “${now.name}” was changed both here and on the website, and the website's version was kept. Yours was “${o.name}”.`);
+        const r = await this.ask("PUT", `/api/collections/${this.remote(o.id)}`, { json: { name, description } });
+        if (r.status < 300) this.s.collections = this.s.collections.map((c) => (c.id === o.id ? { ...c, name, description } : c));
+        else if (r.status !== 404) refused(`The new name “${o.name}” for the collection “${now.name}”`, r.error);
+        return true;
+      }
+      case "deleteCollection": {
+        if (!this.s.collections.some((c) => c.id === o.id)) return true;
+        const r = await this.ask("DELETE", `/api/collections/${this.remote(o.id)}`);
+        if (r.status >= 300 && r.status !== 404) return refused("Deleting a collection", r.error), true;
+        const home = this.s.collections.find((c) => c.isDefault)!.id;
+        this.s.collections = this.s.collections.filter((c) => c.id !== o.id);
+        this.s.marks = this.s.marks.map((m) => {
+          const left = m.collectionIds.filter((c) => c !== o.id);
+          return { ...m, collectionIds: left.length ? left : [home] };
+        });
+        return true;
+      }
+      case "addPhoto": {
+        const now = on(o.mark);
+        // Deleted here later on: there's nothing to add it to, and nothing to tell.
+        const gone = () => { if (!this.s.ops.some((x) => x.op === "deleteMark" && x.id === o.mark)) this.tell("A photo you added wasn't kept, because its mark was deleted on the website."); };
+        if (!now) return gone(), true;
+        const r = await this.ask("POST", `/api/sync/marks/${this.remote(o.mark)}/photos?${new URLSearchParams({ key: o.key })}`, { file: o.file });
+        if (r.status < 300) {
+          this.s.ids[o.id] = ["p", this.parse<{ id: number }>(r.body).id];
+          this.s.marks = this.s.marks.map((m) => (m.id === o.mark ? { ...m, photoIds: [...m.photoIds, o.id] } : m));
+        } else if (r.status === 404) return gone(), true;
+        else refused(`A photo of “${now.name}”`, r.error);
+        return true;
+      }
+      case "deletePhoto": {
+        const remote = this.remote(o.id);
+        if (remote === null) return true;
+        const r = await this.ask("DELETE", `/api/photos/${remote}`);
+        if (r.status >= 300 && r.status !== 404) return refused("Deleting a photo", r.error), true;
+        this.s.marks = this.s.marks.map((m) => ({ ...m, photoIds: m.photoIds.filter((p) => p !== o.id) }));
+        return true;
+      }
+    }
+  }
+}

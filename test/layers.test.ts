@@ -49,6 +49,27 @@ describe("loading GeoTIFFs", () => {
     expect(decodeTerrarium(data, info.channels).length).toBe(512 * 512);
     expect(readdirSync(work)).toEqual([]);
   });
+  test("hands out an area in packs that add up to the whole, exactly as stored", async () => {
+    await load(await depthTiff());
+    const id = layers.info[0]!.id, all = { bounds: [151, -34, 152, -33] as [number, number, number, number], maxzoom: 24 };
+    const { tiles, bytes } = layers.size(all).layers[0]!;
+    const got = new Map<string, number>();
+    let after: [number, number, number] | null = null, packs = 0;
+    for (let more = true; more; packs++) {
+      const pack = layers.pack(id, all, after, 1)!;
+      for (const t of pack.tiles) {
+        got.set(`${t.z}/${t.x}/${t.y}`, t.data.length);
+        expect(layers.raw(id, t.z, t.x, t.y)).toEqual(t.data);
+        after = [t.z, t.x, t.y];
+      }
+      more = pack.more;
+    }
+    expect(packs).toBe(tiles);
+    expect(tiles).toBeGreaterThan(layers.info[0]!.maxzoom);
+    expect([got.size, [...got.values()].reduce((a, b) => a + b, 0)]).toEqual([tiles, bytes]);
+    expect(layers.size({ ...all, maxzoom: 3 }).layers[0]!.tiles).toBe(4);
+    expect(layers.size({ bounds: [10, 10, 20, 20], maxzoom: 24 }).layers[0]).toMatchObject({ tiles: 0, bytes: 0 });
+  });
   test("turns positive depths the right way up", async () => {
     await load(await depthTiff({}, 1), { positiveDepths: true });
     expect((await layers.sample([middle(10, 10)]))[0]!.elevation).toBeCloseTo(-20, 1);

@@ -62,6 +62,15 @@ export interface ImportResult {
   ignored: number;
   photos: number;
 }
+/** Everything a phone keeps a copy of. */
+export interface SyncState {
+  /** Different for every OpenMarks database, so that two are never mixed up. */
+  library: string;
+  marks: Mark[];
+  collections: Collection[];
+  layers: ChartLayer[];
+}
+export interface Device { id: number; name: string; createdAt: string; seenAt: string }
 /** How a trip to Google ended. */
 export type GoogleOutcome = "connected" | "unconnected" | "taken" | "cancelled" | "expired" | "offline" | "secret" | "failed";
 /** A named place from the built-in list. */

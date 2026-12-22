@@ -39,6 +39,9 @@ export function project(lng: number, lat: number, z: number): [number, number] {
   return [((lng + 180) / 360) * size, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size];
 }
 
+/** An area to download, down to a zoom. */
+export interface TileBox { bounds: ChartLayer["bounds"]; maxzoom: number }
+
 type Grid = Float32Array | null;
 
 class Source {
@@ -58,6 +61,21 @@ class Source {
       id: basename(path, ".mbtiles"), name: meta.name ?? basename(path), attribution: meta.attribution ?? "",
       datum: meta.datum ?? "", kind: meta.kind === "image" ? "image" : "depth", added: meta.added ?? null, maxzoom: Number(meta.maxzoom), bounds: (meta.bounds ?? "-180,-85,180,85").split(",").map(Number) as ChartLayer["bounds"],
     };
+  }
+
+  /** The tiles that touch an area, zoom by zoom in a fixed order, optionally from a place reached earlier. */
+  *within({ bounds: [w, s, e, n], maxzoom }: TileBox, after: [number, number, number] | null = null): Generator<{ z: number; x: number; y: number; bytes: number }> {
+    const [bw, bs, be, bn] = this.info.bounds;
+    if (bw > e || be < w || bs > n || bn < s) return;
+    const find = this.db.prepare(`SELECT tile_column AS x, tile_row AS row, length(tile_data) AS bytes FROM tiles WHERE zoom_level = ? AND tile_column BETWEEN ? AND ?
+      AND tile_row BETWEEN ? AND ? AND (tile_column > ? OR (tile_column = ? AND tile_row > ?)) ORDER BY tile_column, tile_row`);
+    for (let z = after?.[0] ?? 0; z <= Math.min(maxzoom, this.info.maxzoom); z++) {
+      const top = 2 ** z - 1, at = (v: number) => Math.max(0, Math.min(top, Math.floor(v / TILE)));
+      const [x0, y0] = project(w, n, z).map(at) as [number, number], [x1, y1] = project(e, s, z).map(at) as [number, number];
+      const resume = after?.[0] === z ? after : null;
+      const from = resume?.[1] ?? -1, fromRow = resume ? top - resume[2] : -1;
+      for (const t of find.all(z, x0, x1, top - y1, top - y0, from, from, fromRow) as { x: number; row: number; bytes: number }[]) yield { z, x: t.x, y: top - t.row, bytes: t.bytes };
+    }
   }
 
   raw(z: number, x: number, y: number): Buffer | null {
@@ -210,6 +228,32 @@ export class Layers {
 
   image(id: string, z: number, x: number, y: number): Buffer | null {
     return this.sources.find((s) => s.info.id === id && s.info.kind === "image")?.raw(z, x, y) ?? null;
+  }
+
+  raw(id: string, z: number, x: number, y: number): Buffer | null {
+    return this.sources.find((s) => s.info.id === id)?.raw(z, x, y) ?? null;
+  }
+  size(box: TileBox): { layers: { id: string; tiles: number; bytes: number }[] } {
+    return {
+      layers: this.sources.map((s) => {
+        let tiles = 0, bytes = 0;
+        for (const t of s.within(box)) [tiles, bytes] = [tiles + 1, bytes + t.bytes];
+        return { id: s.info.id, tiles, bytes };
+      }),
+    };
+  }
+  /** As many tiles as fit in `limit` bytes, and always at least one. */
+  pack(id: string, box: TileBox, after: [number, number, number] | null, limit: number) {
+    const s = this.sources.find((s) => s.info.id === id);
+    if (!s) return null;
+    const tiles: { z: number; x: number; y: number; data: Buffer }[] = [];
+    let total = 0;
+    for (const t of s.within(box, after)) {
+      if (tiles.length && total + t.bytes > limit) return { tiles, more: true };
+      tiles.push({ ...t, data: s.raw(t.z, t.x, t.y)! });
+      total += t.bytes;
+    }
+    return { tiles, more: false };
   }
 
   depthTile(z: number, x: number, y: number): Promise<Buffer> {

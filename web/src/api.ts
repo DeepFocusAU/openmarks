@@ -1,4 +1,4 @@
-import type { Collection, DepthSample, ExportFormat, ImportResult, LayerStatus, Mark, MarkInput, MarkType, Place } from "../../shared/types.ts";
+import type { Collection, DepthSample, Device, ExportFormat, ImportResult, LayerStatus, Mark, MarkInput, MarkType, Place } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -63,6 +63,8 @@ export const api = {
   googleSignIn: async () => location.assign((await json<{ url: string }>("POST", "/api/google/start", {})).url),
   googleConnect: async (current: string) => location.assign((await json<{ url: string }>("POST", "/api/google/connect", { current })).url),
   google: () => json<{ available: boolean; email: string | null }>("GET", "/api/google"),
+  devices: () => json<Device[]>("GET", "/api/devices"),
+  removeDevice: (id: number) => json("DELETE", `/api/devices/${id}`),
   googleDisconnect: () => json("DELETE", "/api/google"),
   logout: () => json("POST", "/api/logout", {}),
   changePassword: (current: string, next: string) => json("POST", "/api/password", { current, next }),

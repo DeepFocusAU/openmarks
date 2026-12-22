@@ -147,10 +147,11 @@ export function openStore(path: string) {
         { id: number; username: string; passwordHash: string } | undefined,
     listUsers: () => db.prepare("SELECT username, created_at AS createdAt FROM users ORDER BY username").all() as
       { username: string; createdAt: string }[],
-    /** Changing a password signs out every session except the one that made the change. */
+    /** Changing a password signs out every phone app, and every session except the one that made the change. */
     setPassword: db.transaction((userId: number, hash: string, keepSession?: string) => {
       db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
       db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, keepSession ?? "");
+      db.prepare("DELETE FROM devices WHERE user_id = ?").run(userId);
     }),
     findGoogleUser: (googleId: string) =>
       db.prepare("SELECT id, username FROM users WHERE google_id = ?").get(googleId) as { id: number; username: string } | undefined,
