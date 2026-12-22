@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -137,4 +138,13 @@ test("large and turned photos are made fit for a browser", async () => {
     const r = await get({ method: "POST", url: `/api/marks/${mark.id}/photos`, payload: await sharp({ create: { width: 20, height: 9, channels: 3, background: "red" } })[f]().toBuffer() });
     expect(r.statusCode, f).toBe(200);
   }
+});
+
+test("the return from Google drops the web address that firewalls refuse", async () => {
+  const r = await ask[1]!({ url: "/api/google/callback" });
+  const script = /<script>(.*)<\/script>/.exec(r.body)![1]!;
+  expect(r.headers["content-security-policy"]).toContain(`'sha256-${createHash("sha256").update(script).digest("base64")}'`);
+  let to = "";
+  new Function("location", script)({ hash: "#iss=https%3A%2F%2Faccounts.google.com&state=s&code=4%2F0A", pathname: "/x", replace: (u: string) => (to = u) });
+  expect(to).toBe("/x?state=s&code=4%2F0A");
 });

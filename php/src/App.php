@@ -289,6 +289,14 @@ final class App
     }
     private function googleBack(): ?array
     {
+        // Only the page can read what follows the #, so it asks again with the parts that are needed.
+        if (!isset($_GET['state']) && !isset($_GET['error'])) {
+            $script = "const a=new URLSearchParams(location.hash.slice(1)),b=new URLSearchParams();for(const k of ['state','code','error'])if(a.has(k))b.set(k,a.get(k));if(!b.has('state'))b.set('error','failed');location.replace(location.pathname+'?'+b)";
+            header('content-security-policy: default-src \'none\'; script-src \'sha256-' . base64_encode(hash('sha256', $script, true)) . "'; base-uri 'none'; frame-ancestors 'none'");
+            header('content-type: text/html; charset=utf-8');
+            echo "<!doctype html><title>Signing in to OpenMarks</title><script>$script</script><noscript>Turn on JavaScript to sign in.</noscript>";
+            return null;
+        }
         try {
             $outcome = $this->googleOutcome();
         } catch (GoogleError $e) {
