@@ -1,0 +1,140 @@
+import Database from "better-sqlite3";
+import { mkdtempSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import sharp from "sharp";
+import { zipSync, strToU8, unzipSync } from "fflate";
+import { beforeAll, expect, test } from "vitest";
+import { buildApp as node } from "../../server/app.ts";
+import { Layers, project } from "../../server/layers.ts";
+import { Loader } from "../../server/loader.ts";
+import { decodeTerrarium, encodeTerrarium, TILE } from "../../server/terrarium.ts";
+import { hashToken } from "../../server/auth.ts";
+import { buildApp as php } from "./app.ts";
+import { openStore } from "./db.ts";
+
+/** Asks both servers the same things. */
+const tmp = (name: string) => mkdtempSync(join(tmpdir(), `${name}-`));
+const dir = tmp("depth");
+let ask: ((o: { method?: "GET" | "POST"; url: string; payload?: object | Buffer; type?: string }) => Promise<{ statusCode: number; rawPayload: Buffer; body: string; headers: Record<string, unknown> }>)[];
+
+async function survey(id: string, maxzoom: number, bounds: number[], at: [number, number][], height: (px: number, py: number) => number) {
+  const db = new Database(join(dir, `${id}.mbtiles`));
+  db.exec("CREATE TABLE metadata (name TEXT, value TEXT); CREATE TABLE tiles (zoom_level INTEGER, tile_column INTEGER, tile_row INTEGER, tile_data BLOB)");
+  for (const [k, v] of Object.entries({ name: id, minzoom: maxzoom, maxzoom, bounds: bounds.join() })) db.prepare("INSERT INTO metadata VALUES (?, ?)").run(k, String(v));
+  for (const [x, y] of at) {
+    const rgb = encodeTerrarium(Float32Array.from({ length: TILE * TILE }, (_, i) => height(x * TILE + (i % TILE), y * TILE + Math.floor(i / TILE))));
+    db.prepare("INSERT INTO tiles VALUES (?, ?, ?, ?)").run(maxzoom, x, 2 ** maxzoom - 1 - y, await sharp(rgb, { raw: { width: TILE, height: TILE, channels: 3 } }).webp({ lossless: true }).toBuffer());
+  }
+  db.close();
+}
+const at = (z: number) => project(151.3, -33.8, z).map((v) => Math.floor(v / TILE)) as [number, number];
+const [fx, fy] = at(6), [cx, cy] = at(3);
+
+beforeAll(async () => {
+  await survey("fine", 6, [145, -40, 155, -28], [[fx, fy], [fx + 1, fy]], (x, y) => ((x >> 5) + (y >> 6)) % 7 === 0 ? NaN : -40 - 30 * Math.sin(x / 9) * Math.cos(y / 13) - (x % 512) / 10);
+  await survey("coarse", 3, [90, -60, 172, -8], [[cx, cy]], (x, y) => (x % 97 < 6 ? NaN : -1500 + 1400 * Math.sin(x / 40) + y / 9));
+  ask = [node, php].map((build) => {
+    const store = openStore(":memory:");
+    store.createUser("damo", "x");
+    store.addSession(hashToken("t"), 1, Date.now() + 1e7);
+    const layers = new Layers(dir);
+    const app = build({ store, layers, loader: new Loader(layers, tmp("work")), webDir: "/nonexistent", secureCookies: true });
+    return ({ method = "GET", url, payload }) =>
+      app.inject({ method, url, payload: payload as Buffer, cookies: { openmarks_session: "t" }, headers: { "x-openmarks": "1", ...(Buffer.isBuffer(payload) && { "content-type": "application/octet-stream" }) } }) as never;
+  });
+});
+
+test("combined depths are the same to a hair", async () => {
+  for (const [z, x, y] of [[6, fx, fy], [8, fx * 4 + 3, fy * 4 + 1], [7, fx * 2 + 3, fy * 2], [15, fx * 512 + 700, fy * 512 + 77], [3, cx, cy], [3, 0, 0], [2, cx >> 1, cy >> 1]]) {
+    const [a, b] = await Promise.all(ask.map(async (get) => {
+      const r = await get({ url: `/tiles/depth/${z}/${x}/${y}.webp` });
+      expect(r.statusCode).toBe(200);
+      const { data, info } = await sharp(r.rawPayload).raw().toBuffer({ resolveWithObject: true });
+      return decodeTerrarium(data, info.channels);
+    }));
+    let worst = 0, differ = 0;
+    a!.forEach((v, i) => {
+      const d = Math.abs(v - b![i]!);
+      if (d) differ++;
+      worst = Math.max(worst, d);
+    });
+    // Node works in single precision, so now and then a height falls on the other side of a rounding step.
+    expect(worst, `${z}/${x}/${y}`).toBeLessThanOrEqual(0.5);
+    expect(differ / a!.length, `${z}/${x}/${y}`).toBeLessThan(0.01);
+  }
+  for (const bad of ["99/0/0", "3/8/0", "3/x/0", "-1/0/0"]) expect((await ask[1]!({ url: `/tiles/depth/${bad}.webp` })).statusCode).toBe(404);
+});
+test("spot depths, sizes and downloads are the same", async () => {
+  const points = Array.from({ length: 400 }, (_, i) => [146 + ((i * 37) % 400) / 45, -39 + ((i * 53) % 400) / 40]);
+  const [a, b] = await Promise.all(ask.map(async (get) => JSON.parse((await get({ method: "POST", url: "/api/depth", payload: { points } })).body) as { elevation: number | null; source: string | null }[]));
+  a!.forEach((v, i) => {
+    expect(b![i]!.source).toBe(v.source);
+    if (v.elevation !== null) expect(Math.abs(b![i]!.elevation! - v.elevation)).toBeLessThan(0.011);
+  });
+  for (const url of ["/api/sync/size?bounds=145,-40,160,-30", "/api/sync/pack/fine?bounds=145,-40,160,-30&maxzoom=6", `/api/sync/pack/fine?bounds=145,-40,160,-30&after=6/${fx}/${fy}`, `/api/sync/tile/coarse/3/${cx}/${cy}`, "/api/sync/tile/coarse/3/0/0", "/api/sync/pack/none?bounds=145,-40,160,-30", "/api/sync/size?bounds=5,5,1,1"]) {
+    const [n, p] = await Promise.all(ask.map((get) => get({ url })));
+    expect([p!.statusCode, p!.rawPayload.equals(n!.rawPayload)], url).toEqual([n!.statusCode, true]);
+  }
+});
+test("place searches are the same", async () => {
+  for (const q of ["long reef", "st peters", "shark point clovelly", "a", "", "Woolloomooloo", "sydney", "(", "é"]) for (const near of ["", "&lat=-33.8&lng=151.3"]) {
+    const [n, p] = await Promise.all(ask.map(async (get) => JSON.parse((await get({ url: `/api/places?q=${encodeURIComponent(q)}${near}` })).body)));
+    expect(p, q + near).toEqual(n);
+  }
+});
+
+test("imports and exports are the same", async () => {
+  const jpg = await sharp({ create: { width: 90, height: 60, channels: 3, background: "red" } }).jpeg().toBuffer();
+  const kml = `<?xml version="1.0"?><kml xmlns="http://www.opengis.net/kml/2.2" xmlns:gx="http://www.google.com/kml/ext/2.2"><Document>
+    <Placemark><name> Dunbar  wreck </name><description><![CDATA[<p>Line&nbsp;one &amp; two</p><img src="files/a%20b.jpg"/><br>&#8217;s <b>end</b> 5 < 6]]></description><Point><coordinates> 151.27,-33.85,0 </coordinates></Point></Placemark>
+    <Placemark><name>Émile's "bommie" &lt;x&gt;</name><description>plain \u{1F41F}\ttab</description><TimeStamp><when>2019-03-04T05:06:07+10:00</when></TimeStamp><MultiGeometry><Point><coordinates>151,-34</coordinates></Point></MultiGeometry></Placemark>
+    <Placemark><name>line</name><LineString><coordinates>1,2 3,4</coordinates></LineString></Placemark>
+    <Placemark><Point><coordinates>999,1</coordinates></Point></Placemark><Placemark><Point><coordinates>10.5,1e1</coordinates></Point></Placemark></Document></kml>`;
+  const gpx = `<gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="-33.5" lon="151.123456789"><time>2020-01-02T03:04:05Z</time><name>Dive one</name><cmt>c</cmt><src>GPS</src><sym>Diver Down Flag 1</sym></wpt><wpt lat="x" lon="1"/><trk/><rte/></gpx>`;
+  const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`<?xml version="1.0" encoding="UTF-16"?>${gpx.replaceAll("Dive one", "Wide")}`, "utf16le")]);
+  const files: Record<string, Buffer> = {
+    kmz: Buffer.from(zipSync({ "doc.kml": strToU8(kml), "files/a b.jpg": jpg })), kml: Buffer.from(kml), gpx: Buffer.from(gpx), utf16,
+    doctype: Buffer.from(`<!DOCTYPE x [<!ENTITY a "b">]>${gpx}`), junk: Buffer.from("hello"), broken: Buffer.from("<gpx><wpt>"), empty: Buffer.from("<gpx/>"), html: Buffer.from("<html/>"), zip: Buffer.from("PK nonsense"),
+  };
+  for (const [name, file] of Object.entries(files)) {
+    const [n, p] = await Promise.all(ask.map((get) => get({ method: "POST", url: "/api/import?type=reef&origin=Mate&confirmed=1&newCollection=New%20%26%20old", payload: file })));
+    expect([p!.statusCode, JSON.parse(p!.body)], name).toEqual([n!.statusCode, JSON.parse(n!.body)]);
+  }
+  const marks = await Promise.all(ask.map(async (get) => (JSON.parse((await get({ url: "/api/marks" })).body) as { id: number; createdAt: string; updatedAt: string; name: string }[])));
+  // Marks without a date get the time they were imported, which differs between the two.
+  const steady = (s: string) => s.replace(/20[2-9]\d-\d\d-\d\dT[\d:.]+Z/g, (d) => (d.startsWith("2020") ? d : "now"));
+  expect(steady(JSON.stringify(marks[1]))).toBe(steady(JSON.stringify(marks[0]).replace(/"lat":(-?\d+),"lng"/g, '"lat":$1,"lng"')));
+  const markIds = marks[0]!.map((m) => m.id);
+  for (const format of ["gpx", "kml", "kmz"]) {
+    const [n, p] = await Promise.all(ask.map((get) => get({ method: "POST", url: "/api/export", payload: { format, title: "A & B", markIds } })));
+    if (format !== "kmz") expect(steady(p!.body)).toBe(steady(n!.body));
+    else {
+      const [a, b] = [n!, p!].map((r) => unzipSync(r.rawPayload)) as [Record<string, Uint8Array>, Record<string, Uint8Array>];
+      expect(Object.keys(b)).toEqual(Object.keys(a));
+      expect(Buffer.from(b["files/photo-1.jpg"]!).equals(jpg)).toBe(true);
+    }
+    // And the PHP server's file can be read back in.
+    const back = await ask[0]!({ method: "POST", url: "/api/import?type=other", payload: p!.rawPayload });
+    expect(JSON.parse(back.body), format).toMatchObject({ added: 0, skipped: markIds.length });
+  }
+});
+
+test("large and turned photos are made fit for a browser", async () => {
+  const get = ask[1]!;
+  const mark = JSON.parse((await get({ method: "POST", url: "/api/marks", payload: { name: "P", type: "other", lat: 1, lng: 1, confirmed: false } })).body) as { id: number };
+  // Red on the left and blue on the right as stored. Orientation 6 means it's to be shown turned a quarter clockwise, with red on top.
+  const half = await sharp({ create: { width: 1500, height: 2000, channels: 3, background: "blue" } }).png().toBuffer();
+  const big = await sharp({ create: { width: 3000, height: 2000, channels: 3, background: "red" } }).composite([{ input: half, left: 1500, top: 0 }]).withMetadata({ orientation: 6 }).jpeg().toBuffer();
+  const { id } = JSON.parse((await get({ method: "POST", url: `/api/marks/${mark.id}/photos`, payload: big })).body) as { id: number };
+  for (const [size, w, h] of [["", 1600, 2400], ["?size=thumb", 480, 360]] as const) {
+    const { data, info } = await sharp((await get({ url: `/api/photos/${id}${size}` })).rawPayload).raw().toBuffer({ resolveWithObject: true });
+    expect([info.width, info.height]).toEqual([w, h]);
+    const px = (y: number) => data.subarray((y * w + (w >> 1)) * 3, (y * w + (w >> 1)) * 3 + 3);
+    expect([px(10)[0]! > 200, px(h - 10)[2]! > 200], size).toEqual([true, true]);
+  }
+  for (const f of ["png", "webp", "gif"] as const) {
+    const r = await get({ method: "POST", url: `/api/marks/${mark.id}/photos`, payload: await sharp({ create: { width: 20, height: 9, channels: 3, background: "red" } })[f]().toBuffer() });
+    expect(r.statusCode, f).toBe(200);
+  }
+});
