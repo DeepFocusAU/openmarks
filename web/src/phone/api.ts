@@ -1,4 +1,5 @@
 import { toGpx, toKml, toKmz } from "../../../shared/exchange.ts";
+import { documentKind } from "../../../shared/documents.ts";
 import { findPlaces, readPlaces, type PlaceList } from "../../../shared/places.ts";
 import type { DepthSample, ImportResult, LayerStatus, Mark } from "../../../shared/types.ts";
 import { ApiError, fileName, importQuery, type Api } from "../api.ts";
@@ -41,7 +42,7 @@ library.onChange = (data) => {
   }
   if (phase === "idle") {
     if (wasAway) version++, data = true;
-    void native("photos", { photos: library.photos });
+    void native("files", { photos: library.photos, documents: library.documents });
   }
   if (phase === "idle" || phase === "offline") wasAway = phase === "offline";
   for (const w of syncWatchers) w();
@@ -117,7 +118,7 @@ export const phoneApi: Api = {
     await maps.load();
     keepInStep();
     syncSoon(0);
-    return { username: account.username };
+    return { username: account.username, admin: false };
   },
   async login(username, password, server = "") {
     await library.open();
@@ -134,7 +135,7 @@ export const phoneApi: Api = {
     localStorage.removeItem("openmarks.view");
   },
   loginOptions: async () => ({ google: false }),
-  google: async () => ({ available: false, email: null }),
+  google: async () => ({ available: false, email: null, password: true }),
   googleSignIn: websiteOnly, googleConnect: websiteOnly, googleDisconnect: websiteOnly, changePassword: websiteOnly, addLayer: websiteOnly,
   devices: async () => [], removeDevice: websiteOnly,
 
@@ -155,15 +156,19 @@ export const phoneApi: Api = {
   },
   deletePhoto: (id) => changed(library.deletePhoto(id)),
 
+  async addDocument(mark, file) {
+    return changed(library.addDocument(mark, { ...documentKind(file.name), size: file.size }, (id) => handOver(file, `documents/${id}`)));
+  },
+  deleteDocument: (id) => changed(library.deleteDocument(id)),
+  async openDocument(d) {
+    await native("open", { id: d.id, name: d.name, mime: d.mime });
+  },
+
   async places(q, near) {
     return findPlaces(await loadPlaces(), q, near && { lng: near[0], lat: near[1] });
   },
   layers: async () => status(),
-  async removeLayer(id) {
-    await online("DELETE", `/api/layers/${encodeURIComponent(id)}`);
-    await library.sync();
-    return status();
-  },
+  removeLayer: websiteOnly,
   async depth(points, signal) {
     const found = await native<DepthSample[]>("depth", { points });
     signal?.throwIfAborted();

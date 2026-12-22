@@ -14,6 +14,7 @@ export interface MarkInput {
 export interface Mark extends MarkInput {
   id: number;
   photoIds: number[];
+  documents: MarkDocument[];
   createdAt: string;
   updatedAt: string;
 }
@@ -72,6 +73,11 @@ export interface SyncState {
 }
 export interface Device { id: number; name: string; createdAt: string; seenAt: string }
 /** How a trip to Google ended. */
-export type GoogleOutcome = "connected" | "unconnected" | "taken" | "cancelled" | "expired" | "offline" | "secret" | "failed";
+export type GoogleOutcome = "connected" | "unconnected" | "uninvited" | "off" | "taken" | "cancelled" | "expired" | "offline" | "secret" | "failed";
 /** A named place from the built-in list. */
 export interface Place { name: string; kind: string; near: string; lat: number; lng: number }
+export interface Me { username: string; admin?: boolean }
+export interface Person { id: number; username: string; email: string | null; admin: boolean; active: boolean; marks: number }
+export interface PendingInvite { id: number; note: string; expiresAt: number }
+/** A file attached to a mark. */
+export interface MarkDocument { id: number; name: string; mime: string; size: number }

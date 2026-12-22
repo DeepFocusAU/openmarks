@@ -130,7 +130,7 @@ class MainActivity : Activity() {
                 url.host != HOST -> none()
                 path.startsWith("/tiles/depth/") -> tile(path.removePrefix("/tiles/depth/")).let { (z, x, y) -> later("image/png") { app.charts.depthTile(z, x, y) } }
                 path.startsWith("/tiles/image/") -> path.removePrefix("/tiles/image/").split("/", limit = 2).let { (id, rest) -> tile(rest).let { (z, x, y) -> later("image/webp") { app.charts.imageTile(id, z, x, y) } } }
-                path.startsWith("/api/photos/") -> later("image/jpeg") { path.removePrefix("/api/photos/").toLongOrNull()?.let { app.photos.read(it, url.getQueryParameter("size") == "thumb") } }
+                path.startsWith("/api/photos/") -> later("image/jpeg") { path.removePrefix("/api/photos/").toLongOrNull()?.let { app.files.read(if (url.getQueryParameter("size") == "thumb") Files.Kind.THUMB else Files.Kind.PHOTO, it)?.readBytes() } }
                 else -> asset(if (path == "/") "/index.html" else path)
             }
         }

@@ -4,6 +4,7 @@ import type { LayerStatus, MarkInput, SyncState } from "../shared/types.ts";
 import { hashToken, newToken } from "./auth.ts";
 import { HttpError, type Store } from "./db.ts";
 import type { Layers, TileBox } from "./layers.ts";
+import { checkDocument, DOCUMENT_BYTES } from "./documents.ts";
 import { preparePhoto } from "./photos.ts";
 
 /** Everything the phone app needs beyond the website's own routes: lasting sign-in, safe retries, and chart downloads. */
@@ -20,8 +21,8 @@ export function deviceStore(store: Store) {
     },
     /** Doesn't expire. It ends when the person removes the device, signs out on it or changes their password. */
     find(token: string) {
-      const row = db.prepare("SELECT d.id AS device, d.seen_at AS seen, u.id, u.username FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ?")
-        .get(hashToken(token)) as { device: number; seen: string; id: number; username: string } | undefined;
+      const row = db.prepare("SELECT d.id AS device, d.seen_at AS seen, u.id, u.username, u.admin FROM devices d JOIN users u ON u.id = d.user_id WHERE d.token_hash = ? AND u.active = 1")
+        .get(hashToken(token)) as { device: number; seen: string; id: number; username: string; admin: number } | undefined;
       if (row && Date.now() - Date.parse(row.seen) > 60_000) db.prepare("UPDATE devices SET seen_at = ? WHERE id = ?").run(new Date().toISOString(), row.device);
       return row;
     },
@@ -123,6 +124,16 @@ export function addSyncRoutes(app: FastifyInstance, h: Helpers) {
     if (mark.photoIds.length >= 50) throw new HttpError(400, "A mark can have up to 50 photos.");
     const photo = await preparePhoto(req.body);
     return { id: once(req, key, () => store.addPhoto(store.getMark(user, mark.id).id, photo)) };
+  });
+
+  app.post("/api/sync/marks/:id/documents", { bodyLimit: DOCUMENT_BYTES }, async (req) => {
+    const user = req.user.id, { key, name } = req.query as { key?: string; name?: string };
+    const mark = store.getMark(user, h.param(req)), k = h.required(key, 100, "Key");
+    // Checked first, but only counted against the limit if it isn't one that's already here.
+    const id = once(req, k, () => store.addDocument(mark.id, checkDocument(name, req.body, mark.documents.length)).id);
+    const found = store.getMark(user, mark.id).documents.find((d) => d.id === id);
+    if (!found) throw new HttpError(404, "That document was deleted.");
+    return found;
   });
 
   const box = (req: FastifyRequest): TileBox => {

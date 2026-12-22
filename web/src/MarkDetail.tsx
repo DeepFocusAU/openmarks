@@ -20,6 +20,8 @@ interface Props {
 }
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 
+const fileSize = (n: number) => (n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
+
 export function MarkDetail({ mark, collections, sources, coords, onCoords, onBack, onEdit, onExport, onChanged, onDeleted }: Props) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -27,6 +29,7 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
   const [removing, setRemoving] = useState(false);
   const [photo, setPhoto] = useState<number | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
+  const [dropping, setDropping] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const viewer = useRef<HTMLDialogElement>(null);
   const position = formatPosition(mark.lat, mark.lng, coords);
@@ -51,10 +54,22 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
     }
     setBusy(null);
   };
-  const upload = (files: FileList | null) =>
-    files?.length && attempt("Adding photos…", async () => {
+  // These take a copy of the chosen files, because resetting the box empties its own list partway through.
+  const upload = (files: File[]) =>
+    files.length && attempt("Adding photos…", async () => {
       try {
         for (const f of files) await api.addPhoto(mark.id, f);
+      } finally {
+        await onChanged();
+      }
+    });
+  const attach = (files: File[]) =>
+    files.length && attempt("Attaching…", async () => {
+      try {
+        for (const f of files) {
+          if (f.size > 25 << 20) throw new Error(`${f.name} is over 25 MB, the most a document can be.`);
+          await api.addDocument(mark.id, f);
+        }
       } finally {
         await onChanged();
       }
@@ -82,6 +97,22 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
             {mark.photoIds.map((id, i) => <button type="button" key={id} aria-label={`Open photo ${i + 1} of ${mark.photoIds.length}`} onClick={() => setPhoto(id)}><img src={`/api/photos/${id}?size=thumb`} alt="" loading="lazy" /></button>)}
           </div>
         )}
+        <section className="documents" aria-label="Documents">
+          {mark.documents.length > 0 && (
+            <ul>
+              {mark.documents.map((d) => (
+                <li key={d.id}>
+                  <div className="row">
+                    <button type="button" className="open" onClick={() => api.openDocument(d).catch((e: Error) => setProblem(e.message))}><Icon name="file" /><span>{d.name}<small>{fileSize(d.size)}</small></span></button>
+                    <button type="button" className="icon-btn" aria-label={`Remove ${d.name}`} onClick={() => setDropping(dropping === d.id ? null : d.id)}><Icon name="trash" /></button>
+                  </div>
+                  {dropping === d.id && <div className="row"><button type="button" className="btn" onClick={() => setDropping(null)}>Keep it</button><button type="button" className="btn danger" disabled={!!busy} onClick={() => attempt("Removing…", async () => { await api.deleteDocument(d.id); setDropping(null); await onChanged(); })}>Delete for good</button></div>}
+                </li>
+              ))}
+            </ul>
+          )}
+          <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Attach document"}<input type="file" multiple disabled={!!busy} accept=".pdf,.txt,.md,.log,.csv,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.jpg,.jpeg,.png,.webp,.gif,.heic,.tif,.tiff,.gpx,.kml,.kmz,.zip" onChange={(e) => { void attach([...e.target.files!]); e.target.value = ""; }} /></label>
+        </section>
         {mark.description && <p className="description">{mark.description}</p>}
         <dl>
           <dt>Origin</dt><dd>{mark.origin || "Not recorded"}</dd>
@@ -94,13 +125,13 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
       <footer className="view-foot row">
         {asking ? (
           <>
-            <p className="ask">Delete this mark{mark.photoIds.length ? " and its photos" : ""}? This can't be undone.</p>
+            <p className="ask">Delete this mark{mark.photoIds.length && mark.documents.length ? ", its photos and documents" : mark.photoIds.length ? " and its photos" : mark.documents.length ? " and its documents" : ""}? This can't be undone.</p>
             <button type="button" className="btn" onClick={() => setAsking(false)}>Keep it</button>
             <button type="button" className="btn danger" disabled={!!busy} onClick={() => attempt("Deleting…", async () => { await api.deleteMark(mark.id); onDeleted(); })}>Delete mark</button>
           </>
         ) : (
           <>
-            <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Photos"}<input type="file" accept="image/*" multiple disabled={!!busy} onChange={(e) => { void upload(e.target.files); e.target.value = ""; }} /></label>
+            <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Photos"}<input type="file" accept="image/*" multiple disabled={!!busy} onChange={(e) => { void upload([...e.target.files!]); e.target.value = ""; }} /></label>
             <button type="button" className="btn" onClick={onExport}><Icon name="download" />Export</button>
             <button type="button" className="icon-btn" aria-label="Delete mark" onClick={() => setAsking(true)}><Icon name="trash" /></button>
           </>

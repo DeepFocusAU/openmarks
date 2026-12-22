@@ -48,9 +48,9 @@ async function chooseLogin() {
   const { hashPassword, passwordProblem } = await import("../server/auth.ts");
   const { ask, askPassword } = await import("../server/prompt.ts");
   const store = openStore(DB_PATH);
-  const [user] = store.listUsers();
+  const user = store.findAdmin();
   // A library prepared for someone arrives with their name on it and no password.
-  if (user && store.findUser(user.username)!.passwordHash) return store.db.close();
+  if (user && (user.passwordHash || user.googleId)) return store.db.close();
   console.log("\nChoose a login for OpenMarks.\n");
   let username = user?.username ?? "";
   while (!username) username = (await ask("Username: ")).trim();

@@ -7,6 +7,7 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 ## What it does
 
 - **Marks:** name, type, position, description, origin, confirmed or not, photos, created and modified dates. A mark can be in several collections.
+- **Documents:** attach PDFs, Office files, text, pictures, GPX, KML, KMZ or ZIP files to a mark, up to 25 MB each. They are kept in the library and its backups, but not in exports.
 - **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees.
 - **Chart:** depth colours in three palettes, over all depths, those on screen, or a range you choose. Contours at three densities, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode.
 - **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
@@ -38,6 +39,7 @@ Point a domain at a server with Docker, then:
 
 ```sh
 echo "DOMAIN=marks.example.com" > .env
+echo "ADMIN_EMAIL=owner@example.com" >> .env   # optional, see "Who can use it"
 docker compose up -d --build
 docker compose exec app node server/cli.ts add yourname
 ```
@@ -51,9 +53,17 @@ Caddy gets the HTTPS certificate. Everything you create is in `data/`. A copy of
 | `TRUST_PROXY=1` | Set behind a reverse proxy, so sign-in limits see real addresses | off |
 | `INSECURE_COOKIES=1` | Allows signing in over plain HTTP. Only for trying it locally | off |
 
+## Who can use it
+
+There is no open sign-up. The first login made is the admin's. The admin creates invite links from the account menu, each letting in one person within 7 days, and can turn anyone's access off again. Everyone keeps their own marks. Chart layers are shared, and only the admin can change them.
+
+Set `ADMIN_EMAIL` to the owner's Google address and signing in with that account opens the admin's login, with no password needed first. It works once: after that the login is tied to the Google account itself.
+
+Settings can be environment variables, or a `data/settings.json` such as `{ "publicUrl": "https://marks.example.com", "adminEmail": "owner@example.com" }`.
+
 ## Sign in with Google
 
-This is optional, and the username and password keep working. Google sign-in never creates logins: each person connects their own Google account from the account menu first.
+This is optional, and the username and password keep working. Google sign-in only works for someone who was invited, or who connected their Google account from the account menu.
 
 1. In [Google Auth Platform](https://console.cloud.google.com/auth/clients), create a client of the type **Web application**.
 2. Add the redirect URI `http://localhost:8080/api/google/callback`, or `https://your-domain/api/google/callback` when hosted.

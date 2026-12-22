@@ -71,7 +71,7 @@ describe("staying signed in", () => {
     const { token } = await deviceLogin();
     const call = (method: Method, url: string, payload?: object) => app.inject({ method, url, payload, headers: { ...headers, "x-openmarks-device": token } });
     store.db.prepare("UPDATE devices SET created_at = '2001-01-01T00:00:00.000Z', seen_at = '2001-01-01T00:00:00.000Z'").run();
-    expect((await call("GET", "/api/me")).json()).toEqual({ username: "damo" });
+    expect((await call("GET", "/api/me")).json()).toMatchObject({ username: "damo" });
     expect(JSON.stringify(store.db.prepare("SELECT * FROM devices").all())).not.toContain(token);
     for (const [method, url] of [["POST", "/api/password"], ["GET", "/api/google"], ["POST", "/api/google/connect"], ["DELETE", "/api/google"], ["GET", "/api/devices"], ["DELETE", "/api/devices/1"], ["POST", "/%61pi/password"]] as const)
       expect((await call(method, url, {})).statusCode).toBe(403);
@@ -116,6 +116,7 @@ describe("working offline", () => {
     const made = await lib.saveMark({ ...input, collectionIds: [col] });
     await lib.saveMark({ ...input, collectionIds: [col], description: "Deep" }, made.id);
     const pic = await lib.addPhoto(made.id, async (id) => `photo${id}`);
+    const doc = await lib.addDocument(made.id, { name: "Plan.pdf", mime: "application/pdf", size: 9 }, async (id) => `doc${id}`);
     await lib.saveMark({ ...old, name: "Old renamed" }, old.id);
     expect(lib.collections.map((c) => c.name)).toEqual(["Sydney", "Unsorted"]);
     expect(lib.marks.map((m) => m.name)).toEqual(["Old renamed", "The Wall"]);
@@ -134,7 +135,13 @@ describe("working offline", () => {
     const here = later.marks.find((m) => m.id === made.id)!;
     expect(here).toMatchObject({ collectionIds: [col], photoIds: [pic] });
     expect(later.photos).toEqual([{ id: pic, remote: b!.photoIds[0] }]);
+    expect(b!.documents).toMatchObject([{ name: "Plan.pdf", mime: "application/pdf" }]);
+    expect(here.documents).toMatchObject([{ id: doc.id, name: "Plan.pdf" }]);
+    expect(later.documents).toEqual([{ id: doc.id, remote: b!.documents[0]!.id }]);
     await later.deletePhoto(pic);
+    await later.deleteDocument(doc.id);
+    await later.sync();
+    expect(site.marks().flatMap((m) => [...m.photoIds, ...m.documents])).toEqual([]);
     await later.deleteMark(made.id);
     await later.sync();
     expect(site.marks()).toHaveLength(1);
@@ -145,6 +152,7 @@ describe("working offline", () => {
     const col = await lib.saveCollection("Sydney", "");
     const m = await lib.saveMark({ ...input, collectionIds: [col] });
     await lib.addPhoto(m.id, async () => "x");
+    await lib.addDocument(m.id, { name: "a.txt", mime: "text/plain", size: 1 }, async () => "x");
     await lib.saveMark({ ...m, name: "Renamed" }, m.id);
     // Every other reply goes missing after the website has acted on it.
     let n = 0;
@@ -156,6 +164,7 @@ describe("working offline", () => {
     expect(site.marks()).toHaveLength(1);
     expect(site.marks()[0]).toMatchObject({ name: "Renamed" });
     expect(site.marks()[0]!.photoIds).toHaveLength(1);
+    expect(site.marks()[0]!.documents).toHaveLength(1);
     expect(site.collections()).toHaveLength(2);
   });
   test("nothing on the website changes the phone into something else", async () => {
@@ -243,7 +252,7 @@ describe("changes in both places", () => {
       p.net.lose = () => rnd(5) === 0;
       for (let k = 0; k < 4; k++) {
         const name = `n${rnd(1000)}`, m = pick(lib.marks), c = pick(lib.collections)!, s = pick(site.marks());
-        switch (rnd(11)) {
+        switch (rnd(13)) {
           case 0: case 1: await lib.saveMark({ ...input, name, collectionIds: c && rnd(2) ? [c.id] : [] }); break;
           case 2: if (m) await lib.saveMark({ ...m, name, collectionIds: c ? [c.id] : [] }, m.id); break;
           case 3: if (m) await lib.deleteMark(m.id); break;
@@ -253,6 +262,8 @@ describe("changes in both places", () => {
           case 7: site.add({ name }); break;
           case 8: if (s) await site.edit(s.id, { description: name }); break;
           case 9: if (s) store.deleteMark(1, s.id); break;
+          case 11: if (m) await lib.addDocument(m.id, { name: "a.txt", mime: "text/plain", size: 1 }, async () => "x"); break;
+          case 12: if (m?.documents.length) await lib.deleteDocument(m.documents[0]!.id); break;
           case 10: if (m?.photoIds.length) await lib.deletePhoto(m.photoIds[0]!); break;
         }
       }
@@ -264,7 +275,7 @@ describe("changes in both places", () => {
     await lib.sync();
     expect(lib.status).toMatchObject({ phase: "idle", pending: 0 });
     expect(site.marks().length).toBeGreaterThan(5);
-    const sort = (ms: Mark[]) => ms.map((m) => JSON.stringify({ ...bare(m), photos: m.photoIds.length })).sort();
+    const sort = (ms: Mark[]) => ms.map((m) => JSON.stringify({ ...bare(m), photos: m.photoIds.length, documents: m.documents.length })).sort();
     expect(sort(lib.marks)).toEqual(sort(site.marks()));
     const names = (ms: Mark[], cs: { id: number; name: string }[]) => ms.map((m) => `${m.name}:${m.collectionIds.map((i) => cs.find((c) => c.id === i)?.name).sort()}`).sort();
     expect(names(lib.marks, lib.collections)).toEqual(names(site.marks(), site.collections()));

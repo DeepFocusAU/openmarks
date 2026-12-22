@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
-import { type Collection, type DepthSample, type GoogleOutcome, type LayerStatus, type Mark } from "../../shared/types.ts";
+import { type Collection, type DepthSample, type GoogleOutcome, type Me, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { api, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
@@ -18,7 +18,9 @@ import { FormatToggle, GoogleLogo, Icon, Problem } from "./ui.tsx";
 
 const OUTCOMES: Record<GoogleOutcome, string> = {
   connected: "Google is connected. You can now sign in with it.",
-  unconnected: "That Google account isn't connected to a login here yet. Sign in with your password, then connect it from your account menu.",
+  unconnected: "That Google account isn't connected to a login here. Sign in with your password and connect it from your account menu, or ask for an invite link.",
+  uninvited: "That invite link has been used, cancelled or has expired. Ask for a new one.",
+  off: "Your access has been turned off. Ask whoever invited you.",
   taken: "That Google account is already connected to a different login.",
   cancelled: "Google sign-in was cancelled.",
   expired: "That Google sign-in took too long. Try again.",
@@ -34,17 +36,24 @@ let returned = (() => {
   return code in OUTCOMES ? (code as GoogleOutcome) : null;
 })();
 
+/** An invite travels after the # so that it's never sent to, or logged by, any server on the way. */
+const invited = new URLSearchParams(location.hash.slice(1)).get("invite");
+if (invited) history.replaceState(null, "", location.pathname);
+
 export function App() {
-  const [user, setUser] = useState<string | null | undefined>(undefined);
+  const [user, setUser] = useState<Me | null | undefined>(undefined);
+  const [invite, setInvite] = useState(invited);
+  const load = () => api.me().then(setUser, () => setUser(null));
   useEffect(() => {
     setSignedOutHandler(() => setUser(null));
-    api.me().then((u) => setUser(u.username), () => setUser(null));
+    void load();
   }, []);
   if (user === undefined) return null;
-  return user === null ? <SignIn onDone={setUser} /> : <Workspace key={user} username={user} onSignedOut={() => setUser(null)} />;
+  if (user === null && invite) return <Join token={invite} onDone={load} onSignIn={() => setInvite(null)} />;
+  return user === null ? <SignIn onDone={load} /> : <Workspace key={user.username} username={user.username} admin={!!user.admin} onSignedOut={() => setUser(null)} />;
 }
 
-function SignIn({ onDone }: { onDone: (username: string) => void }) {
+function SignIn({ onDone }: { onDone: () => void }) {
   const [server, setServer] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -59,10 +68,10 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
         setBusy(true);
         setProblem(null);
         try {
-          const done = await api.login(username, password, server);
+          await api.login(username, password, server);
           // Someone who came to connect Google is taken straight to where they can. Other news is old by now.
           if (returned !== "unconnected") returned = null;
-          onDone(done.username);
+          onDone();
         } catch (err) {
           setProblem((err as Error).message);
           setBusy(false);
@@ -80,6 +89,48 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
   );
 }
 
+function Join({ token, onDone, onSignIn }: { token: string; onDone: () => void; onSignIn: () => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [state, setState] = useState<"checking" | "open" | "closed">("checking");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [google, setGoogle] = useState(false);
+  useEffect(() => {
+    api.checkInvite(token).then(() => setState("open"), (e: Error) => { setProblem(e.message); setState("closed"); });
+    api.loginOptions().then((o) => setGoogle(o.google), () => {});
+  }, [token]);
+  return (
+    <main className="sign-in">
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setProblem(null);
+        try {
+          await api.join(token, username, password);
+          onDone();
+        } catch (err) {
+          setProblem((err as Error).message);
+          setBusy(false);
+        }
+      }}>
+        <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
+        {state === "open" && (
+          <>
+            <p>You've been invited to OpenMarks, a chart for your own marine GPS marks. Choose how you'll sign in.</p>
+            {google && <button type="button" className="btn google" disabled={busy} onClick={() => api.googleSignIn(token).catch((e: Error) => setProblem(e.message))}><GoogleLogo />Join with Google</button>}
+            <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={100} /></label>
+            <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={10} required /><small>At least 10 characters.</small></label>
+          </>
+        )}
+        <Problem text={problem} />
+        {state === "open" && <button className="btn primary" disabled={busy}>{busy ? "Joining…" : "Join"}</button>}
+        <button type="button" className="link" onClick={onSignIn}>I already have a login</button>
+      </form>
+    </main>
+  );
+}
+
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
 type Popup = { at: LngLat; depth: DepthSample | null };
 type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | { name: "phone" } | null;
@@ -88,7 +139,7 @@ type Sheet = "low" | "half" | "full";
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
 const isPhone = () => matchMedia("(max-width: 700px)").matches;
 
-function Workspace({ username, onSignedOut }: { username: string; onSignedOut: () => void }) {
+function Workspace({ username, admin, onSignedOut }: { username: string; admin: boolean; onSignedOut: () => void }) {
   const [settings, change] = useSettings();
   const [marks, setMarks] = useState<Mark[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
@@ -291,7 +342,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
         </div>
 
         {layersOpen && (
-          <ChartPanel settings={settings} change={change} status={status} view3d={view3d} onClose={() => setLayersOpen(false)} onAdd={() => setOpen({ name: "layer" })}
+          <ChartPanel admin={admin} settings={settings} change={change} status={status} view3d={view3d} onClose={() => setLayersOpen(false)} onAdd={() => setOpen({ name: "layer" })}
             onRemove={(id) => api.removeLayer(id).then(setStatus, (e: Error) => setProblem(e.message))} onZoomTo={(l) => chart?.fitBounds(l.bounds, padding())} />
         )}
 
@@ -360,7 +411,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
       {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
       {open?.name === "goto" && <GoToDialog marks={marks} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? chart.map.getCenter().toArray() : null} onMark={(m) => show(m)} onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
       {PHONE && open?.name === "phone" && <PhoneDialog status={status} view={() => chart?.bounds ?? null} onShow={(b) => { if (isPhone()) setSheet("low"); chart?.fitBounds(b, padding()); }} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
-      {open?.name === "account" && <AccountDialog username={username} note={open.note} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
+      {open?.name === "account" && <AccountDialog username={username} admin={admin} note={open.note} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
     </div>
   );
 }

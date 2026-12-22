@@ -1,4 +1,4 @@
-import type { ChartLayer, Collection, Mark, MarkInput, SyncState } from "../../../shared/types.ts";
+import type { ChartLayer, Collection, Mark, MarkDocument, MarkInput, SyncState } from "../../../shared/types.ts";
 
 /**
  * The phone's copy of the marks. It holds the website's version as last seen, plus the changes made here
@@ -17,7 +17,7 @@ export interface Host {
   http(method: string, path: string, send?: { json?: unknown; file?: string; etag?: string }): Promise<Reply>;
 }
 
-type Kind = "m" | "p" | "c";
+type Kind = "m" | "p" | "d" | "c";
 type Fields = Omit<MarkInput, "collectionIds">;
 const FIELDS = ["name", "type", "lat", "lng", "description", "origin", "confirmed"] as const satisfies (keyof Fields)[];
 const LABELS: Record<string, string> = { name: "name", type: "type", lat: "position", description: "description", origin: "origin", confirmed: "confirmed" };
@@ -31,6 +31,8 @@ type Op = { n: number; at: string } & (
   | { op: "deleteCollection"; id: number }
   | { op: "addPhoto"; id: number; mark: number; key: string; file: string }
   | { op: "deletePhoto"; id: number }
+  | { op: "addDocument"; id: number; mark: number; key: string; file: string; name: string; mime: string; size: number }
+  | { op: "deleteDocument"; id: number }
 );
 type NewOp = Op extends infer O ? (O extends Op ? Omit<O, "n" | "at"> : never) : never;
 
@@ -121,6 +123,9 @@ export class Library {
   get photos(): { id: number; remote: number | null }[] {
     return this.marks.flatMap((m) => m.photoIds.map((id) => ({ id, remote: this.remote(id) })));
   }
+  get documents(): { id: number; remote: number | null }[] {
+    return this.marks.flatMap((m) => m.documents.map(({ id }) => ({ id, remote: this.remote(id) })));
+  }
   private remote = (id: number): number | null => (id > 0 ? id : this.s.ids[id]?.[1] ?? null);
 
   /** Null for something the website doesn't have yet. */
@@ -133,8 +138,8 @@ export class Library {
     const home = collections.find((c) => c.isDefault)?.id;
     const settle = (ids: number[]) => (ids.length || home === undefined ? ids : [home]);
     for (const o of this.s.ops) {
-      const m = "id" in o ? marks.get(o.op === "addPhoto" ? o.mark : o.id) : undefined;
-      if (o.op === "addMark") marks.set(o.id, { ...o.input, collectionIds: settle(o.input.collectionIds), id: o.id, photoIds: [], createdAt: o.at, updatedAt: o.at });
+      const m = "id" in o ? marks.get("mark" in o ? o.mark : o.id) : undefined;
+      if (o.op === "addMark") marks.set(o.id, { ...o.input, collectionIds: settle(o.input.collectionIds), id: o.id, photoIds: [], documents: [], createdAt: o.at, updatedAt: o.at });
       else if (o.op === "editMark" && m) marks.set(o.id, { ...m, ...o.set, collectionIds: settle(this.moved(m.collectionIds, o)), updatedAt: o.at });
       else if (o.op === "deleteMark") marks.delete(o.id);
       else if (o.op === "addCollection") collections = [...collections, { id: o.id, name: o.name, description: o.description, isDefault: false }];
@@ -143,7 +148,13 @@ export class Library {
         collections = collections.filter((c) => c.id !== o.id);
         for (const x of marks.values()) if (x.collectionIds.includes(o.id)) marks.set(x.id, { ...x, collectionIds: settle(x.collectionIds.filter((c) => c !== o.id)) });
       } else if (o.op === "addPhoto" && m) marks.set(o.mark, { ...m, photoIds: [...m.photoIds, o.id] });
-      else if (o.op === "deletePhoto") for (const x of marks.values()) if (x.photoIds.includes(o.id)) marks.set(x.id, { ...x, photoIds: x.photoIds.filter((p) => p !== o.id) });
+      else if (o.op === "addDocument" && m) marks.set(o.mark, { ...m, documents: [...m.documents, { id: o.id, name: o.name, mime: o.mime, size: o.size }] });
+      else if (o.op === "deletePhoto") {
+        for (const x of marks.values()) if (x.photoIds.includes(o.id)) marks.set(x.id, { ...x, photoIds: x.photoIds.filter((p) => p !== o.id) });
+      }
+      else if (o.op === "deleteDocument") {
+        for (const x of marks.values()) if (x.documents.some((d) => d.id === o.id)) marks.set(x.id, { ...x, documents: x.documents.filter((d) => d.id !== o.id) });
+      }
     }
     const order = new Intl.Collator("en", { sensitivity: "base" }).compare;
     return (this.view = {
@@ -234,6 +245,16 @@ export class Library {
   deletePhoto(id: number) {
     return this.record({ op: "deletePhoto", id });
   }
+  async addDocument(mark: number, about: { name: string; mime: string; size: number }, store: (id: number) => Promise<string>): Promise<MarkDocument> {
+    if (!about.size) throw new LibraryError("That file is empty.");
+    if (this.mark(mark).documents.length >= 50) throw new LibraryError("A mark can have up to 50 documents.");
+    const id = this.newId();
+    await this.record({ op: "addDocument", id, mark, key: this.uuid(), file: await store(id), ...about });
+    return { id, ...about };
+  }
+  deleteDocument(id: number) {
+    return this.record({ op: "deleteDocument", id });
+  }
   async dismiss(id: number) {
     this.s.notices = this.s.notices.filter((n) => n.id !== id);
     await this.save();
@@ -314,7 +335,7 @@ export class Library {
   }
   private fromSite() {
     const here = this.numbers();
-    return (m: Mark): Mark => ({ ...m, id: here(m.id, "m"), collectionIds: m.collectionIds.map((c) => here(c, "c")), photoIds: m.photoIds.map((p) => here(p, "p")) });
+    return (m: Mark): Mark => ({ ...m, id: here(m.id, "m"), collectionIds: m.collectionIds.map((c) => here(c, "c")), photoIds: m.photoIds.map((p) => here(p, "p")), documents: m.documents.map((d) => ({ ...d, id: here(d.id, "d") })) });
   }
 
   private tell(text: string) {
@@ -426,17 +447,31 @@ export class Library {
         });
         return true;
       }
-      case "addPhoto": {
-        const now = on(o.mark);
+      case "addPhoto":
+      case "addDocument": {
+        const now = on(o.mark), photo = o.op === "addPhoto", what = photo ? "A photo" : `The document “${o.name}”`;
         // Deleted here later on: there's nothing to add it to, and nothing to tell.
-        const gone = () => { if (!this.s.ops.some((x) => x.op === "deleteMark" && x.id === o.mark)) this.tell("A photo you added wasn't kept, because its mark was deleted on the website."); };
+        const gone = () => { if (!this.s.ops.some((x) => x.op === "deleteMark" && x.id === o.mark)) this.tell(`${what} you added wasn't kept, because its mark was deleted on the website.`); };
         if (!now) return gone(), true;
-        const r = await this.ask("POST", `/api/sync/marks/${this.remote(o.mark)}/photos?${new URLSearchParams({ key: o.key })}`, { file: o.file });
+        const query = new URLSearchParams(photo ? { key: o.key } : { key: o.key, name: o.name });
+        const r = await this.ask("POST", `/api/sync/marks/${this.remote(o.mark)}/${photo ? "photos" : "documents"}?${query}`, { file: o.file });
         if (r.status < 300) {
-          this.s.ids[o.id] = ["p", this.parse<{ id: number }>(r.body).id];
-          this.s.marks = this.s.marks.map((m) => (m.id === o.mark ? { ...m, photoIds: [...m.photoIds, o.id] } : m));
-        } else if (r.status === 404) return gone(), true;
-        else refused(`A photo of “${now.name}”`, r.error);
+          const made = this.parse<MarkDocument>(r.body);
+          this.s.ids[o.id] = [photo ? "p" : "d", made.id];
+          this.s.marks = this.s.marks.map((m) => (m.id !== o.mark ? m : photo ? { ...m, photoIds: [...m.photoIds, o.id] } : { ...m, documents: [...m.documents, { ...made, id: o.id }] }));
+        } else if (r.status === 404) {
+          // Either the mark was deleted there, or the file itself was after its first reply went missing.
+          await this.pull();
+          if (!on(o.mark)) gone();
+        } else refused(`${what} for “${now.name}”`, r.error);
+        return true;
+      }
+      case "deleteDocument": {
+        const remote = this.remote(o.id);
+        if (remote === null) return true;
+        const r = await this.ask("DELETE", `/api/documents/${remote}`);
+        if (r.status >= 300 && r.status !== 404) return refused("Deleting a document", r.error), true;
+        this.s.marks = this.s.marks.map((m) => ({ ...m, documents: m.documents.filter((d) => d.id !== o.id) }));
         return true;
       }
       case "deletePhoto": {

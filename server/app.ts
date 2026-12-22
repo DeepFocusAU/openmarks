@@ -13,7 +13,9 @@ import { places } from "./places.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
 import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "../shared/exchange.ts";
+import { addPeopleRoutes, adminOnly, inviteStore } from "./people.ts";
 import { addSyncRoutes, deviceStore } from "./sync.ts";
+import { checkDocument, DOCUMENT_BYTES, documentHeaders } from "./documents.ts";
 import { preparePhoto } from "./photos.ts";
 import { projection } from "./raster.ts";
 
@@ -22,7 +24,7 @@ const COOKIE = "openmarks_session";
 
 declare module "fastify" {
   interface FastifyRequest {
-    user: { id: number; username: string };
+    user: { id: number; username: string; admin: boolean };
     /** Set when the request comes from the phone app, by the number of its sign-in. */
     device?: number;
   }
@@ -61,14 +63,15 @@ const param = (req: FastifyRequest) => {
   return id;
 };
 
-const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", "/api/device-login", CALLBACK]);
+const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", "/api/device-login", "/api/invite", "/api/join", CALLBACK]);
 /** A phone app stays signed in for good, so it can't change who gets in: that takes a sign-in on the website. */
-const NOT_FOR_DEVICES = /^\/api\/(password|google|devices|logout)(\/|$)/;
+const NOT_FOR_DEVICES = /^\/api\/(password|google|devices|logout|people|invites)(\/|$)/;
 
-export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; google?: Google | null; trustProxy?: boolean }) {
-  const { store, layers, loader, google = null } = opts;
+export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; google?: Google | null; adminEmail?: string; trustProxy?: boolean }) {
+  const { store, layers, loader, google = null, adminEmail = "" } = opts;
   const app = Fastify({ bodyLimit: 1 << 20, trustProxy: opts.trustProxy ?? false });
   const devices = deviceStore(store);
+  const invites = inviteStore(store);
   const throttle = new LoginThrottle();
   // Checked when a username doesn't exist, so that both failures take the same time.
   const decoy = hashPassword(newToken());
@@ -111,14 +114,14 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
       const found = devices.find(phone);
       if (!found) throw new HttpError(401, "Sign in to continue.");
       if (NOT_FOR_DEVICES.test(path)) throw new HttpError(403, "Do this on the OpenMarks website.");
-      req.user = { id: found.id, username: found.username };
+      req.user = { id: found.id, username: found.username, admin: !!found.admin };
       req.device = found.device;
       return;
     }
     const token = req.cookies[COOKIE];
     const user = token && store.sessionUser(hashToken(token));
     if (!user) throw new HttpError(401, "Sign in to continue.");
-    req.user = user;
+    req.user = { ...user, admin: !!user.admin };
   });
 
   const signIn = (reply: FastifyReply, userId: number) => {
@@ -150,6 +153,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
       throw new HttpError(401, "That username and password don't match.");
     }
     throttle.clear(keys);
+    if (!user.active) throw new HttpError(403, "Your access has been turned off. Ask whoever invited you.");
     return user;
   };
   app.post("/api/login", async (req, reply) => {
@@ -167,10 +171,10 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     reply.clearCookie(COOKIE, { ...cookieOpts, maxAge: undefined });
     return { ok: true };
   });
-  app.get("/api/me", async (req) => ({ username: req.user.username }));
+  app.get("/api/me", async (req) => ({ username: req.user.username, admin: req.user.admin }));
   app.post("/api/password", async (req) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    await checkPassword(req.user.id, req.user.username, b.current);
+    if (hasPassword(req)) await checkPassword(req.user.id, req.user.username, b.current);
     const problem = passwordProblem(b.next);
     if (problem) throw new HttpError(400, problem);
     store.setPassword(req.user.id, await hashPassword(b.next as string), hashToken(req.cookies[COOKIE]!));
@@ -184,24 +188,37 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     if (!g) throw new HttpError(404, "Google sign-in isn't available at this address.");
     return g;
   };
+  /** People who joined with Google have no password until they set one. */
+  const hasPassword = (req: FastifyRequest) => !!store.findUser(req.user.username)!.passwordHash;
+  const freeName = (email: string) => {
+    const base = email.split("@")[0]!.slice(0, 80) || "friend";
+    for (let n = 1; ; n++) {
+      const name = n === 1 ? base : `${base}${n}`;
+      if (!store.findUser(name)) return name;
+    }
+  };
   const GOOGLE_COOKIE = "openmarks_google";
   // Lax, because the browser has to send it when Google hands the person back.
   const googleCookie = { path: CALLBACK, httpOnly: true, sameSite: "lax", secure: opts.secureCookies } as const;
-  const toGoogle = (reply: FastifyReply, g: Google, linkTo: number | null) => {
-    const { url, browser } = g.start(linkTo);
+  const toGoogle = (reply: FastifyReply, g: Google, linkTo: number | null, invite: string | null = null) => {
+    const { url, browser } = g.start(linkTo, invite);
     reply.setCookie(GOOGLE_COOKIE, browser, { ...googleCookie, maxAge: 600 });
     return { url };
   };
   app.get("/api/login-options", async (req) => ({ google: !!googleHere(req) }));
-  app.post("/api/google/start", async (req, reply) => toGoogle(reply, needGoogle(req), null));
+  app.post("/api/google/start", async (req, reply) => {
+    const invite = (req.body as { invite?: unknown } | null)?.invite;
+    return toGoogle(reply, needGoogle(req), null, typeof invite === "string" ? invite.slice(0, 200) : null);
+  });
   // Connecting an account gives lasting access, so like changing the password it needs the current one.
   app.post("/api/google/connect", async (req, reply) => {
     const g = needGoogle(req);
     await checkPassword(req.user.id, req.user.username, (req.body as { current?: unknown } | null)?.current);
     return toGoogle(reply, g, req.user.id);
   });
-  app.get("/api/google", async (req) => ({ available: !!googleHere(req), email: store.googleEmail(req.user.id) }));
+  app.get("/api/google", async (req) => ({ available: !!googleHere(req), email: store.googleEmail(req.user.id), password: hasPassword(req) }));
   app.delete("/api/google", async (req) => {
+    if (!hasPassword(req)) throw new HttpError(400, "Set a password first, or you couldn't sign in again.");
     store.connectGoogle(req.user.id, null, null);
     return { ok: true };
   });
@@ -218,15 +235,36 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
         store.connectGoogle(who.linkTo, who.sub, who.email);
         return done("connected");
       }
-      // Never makes an account: only a Google account someone has connected can sign in.
-      if (!owner) return done("unconnected");
-      signIn(reply, owner.id);
+      if (owner) {
+        if (!owner.active) return done("off");
+        signIn(reply, owner.id);
+        return done();
+      }
+      // The owner named in the settings gets the admin's login, once. After that it's tied to that Google account, not the address.
+      const admin = store.findAdmin();
+      if (adminEmail && who.verified && who.email.toLowerCase() === adminEmail && !admin?.googleId) {
+        const id = admin?.id ?? store.createUser(freeName(who.email), "");
+        store.connectGoogle(id, who.sub, who.email);
+        signIn(reply, id);
+        return done();
+      }
+      // Nobody else gets a login without an invite.
+      if (who.invite === null) return done("unconnected");
+      const id = invites.accept(who.invite, () => {
+        const made = store.createUser(freeName(who.email), "");
+        store.connectGoogle(made, who.sub, who.email);
+        return made;
+      });
+      if (id === null) return done("uninvited");
+      signIn(reply, id);
       return done();
     } catch (e) {
       if (!(e instanceof GoogleError)) throw e;
       return done(e.code);
     }
   });
+
+  addPeopleRoutes(app, { store, invites, required, text, param, signIn });
 
   app.get("/api/places", async (req) => {
     const q = req.query as Record<string, unknown>;
@@ -293,6 +331,18 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     const p = store.getPhoto(req.user.id, param(req));
     const thumb = (req.query as { size?: string }).size === "thumb";
     return reply.type(thumb ? "image/jpeg" : p.mime).header("cache-control", "private, max-age=31536000, immutable").send(thumb ? p.thumb : p.image);
+  });
+  app.post("/api/marks/:id/documents", { bodyLimit: DOCUMENT_BYTES }, async (req) => {
+    const mark = store.getMark(req.user.id, param(req));
+    return store.addDocument(mark.id, checkDocument((req.query as { name?: string }).name, req.body, mark.documents.length));
+  });
+  app.get("/api/documents/:id", async (req, reply) => {
+    const d = store.getDocument(req.user.id, param(req));
+    return reply.headers(documentHeaders(d)).send(d.data);
+  });
+  app.delete("/api/documents/:id", async (req) => {
+    store.deleteDocument(req.user.id, param(req));
+    return { ok: true };
   });
   app.delete("/api/photos/:id", async (req) => {
     store.deletePhoto(req.user.id, param(req));
@@ -380,6 +430,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   addSyncRoutes(app, { store, layers, status, devices, readMark, required, text, param });
   app.get("/api/layers", async () => status());
   app.post("/api/layers", async (req) => {
+    adminOnly(req);
     const q = req.query as Record<string, string | undefined>;
     if (req.headers["content-type"] !== "application/x-chart-layer") throw new HttpError(400, "No file was sent.");
     const epsg = q.epsg ? Number(q.epsg) : undefined;
@@ -390,6 +441,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     return status();
   });
   app.delete("/api/layers/:id", async (req) => {
+    adminOnly(req);
     const { id } = req.params as { id: string };
     if (loader.jobs.some((j) => j.id === id)) loader.dismiss(id);
     else if (!layers.remove(id)) throw new HttpError(404, "That layer no longer exists.");

@@ -5,7 +5,7 @@ import { symbolUrl } from "./symbols.ts";
 
 const ICONS = {
   plus: "M12 5v14M5 12h14", close: "M6 6l12 12M18 6 6 18", back: "M15 5l-7 7 7 7", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16.500 16.500 21 21",
-  swap: "M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", place: "M12 21s7-6.200 7-11.500a7 7 0 1 0-14 0C5 14.800 12 21 12 21ZM12 7a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5",
+  file: "M6 3h8l5 5v13H6zM14 3v5h5M9 13h6M9 17h6", swap: "M7 4 3 8l4 4M3 8h14M17 12l4 4-4 4M21 16H7", place: "M12 21s7-6.200 7-11.500a7 7 0 1 0-14 0C5 14.800 12 21 12 21ZM12 7a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5",
   layers: "M12 3 3 8l9 5 9-5-9-5ZM3 13l9 5 9-5", ruler: "M3 16 16 3l5 5L8 21l-5-5ZM7 12l2 2M10 9l2 2M13 6l2 2", target: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM12 2v5M12 17v5M2 12h5M17 12h5",
   fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", zoomIn: "M12 6v12M6 12h12", zoomOut: "M6 12h12", user: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 21c0-4 3.500-6 8-6s8 2 8 6",
   panel: "M4 5h16v14H4zM10 5v14", undo: "M9 6 4 11l5 5M4 11h10a6 6 0 0 1 0 12", trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", edit: "M4 20l1-4L16 5l3 3L8 19l-4 1Z",

@@ -1,5 +1,6 @@
 package au.openmarks
 
+import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
 import android.util.AtomicFile
@@ -49,7 +50,7 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
             app.site.signOut()
             app.downloads.clear()
             app.charts.forget()
-            app.photos.clear()
+            app.files.clear()
             library.delete()
             shared().deleteRecursively()
         }
@@ -79,7 +80,8 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
         "share" -> share(fileNamed(a.getString("file")), a.getString("mime"))
         "layers" -> { app.charts.setLayers(a.getJSONArray("layers")); app.event("maps", app.downloads.list()) }
         "depth" -> app.charts.depths(a.getJSONArray("points"))
-        "photos" -> { app.photos.keep(a.getJSONArray("photos")); app.downloads.nudge() }
+        "files" -> { app.files.keep(listOf("photos", "documents").associateWith(a::getJSONArray)); app.downloads.nudge() }
+        "open" -> open(a.getLong("id"), a.getString("name"), a.getString("mime"))
         "maps.list" -> app.downloads.list()
         "maps.size" -> app.downloads.size(a.getJSONArray("bounds"))
         "maps.add" -> { activity.askToNotify(); app.downloads.add(a.getString("name"), a.getJSONArray("bounds")); app.downloads.list() }
@@ -95,13 +97,28 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
         val (folder, file) = name.split("/", limit = 2).also { require(it.size == 2) }
         require(file.isNotEmpty() && '/' !in file && file != "." && file != "..")
         return when (folder) {
-            "photos" -> File(File(app.filesDir, "photos"), file.also { require(Regex("""-?\d+\.(jpg|thumb)""").matches(it)) })
+            "photos" -> File(File(app.filesDir, "files/photos"), file.also { require(Regex("""-?\d+\.(jpg|thumb)""").matches(it)) })
+            "documents" -> File(File(app.filesDir, "files/documents"), file.also { require(Regex("""-?\d+""").matches(it)) })
             "send" -> File(File(app.cacheDir, "send"), file)
             "share" -> File(shared(), file)
             else -> throw IllegalArgumentException("Unknown folder")
         }
     }
 
+    /** Opens a copy under the document's own name in whichever app can show it. */
+    private fun open(id: Long, name: String, mime: String) {
+        val from = app.files.read(Files.Kind.DOCUMENT, id) ?: throw IllegalStateException("$name isn't on this phone yet. It will be copied the next time it syncs.")
+        val copy = fileNamed("share/$name")
+        copy.parentFile!!.mkdirs()
+        from.copyTo(copy, overwrite = true)
+        val view = Intent(Intent.ACTION_VIEW).setDataAndType(FileProvider.getUriForFile(activity, "${app.packageName}.files", copy), mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+        try {
+            activity.startActivity(view)
+        } catch (_: ActivityNotFoundException) {
+            // No app here shows this kind of file, but it can still be sent or saved.
+            share(copy, mime)
+        }
+    }
     private fun share(file: File, mime: String) {
         val uri = FileProvider.getUriForFile(activity, "${app.packageName}.files", file)
         val send = Intent(Intent.ACTION_SEND).setType(mime).putExtra(Intent.EXTRA_STREAM, uri).putExtra(Intent.EXTRA_TITLE, file.name).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
