@@ -7,6 +7,8 @@ final class App
 {
     private const COOKIE = 'openmarks_session';
     private const GOOGLE_COOKIE = 'openmarks_google';
+    /** Remembers the invite someone opened, so that signing in with Google finds it from any page or tab of that browser. */
+    private const INVITE_COOKIE = 'openmarks_invite';
     private const SESSION_SECONDS = 30 * 86400;
     /** The only marks, pictures and documents anyone can get without signing in. */
     private const PUBLIC = ['/api/public/:token', '/api/public/:token/photos/:id', '/api/public/:token/documents/:id'];
@@ -278,8 +280,12 @@ final class App
     }
     private function googleStart(): array
     {
-        $invite = $this->body()['invite'] ?? null;
-        return $this->toGoogle(null, is_string($invite) ? substr($invite, 0, 200) : null);
+        $sent = $this->body()['invite'] ?? null;
+        $sent = is_string($sent) ? substr($sent, 0, 200) : null;
+        $kept = $_COOKIE[self::INVITE_COOKIE] ?? null;
+        $kept = is_string($kept) && $this->store->openInvite($kept) !== null ? $kept : null;
+        $this->note('start', ['sent' => $sent !== null, 'kept' => $kept !== null]);
+        return $this->toGoogle(null, $sent !== null && $this->store->openInvite($sent) !== null ? $sent : $kept ?? $sent);
     }
     private function googleConnect(): array
     {
@@ -309,7 +315,9 @@ final class App
         } catch (GoogleError $e) {
             $outcome = $e->getMessage();
         }
+        $this->note('back', ['outcome' => $outcome ?? 'signed in', 'cookie' => isset($_COOKIE[self::GOOGLE_COOKIE])]);
         $this->cookie(self::GOOGLE_COOKIE, '', 0, Google::CALLBACK, 'Lax');
+        if ($outcome === null) $this->cookie(self::INVITE_COOKIE, '', 0, '/api/google', 'Lax');
         header('location: ' . ($outcome ? "/?google=$outcome" : '/'), true, 302);
         return null;
     }
@@ -358,6 +366,14 @@ final class App
         $this->signIn($id);
         return null;
     }
+    /** Shared hosts may keep no access log, so the steps of joining are noted here. Never names, addresses or tokens. */
+    private function note(string $step, array $facts): void
+    {
+        $file = $this->config['dataDir'] . '/signin.log';
+        if (@filesize($file) > 200_000) @rename($file, "$file.old");
+        $facts = ['at' => gmdate('c'), 'step' => $step, ...$facts, 'browser' => substr((string) ($_SERVER['HTTP_USER_AGENT'] ?? ''), 0, 200)];
+        @file_put_contents($file, json_encode($facts, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
+    }
     private function freeName(string $email): string
     {
         $base = mb_substr(explode('@', $email)[0], 0, 80) ?: 'friend';
@@ -369,7 +385,11 @@ final class App
     private const NO_INVITE = 'This invite link has been used, cancelled or has expired. Ask for a new one.';
     private function checkInvite(): array
     {
-        if ($this->store->openInvite($this->body()['token'] ?? null) === null) throw new HttpError(404, self::NO_INVITE);
+        $token = $this->body()['token'] ?? null;
+        $open = $this->store->openInvite($token) !== null;
+        $this->note('invite', ['open' => $open]);
+        if (!$open) throw new HttpError(404, self::NO_INVITE);
+        $this->cookie(self::INVITE_COOKIE, $token, 7 * 86400, '/api/google', 'Lax');
         return ['ok' => true];
     }
     private function join(): array
