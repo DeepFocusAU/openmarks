@@ -130,6 +130,31 @@ test("the owner's Google address opens the admin login, once", async () => {
   expect((await trip(undefined, owner)).to).toBe("/");
   expect(store.listUsers()).toHaveLength(2);
 });
+test("an opened invite is remembered when the page doesn't send it", async () => {
+  const me = await session("damo");
+  const invite = async () => (await app.inject({ method: "POST", url: "/api/invites", headers, cookies: me, payload: { note: "" } })).json().token as string;
+  const start = async (kept: string, sent?: string) => {
+    const r = await app.inject({ method: "POST", url: "/api/google/start", headers, cookies: { openmarks_invite: kept }, payload: { invite: sent } });
+    const q = new URL(r.json().url).searchParams;
+    return async (sub: string) => {
+      claims = { iss: "https://accounts.google.com", aud: "me", sub, email: `${sub}@example.com`, exp: Date.now() / 1000 + 600, nonce: q.get("nonce") };
+      return app.inject({ url: `${CALLBACK}?code=abc&state=${q.get("state")}`, headers, cookies: { openmarks_google: r.cookies.find((c) => c.name === "openmarks_google")!.value, openmarks_invite: kept } });
+    };
+  };
+  const [first, second] = [await invite(), await invite()];
+  const opened = await app.inject({ method: "POST", url: "/api/invite", headers, payload: { token: first } });
+  const cookie = opened.cookies.find((c) => c.name === "openmarks_invite")!;
+  expect(cookie).toMatchObject({ value: first, httpOnly: true, sameSite: "Lax", path: "/api/google" });
+  expect((await app.inject({ method: "POST", url: "/api/invite", headers, payload: { token: "guess" } })).cookies).toEqual([]);
+
+  const joined = await (await start(cookie.value))("sam");
+  expect(joined.headers.location).toBe("/");
+  expect(joined.cookies.find((c) => c.name === "openmarks_invite")).toMatchObject({ value: "", path: "/api/google" });
+  // Used up now, so it lets nobody else in, and one that still works is preferred to one that doesn't.
+  expect((await (await start(first))("eve")).headers.location).toBe("/?google=unconnected");
+  expect((await (await start(second, first))("eve")).headers.location).toBe("/");
+  expect(store.listUsers()).toHaveLength(4);
+});
 test("an invite lets one person join with Google", async () => {
   const me = await session("damo");
   const { token } = (await app.inject({ method: "POST", url: "/api/invites", headers, cookies: me, payload: { note: "Sam" } })).json();
