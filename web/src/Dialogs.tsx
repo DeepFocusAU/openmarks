@@ -1,0 +1,162 @@
+import { useState, type FormEvent } from "react";
+import { parsePosition } from "../../shared/coords.ts";
+import type { LngLat } from "../../shared/geo.ts";
+import { MARK_TYPES, type Collection, type ExportFormat, type ImportResult, type Mark, type MarkType } from "../../shared/types.ts";
+import { api } from "./api.ts";
+import { typeLabel } from "./symbols.ts";
+import { Dialog, Problem, Segmented, Toggle } from "./ui.tsx";
+
+export function ExportDialog({ title, marks, onClose }: { title: string; marks: Mark[]; onClose: () => void }) {
+  const [format, setFormat] = useState<ExportFormat>("gpx");
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const photos = marks.reduce((n, m) => n + m.photoIds.length, 0);
+  const about: Record<ExportFormat, string> = {
+    gpx: "For chart plotters, handheld GPS units and most mapping apps.",
+    kml: "For Google Earth, without photos.",
+    kmz: photos ? `For Google Earth, with ${photos} ${photos === 1 ? "photo" : "photos"} packed inside.` : "For Google Earth, compressed.",
+  };
+  async function go(e: FormEvent) {
+    e.preventDefault();
+    setBusy(true);
+    try {
+      await api.export(format, title, marks.map((m) => m.id));
+      onClose();
+    } catch (err) {
+      setProblem((err as Error).message);
+      setBusy(false);
+    }
+  }
+  return (
+    <Dialog title={`Export ${marks.length === 1 ? marks[0]!.name : `${marks.length} marks`}`} onClose={onClose}>
+      <form className="form" onSubmit={go}>
+        <Segmented label="Format" value={format} onChange={setFormat} options={[["gpx", "GPX"], ["kml", "KML"], ["kmz", "KMZ"]]} />
+        <p>{about[format]}</p>
+        <Problem text={problem} />
+        <button className="btn primary" disabled={busy}>{busy ? "Preparing…" : `Export ${format.toUpperCase()}`}</button>
+      </form>
+    </Dialog>
+  );
+}
+
+export function ImportDialog({ collections, onClose, onDone }: { collections: Collection[]; onClose: () => void; onDone: () => Promise<void> }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [where, setWhere] = useState("new");
+  const [name, setName] = useState("");
+  const [type, setType] = useState<MarkType>("other");
+  const [origin, setOrigin] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+
+  function choose(f: File | undefined) {
+    if (!f) return;
+    setFile(f);
+    setProblem(null);
+    const stem = f.name.replace(/\.\w+$/, "").replace(/_/g, " ").slice(0, 100);
+    setName(stem);
+    setOrigin(stem);
+    if (/wreck/i.test(stem)) setType("wreck");
+  }
+  async function go(e: FormEvent) {
+    e.preventDefault();
+    if (!file) return setProblem("Choose a file first.");
+    setBusy(true);
+    setProblem(null);
+    try {
+      setResult(await api.import(file, {
+        type, origin, confirmed,
+        ...(where === "new" ? { newCollection: name } : where === "file" ? {} : { collection: Number(where) }),
+      }));
+      await onDone();
+    } catch (err) {
+      setProblem((err as Error).message);
+    }
+    setBusy(false);
+  }
+  if (result)
+    return (
+      <Dialog title="Import finished" onClose={onClose}>
+        <div className="form">
+          <p>Added {result.added} {result.added === 1 ? "mark" : "marks"}{result.photos ? ` and ${result.photos} ${result.photos === 1 ? "photo" : "photos"}` : ""}.</p>
+          {result.skipped > 0 && <p>Skipped {result.skipped} you already have, with the same name and position.</p>}
+          {result.ignored > 0 && <p>Left out {result.ignored} tracks, routes or shapes, because only points can be marks.</p>}
+          <button type="button" className="btn primary" onClick={onClose}>Done</button>
+        </div>
+      </Dialog>
+    );
+  return (
+    <Dialog title="Import marks" onClose={onClose}>
+      <form className="form" onSubmit={go}>
+        <label className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); choose(e.dataTransfer.files[0]); }}>
+          <input type="file" accept=".gpx,.kml,.kmz" onChange={(e) => choose(e.target.files?.[0])} />
+          {file ? file.name : "Choose a GPX, KML or KMZ file"}
+        </label>
+        <label className="field"><span>Put marks in</span>
+          <select value={where} onChange={(e) => setWhere(e.target.value)}>
+            <option value="new">A new collection</option><option value="file">The collections named in the file</option>
+            {collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </select>
+        </label>
+        {where === "new" && <label className="field"><span>Collection name</span><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>}
+        <p className="hint">Where the file doesn't say, use:</p>
+        <label className="field"><span>Type</span><select value={type} onChange={(e) => setType(e.target.value as MarkType)}>{MARK_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}</select></label>
+        <label className="field"><span>Origin</span><input value={origin} onChange={(e) => setOrigin(e.target.value)} maxLength={500} /></label>
+        <Toggle label="Confirmed" checked={confirmed} onChange={setConfirmed} />
+        <Problem text={problem} />
+        <button className="btn primary" disabled={busy}>{busy ? "Importing…" : "Import marks"}</button>
+      </form>
+    </Dialog>
+  );
+}
+
+export function GoToDialog({ onGo, onClose }: { onGo: (p: LngLat) => void; onClose: () => void }) {
+  const [text, setText] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <Dialog title="Go to position" onClose={onClose}>
+      <form className="form" onSubmit={(e) => {
+        e.preventDefault();
+        const p = parsePosition(text);
+        if (!p) return setProblem("That position can't be read. Try 33° 51.234' S, 151° 17.400' E or -33.8539, 151.29.");
+        onGo([p.lng, p.lat]);
+        onClose();
+      }}>
+        <label className="field"><span>Position</span><input className="mono" value={text} onChange={(e) => setText(e.target.value)} placeholder="33 51.234 S, 151 17.400 E" autoFocus autoComplete="off" /></label>
+        <Problem text={problem} />
+        <button className="btn primary">Go to position</button>
+      </form>
+    </Dialog>
+  );
+}
+
+export function AccountDialog({ username, onClose, onSignedOut }: { username: string; onClose: () => void; onSignedOut: () => void }) {
+  const [current, setCurrent] = useState("");
+  const [next, setNext] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [saved, setSaved] = useState(false);
+  return (
+    <Dialog title={username} onClose={onClose}>
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault();
+        setProblem(null);
+        try {
+          await api.changePassword(current, next);
+          setSaved(true);
+          setCurrent("");
+          setNext("");
+        } catch (err) {
+          setProblem((err as Error).message);
+        }
+      }}>
+        <input type="text" name="username" value={username} autoComplete="username" readOnly hidden />
+        <label className="field"><span>Current password</span><input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" required /></label>
+        <label className="field"><span>New password</span><input type="password" value={next} onChange={(e) => setNext(e.target.value)} autoComplete="new-password" minLength={10} required /><small>At least 10 characters.</small></label>
+        <Problem text={problem} />
+        {saved && <p role="status">Password changed. Other devices have been signed out.</p>}
+        <div className="row"><button className="btn primary">Change password</button><button type="button" className="btn" onClick={() => api.logout().finally(onSignedOut)}>Sign out</button></div>
+      </form>
+    </Dialog>
+  );
+}

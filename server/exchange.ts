@@ -1,0 +1,250 @@
+import { DOMParser, type Element } from "@xmldom/xmldom";
+import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
+import { MARK_TYPES, type Mark, type MarkInput, type MarkType } from "../shared/types.ts";
+import { HttpError } from "./db.ts";
+
+const NS = "https://openmarks.app/ns/1";
+// XML 1.0 forbids most control characters even when escaped.
+const esc = (s: string) =>
+  s.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
+    .replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!);
+
+/** Origin and confirmed have no standard field, so they are also spelled out in the description. */
+export function fullDescription(m: Mark): string {
+  const facts = [`Type: ${m.type}`, m.origin && `Origin: ${m.origin}`, `Confirmed: ${m.confirmed ? "yes" : "no"}`];
+  return [m.description, facts.filter(Boolean).join("\n")].filter(Boolean).join("\n\n");
+}
+
+// Garmin symbol names, which most chart plotters recognise.
+const GPX_SYMBOL: Record<MarkType, string> = {
+  "dive site": "Diver Down Flag 1", reef: "Fishing Area", wreck: "Shipwreck", spear: "Fishing Hot Spot Facility", other: "Waypoint",
+};
+/** KML colours are written alpha, blue, green, red. */
+const KML_COLOR: Record<MarkType, string> = {
+  "dive site": "ff3b2fd6", reef: "ff4f8a1f", wreck: "ff4a3a2b", spear: "ff0a7be0", other: "ff8a7a6b",
+};
+
+export function toGpx(title: string, marks: Mark[]): string {
+  const wpts = marks.map((m) => `  <wpt lat="${m.lat.toFixed(7)}" lon="${m.lng.toFixed(7)}">
+    <time>${esc(m.createdAt)}</time>
+    <name>${esc(m.name)}</name>
+    <desc>${esc(fullDescription(m))}</desc>
+    <sym>${GPX_SYMBOL[m.type]}</sym>
+    <type>${esc(m.type)}</type>
+    <extensions>
+      <om:mark>
+        <om:description>${esc(m.description)}</om:description>
+        <om:origin>${esc(m.origin)}</om:origin>
+        <om:confirmed>${m.confirmed}</om:confirmed>
+        <om:modified>${esc(m.updatedAt)}</om:modified>
+      </om:mark>
+    </extensions>
+  </wpt>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="OpenMarks" xmlns="http://www.topografix.com/GPX/1/1" xmlns:om="${NS}">
+  <metadata><name>${esc(title)}</name></metadata>
+${wpts.join("\n")}
+</gpx>
+`;
+}
+
+export interface ExportExtras {
+  /** Collection names for a mark, so that importing the file again can restore them. */
+  collections: (m: Mark) => string[];
+  photo: (id: number) => { mime: string; image: Uint8Array };
+}
+const EXTENSION: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
+const photoPath = (id: number, mime: string) => `files/photo-${id}.${EXTENSION[mime] ?? "jpg"}`;
+
+export function toKml(title: string, marks: Mark[], extras: ExportExtras, withPhotos = false): string {
+  const styles = MARK_TYPES.map((t) => `    <Style id="${t.replace(" ", "-")}">
+      <IconStyle><color>${KML_COLOR[t]}</color><scale>1.1</scale><Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon><hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle>
+    </Style>`);
+  const data = (name: string, value: string) => `<Data name="${name}"><value>${esc(value)}</value></Data>`;
+  // Google Earth reads the description as HTML.
+  const balloon = (m: Mark) =>
+    [
+      ...(withPhotos ? m.photoIds.map((id) => `<img src="${photoPath(id, extras.photo(id).mime)}" width="400"/>`) : []),
+      esc(fullDescription(m)).replace(/\n/g, "<br/>"),
+    ].join("<br/>");
+  const places = marks.map((m) => `    <Placemark>
+      <name>${esc(m.name)}</name>
+      <description>${esc(balloon(m))}</description>
+      <TimeStamp><when>${esc(m.createdAt)}</when></TimeStamp>
+      <styleUrl>#${m.type.replace(" ", "-")}</styleUrl>
+      <ExtendedData>
+        ${data("om:type", m.type)}
+        ${data("om:description", m.description)}
+        ${data("om:origin", m.origin)}
+        ${data("om:confirmed", String(m.confirmed))}
+        ${data("om:modified", m.updatedAt)}
+        ${data("om:collections", JSON.stringify(extras.collections(m)))}
+      </ExtendedData>
+      <Point><coordinates>${m.lng.toFixed(7)},${m.lat.toFixed(7)}</coordinates></Point>
+    </Placemark>`);
+  return `<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>${esc(title)}</name>
+${styles.join("\n")}
+${places.join("\n")}
+  </Document>
+</kml>
+`;
+}
+
+/** Like KML, with each mark's photos packed inside the file. */
+export function toKmz(title: string, marks: Mark[], extras: ExportExtras): Uint8Array {
+  const files: Zippable = { "doc.kml": strToU8(toKml(title, marks, extras, true)) };
+  for (const id of marks.flatMap((m) => m.photoIds)) {
+    const { mime, image } = extras.photo(id);
+    files[photoPath(id, mime)] = [image, { level: 0 }];
+  }
+  return zipSync(files);
+}
+
+export type ImportedMark = Omit<MarkInput, "collectionIds" | "type" | "confirmed"> & {
+  /** Null where the file doesn't say, so the person importing it can decide. */
+  type: MarkType | null;
+  confirmed: boolean | null;
+  createdAt?: string;
+  updatedAt?: string;
+  collections: string[];
+  photos: Uint8Array[];
+};
+const MAX_XML = 50 * 2 ** 20;
+const MAX_UNZIPPED = 500 * 2 ** 20;
+
+function readKmz(bytes: Uint8Array): { text: string; files: Map<string, Uint8Array> } {
+  let best: Record<string, Uint8Array>;
+  let total = 0;
+  try {
+    best = unzipSync(bytes, {
+      filter: (f) => {
+        const kml = /\.kml$/i.test(f.name);
+        if (!kml && !/\.(jpe?g|png|webp|gif)$/i.test(f.name)) return false;
+        total += f.originalSize;
+        if (total > MAX_UNZIPPED || (kml && f.originalSize > MAX_XML)) throw new HttpError(413, "That file is too large to import.");
+        return true;
+      },
+    });
+  } catch (e) {
+    if (e instanceof HttpError) throw e;
+    throw new HttpError(400, "That KMZ file couldn't be opened.");
+  }
+  const name = Object.keys(best).filter((n) => /\.kml$/i.test(n)).sort((a, b) => a.split("/").length - b.split("/").length)[0];
+  if (!name) throw new HttpError(400, "That KMZ file has no placemarks file inside it.");
+  return { text: strFromU8(best[name]!), files: new Map(Object.entries(best)) };
+}
+
+const kids = (el: Element, name: string) =>
+  Array.from(el.childNodes).filter((n): n is Element => n.nodeType === 1 && (n as Element).localName === name);
+const childText = (el: Element, name: string) => kids(el, name)[0]?.textContent?.trim() ?? "";
+const deep = (el: Element, name: string) => Array.from(el.getElementsByTagNameNS("*", name)) as Element[];
+
+const base = (path: string) => path.split(/[\\/]/).pop()!.toLowerCase();
+
+function guessType(...hints: string[]): MarkType | null {
+  const exact = hints.map((h) => h.trim().toLowerCase()).find((h) => (MARK_TYPES as readonly string[]).includes(h));
+  if (exact) return exact as MarkType;
+  const s = hints.join(" ").toLowerCase();
+  if (/wreck/.test(s)) return "wreck";
+  if (/spear/.test(s)) return "spear";
+  if (/\bdiv(e|er|ing)\b|scuba/.test(s)) return "dive site";
+  if (/reef|bommie|bombora/.test(s)) return "reef";
+  return null;
+}
+function names(json: string | undefined): string[] {
+  try {
+    const v: unknown = JSON.parse(json ?? "[]");
+    return Array.isArray(v) ? v.filter((n): n is string => typeof n === "string" && !!n.trim()).map((n) => n.trim().slice(0, 100)) : [];
+  } catch {
+    return [];
+  }
+}
+const isoDate = (s: string) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s).toISOString() : undefined);
+const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
+const htmlToText = (s: string) =>
+  s.replace(/<br\s*\/?>\s*|<\/(p|div|tr|li)>\s*/gi, "\n").replace(/<[a-z/!][^>]*>/gi, "")
+    .replace(/&(amp|lt|gt|quot|apos|nbsp);/g, (_, e: string) => ENTITY[e]!)
+    .replace(/&#(\d{1,6});/g, (_, n: string) => String.fromCodePoint(Number(n)))
+    .replace(/[ \t]+\n/g, "\n").replace(/\n{3,}/g, "\n\n").trim();
+
+/** Reads waypoints and point placemarks. Tracks, routes and shapes are counted as ignored. */
+export function parseImport(bytes: Uint8Array): { marks: ImportedMark[]; ignored: number } {
+  const zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
+  const kmz = zipped ? readKmz(bytes) : null;
+  const text = kmz ? kmz.text : new TextDecoder(bytes[0] === 0xff && bytes[1] === 0xfe ? "utf-16le" : "utf-8").decode(bytes);
+  const bad = () => new HttpError(400, "That file isn't a GPX, KML or KMZ file I can read.");
+  // Neither format needs a DTD, and refusing one rules out entity-expansion attacks.
+  if (/<!DOCTYPE|<!ENTITY/i.test(text)) throw bad();
+  let root: Element | null;
+  try {
+    root = new DOMParser({ onError: (level, msg) => { if (level !== "warning") throw new Error(msg); } })
+      .parseFromString(text, "text/xml").documentElement;
+  } catch {
+    throw bad();
+  }
+  if (!root || !["gpx", "kml"].includes(root.localName ?? "")) throw bad();
+  const marks: ImportedMark[] = [];
+  let ignored = 0;
+  const add = (m: ImportedMark) => {
+    if (Number.isFinite(m.lat) && Number.isFinite(m.lng) && Math.abs(m.lat) <= 90 && Math.abs(m.lng) <= 180)
+      marks.push({ ...m, name: (m.name || "Unnamed mark").slice(0, 200), description: m.description.slice(0, 10000), origin: m.origin.slice(0, 500) });
+    else ignored++;
+  };
+
+  if (root.localName === "gpx") {
+    ignored += kids(root, "trk").length + kids(root, "rte").length;
+    for (const w of kids(root, "wpt")) {
+      const ext = kids(w, "extensions").flatMap((e) => kids(e, "mark")).find((e) => e.namespaceURI === NS);
+      const name = childText(w, "name");
+      const desc = childText(w, "desc") || childText(w, "cmt");
+      add({
+        name, lat: parseFloat(w.getAttribute("lat") ?? ""), lng: parseFloat(w.getAttribute("lon") ?? ""),
+        type: guessType(childText(w, "type"), childText(w, "sym"), name),
+        description: ext ? childText(ext, "description") : htmlToText(desc),
+        origin: ext ? childText(ext, "origin") : childText(w, "src"),
+        confirmed: ext ? childText(ext, "confirmed") === "true" : null, collections: [], photos: [],
+        createdAt: isoDate(childText(w, "time")), updatedAt: ext && isoDate(childText(ext, "modified")),
+      });
+    }
+  } else {
+    const placemarks = deep(root, "Placemark");
+    const byBase = new Map([...(kmz?.files ?? [])].map(([path, file]) => [base(path), file]));
+    // A picture repeated on many marks is a letterhead, not a photo of the site.
+    const uses = new Map<string, number>();
+    for (const [, src] of text.matchAll(/<img[^>]+src\s*=\s*["']([^"']+)["']/gi)) uses.set(base(src!), (uses.get(base(src!)) ?? 0) + 1);
+    const banners = new Set([...uses].filter(([, n]) => n > 20).map(([name]) => name));
+    for (const p of placemarks) {
+      const point = kids(p, "Point")[0] ?? kids(p, "MultiGeometry").flatMap((g) => kids(g, "Point"))[0];
+      if (!point) {
+        ignored++;
+        continue;
+      }
+      const data = new Map(deep(p, "Data").map((d) => [d.getAttribute("name") ?? "", childText(d, "value")]));
+      const ours = data.has("om:type");
+      const [lng, lat] = childText(point, "coordinates").split(",").map(parseFloat);
+      const name = childText(p, "name");
+      const html = childText(p, "description");
+      const photos = Array.from(html.matchAll(/<img[^>]+src\s*=\s*["']([^"']+)["']/gi)).flatMap(([, src]) => {
+        let path = src!.replace(/^\.\//, "");
+        try { path = decodeURIComponent(path); } catch { /* a literal % in the file name */ }
+        // Files edited by hand often drop the folder, so fall back to the bare file name.
+        const file = kmz?.files.get(path) ?? kmz?.files.get(src!) ?? byBase.get(base(path));
+        return file && !banners.has(base(path)) ? [file] : [];
+      });
+      add({
+        photos, collections: names(data.get("om:collections")),
+        name, lat: lat ?? NaN, lng: lng ?? NaN,
+        type: ours ? guessType(data.get("om:type")!) : guessType(name),
+        description: ours ? data.get("om:description") ?? "" : htmlToText(html),
+        origin: data.get("om:origin") ?? "",
+        confirmed: ours ? data.get("om:confirmed") === "true" : null,
+        createdAt: isoDate(kids(p, "TimeStamp").map((t) => childText(t, "when"))[0] ?? ""),
+        updatedAt: isoDate(data.get("om:modified") ?? ""),
+      });
+    }
+  }
+  return { marks, ignored };
+}

@@ -1,0 +1,326 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { formatPosition } from "../../shared/coords.ts";
+import type { LngLat } from "../../shared/geo.ts";
+import { MARK_TYPES, type Collection, type DepthSample, type DepthSource, type Mark } from "../../shared/types.ts";
+import { api, setSignedOutHandler } from "./api.ts";
+import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
+import { Collections } from "./Collections.tsx";
+import { AccountDialog, ExportDialog, GoToDialog, ImportDialog } from "./Dialogs.tsx";
+import { MarkDetail } from "./MarkDetail.tsx";
+import { MarkForm } from "./MarkForm.tsx";
+import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
+import { Measure } from "./Measure.tsx";
+import { depthText, load, store, useSettings } from "./settings.ts";
+import { typeLabel } from "./symbols.ts";
+import { Icon, Problem, Segmented, Symbol, Toggle } from "./ui.tsx";
+
+export function App() {
+  const [user, setUser] = useState<string | null | undefined>(undefined);
+  useEffect(() => {
+    setSignedOutHandler(() => setUser(null));
+    api.me().then((u) => setUser(u.username), () => setUser(null));
+  }, []);
+  if (user === undefined) return null;
+  return user === null ? <SignIn onDone={setUser} /> : <Workspace key={user} username={user} onSignedOut={() => setUser(null)} />;
+}
+
+function SignIn({ onDone }: { onDone: (username: string) => void }) {
+  const [username, setUsername] = useState("");
+  const [password, setPassword] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <main className="sign-in">
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setProblem(null);
+        try {
+          onDone((await api.login(username, password)).username);
+        } catch (err) {
+          setProblem((err as Error).message);
+          setBusy(false);
+        }
+      }}>
+        <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
+        <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus /></label>
+        <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
+        <Problem text={problem} />
+        <button className="btn primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+      </form>
+    </main>
+  );
+}
+
+type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
+type Popup = { at: LngLat; depth: DepthSample | null };
+type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account" } | null;
+type Sheet = "low" | "half" | "full";
+
+const isPhone = () => matchMedia("(max-width: 700px)").matches;
+
+function Workspace({ username, onSignedOut }: { username: string; onSignedOut: () => void }) {
+  const [settings, change] = useSettings();
+  const [marks, setMarks] = useState<Mark[]>([]);
+  const [collections, setCollections] = useState<Collection[]>([]);
+  const [sources, setSources] = useState<DepthSource[]>([]);
+  const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const [view, setView] = useState<View>({ name: "marks" });
+  const [open, setOpen] = useState<Open>(null);
+  const [measure, setMeasure] = useState<LngLat[] | null>(null);
+  const [popup, setPopup] = useState<Popup | null>(null);
+  const [cursor, setCursor] = useState<LngLat | null>(null);
+  const [cursorDepth, setCursorDepth] = useState<DepthSample | null>(null);
+  const [layersOpen, setLayersOpen] = useState(false);
+  const [panelOpen, setPanelOpen] = useState(true);
+  const [sheet, setSheet] = useState<Sheet>("low");
+  const [scale, setScale] = useState(() => depthScale(null));
+  const [viewCount, setViewCount] = useState(0);
+  const [chart, setChart] = useState<Chart | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [basemap, setBasemap] = useState(true);
+  const container = useRef<HTMLDivElement>(null);
+  const panel = useRef<HTMLElement>(null);
+  const click = useRef<(p: LngLat, id: number | null) => void>(() => {});
+
+  const refresh = useCallback(async () => {
+    const [m, c] = await Promise.all([api.marks(), api.collections()]);
+    setMarks(m);
+    setCollections(c);
+  }, []);
+  const padding = useCallback((): Padding => {
+    const bottom = isPhone() ? Math.min(panel.current?.offsetHeight ?? 0, innerHeight * 0.6) : 0;
+    return { top: 0, left: 0, right: 0, bottom };
+  }, []);
+
+  // Start the map once, with the depth sources it needs to know about.
+  useEffect(() => {
+    let dead = false, made: Chart | null = null;
+    void (async () => {
+      try {
+        const [{ style, basemap: ok }, depth] = await Promise.all([loadStyle(), api.depthSources(), refresh()]);
+        if (dead) return;
+        setBasemap(ok);
+        setSources(depth.sources);
+        const saved = load("openmarks.view", { lng: 151.35, lat: -33.75, zoom: 9 });
+        made = new Chart(container.current!, style, { center: [saved.lng, saved.lat], zoom: saved.zoom }, depth, {
+          move: setCursor,
+          click: (p, id) => click.current(p, id),
+          view: () => {
+            const c = made!.map.getCenter();
+            store("openmarks.view", { lng: c.lng, lat: c.lat, zoom: made!.map.getZoom() });
+            setViewCount((n) => n + 1);
+          },
+        });
+        await made.ready;
+        if (!dead) setChart(made);
+      } catch (e) {
+        if (!dead) setProblem((e as Error).message);
+      }
+    })();
+    return () => {
+      dead = true;
+      made?.map.remove();
+    };
+  }, [refresh]);
+
+  const shown = useMemo(() => applyFilter(marks, filter), [marks, filter]);
+  const openMark = view.name === "mark" || view.name === "form" ? marks.find((m) => m.id === view.id) ?? null : null;
+  const draft = view.name === "form" ? view.position : null;
+  const origins = useMemo(() => [...new Set(marks.map((m) => m.origin).filter(Boolean))].sort(), [marks]);
+
+  useEffect(() => { chart?.setMarks(openMark && !shown.includes(openMark) ? [...shown, openMark] : shown); }, [chart, shown, openMark]);
+  useEffect(() => { chart?.setSelected(view.name === "mark" ? openMark : null); }, [chart, view.name, openMark]);
+  useEffect(() => { chart?.setDraft(draft ?? popup?.at ?? null); }, [chart, draft, popup]);
+  useEffect(() => { chart?.setMeasure(measure ?? []); }, [chart, measure]);
+  useEffect(() => { chart?.setLayers(settings); }, [chart, settings]);
+
+  // Fit the colours to the depths on screen, leaving out the extremes.
+  useEffect(() => {
+    if (!chart) return;
+    if (!settings.fitColours) return setScale(depthScale(null));
+    const abort = new AbortController();
+    const wait = setTimeout(() => {
+      api.depth(chart.viewGrid(18, padding()), abort.signal).then((d) => {
+        const depths = d.flatMap((s) => (s.elevation !== null && s.elevation < 0 ? [-s.elevation] : [])).sort((a, b) => a - b);
+        if (depths.length < 5) return;
+        const lo = Math.floor(depths[Math.floor(depths.length * 0.03)]!), hi = Math.ceil(depths[Math.floor(depths.length * 0.97)]!);
+        setScale(depthScale([lo, Math.max(hi, lo + 4)]));
+      }, () => {});
+    }, 200);
+    return () => {
+      clearTimeout(wait);
+      abort.abort();
+    };
+  }, [chart, settings.fitColours, viewCount, padding]);
+  useEffect(() => { chart?.setScale(scale); }, [chart, scale]);
+
+  // Depth under the pointer, asked for only once it pauses.
+  useEffect(() => {
+    if (!cursor || !sources.length) return setCursorDepth(null);
+    const abort = new AbortController();
+    const wait = setTimeout(() => api.depth([cursor], abort.signal).then(([d]) => setCursorDepth(d!), () => {}), 60);
+    return () => {
+      clearTimeout(wait);
+      abort.abort();
+    };
+  }, [cursor, sources]);
+
+  const show = (m: Mark, move = true) => {
+    setPopup(null);
+    setView({ name: "mark", id: m.id });
+    setPanelOpen(true);
+    if (isPhone()) setSheet("half");
+    if (move) requestAnimationFrame(() => chart?.goTo([m.lng, m.lat], 14, padding()));
+  };
+  const startForm = (position: LngLat, id: number | null = null) => {
+    setPopup(null);
+    setMeasure(null);
+    setView({ name: "form", id, position });
+    setPanelOpen(true);
+    if (isPhone()) setSheet("half");
+  };
+  click.current = (p, id) => {
+    const mark = marks.find((m) => m.id === id);
+    setLayersOpen(false);
+    if (measure) return setMeasure([...measure, mark ? [mark.lng, mark.lat] : p]);
+    if (view.name === "form") return setView({ ...view, position: p });
+    if (mark) return show(mark, false);
+    if (popup) return setPopup(null);
+    setPopup({ at: p, depth: null });
+    if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old && old.at === p ? { at: p, depth: d! } : old)), () => {});
+  };
+  const list = (name: "marks" | "collections") => {
+    setView(name === "marks" ? { name } : { name });
+    if (isPhone() && sheet === "low") setSheet("half");
+  };
+  const startMeasure = () => {
+    setPopup(null);
+    setLayersOpen(false);
+    if (view.name === "form") setView({ name: "marks" });
+    if (isPhone()) setSheet("low");
+    setMeasure(measure ? null : []);
+  };
+
+  return (
+    <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
+      <main className="chart" aria-label="Chart">
+        <div ref={container} className="map" />
+        {!chart && !problem && <p className="notice">Loading the chart…</p>}
+        {(problem || !basemap) && <div className="notice"><Problem text={problem ?? "The land map couldn't load, so only depth and marks are shown."} /></div>}
+
+        <button type="button" className="tool panel-toggle" aria-label={panelOpen ? "Hide the panel" : "Show the panel"} aria-expanded={panelOpen} onClick={() => { setPanelOpen(!panelOpen); setTimeout(() => chart?.map.resize(), 0); }}><Icon name="panel" /></button>
+        <div className="tools" role="toolbar" aria-label="Chart tools" aria-orientation="vertical">
+          <button type="button" className="tool zoom" aria-label="Zoom in" onClick={() => chart?.map.zoomIn()}><Icon name="zoomIn" /></button>
+          <button type="button" className="tool zoom" aria-label="Zoom out" onClick={() => chart?.map.zoomOut()}><Icon name="zoomOut" /></button>
+          <button type="button" className="tool" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(shown, padding())}><Icon name="fit" /></button>
+          <button type="button" className="tool" aria-label="Go to position" title="Go to position" onClick={() => setOpen({ name: "goto" })}><Icon name="target" /></button>
+          <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
+          <button type="button" className="tool" aria-label="Chart layers" title="Chart layers" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Icon name="layers" /></button>
+        </div>
+
+        {layersOpen && (
+          <section className="card layers" aria-label="Chart layers">
+            {sources.length > 0 ? (
+              <>
+                <Toggle label="Depth colours" checked={settings.shading} onChange={(shading) => change({ shading })} />
+                <Toggle label="Match colours to view" hint="Brings out low reef." checked={settings.fitColours} onChange={(fitColours) => change({ fitColours })} />
+                <Toggle label="Seabed relief" checked={settings.relief} onChange={(relief) => change({ relief })} />
+                <Toggle label="Depth contours" checked={settings.contours} onChange={(contours) => change({ contours })} />
+              </>
+            ) : <p>No depth data is installed yet.</p>}
+            <Toggle label="Mark names" checked={settings.labels} onChange={(labels) => change({ labels })} />
+            <p className="card-label">Position format</p>
+            <Segmented label="Position format" value={settings.coords} onChange={(coords) => change({ coords })} options={[["ddm", "D° M.m'"], ["dms", "D° M' S\""], ["dd", "D.d°"]]} />
+            <p className="card-label">Marks</p>
+            <ul className="legend">{MARK_TYPES.map((t) => <li key={t}><Symbol type={t} confirmed />{typeLabel(t)}</li>)}<li><Symbol type="other" confirmed={false} />Not confirmed</li></ul>
+          </section>
+        )}
+
+        {popup && !measure && (
+          <section className="card popup" aria-label="Position">
+            <p className="depth-line"><strong>{sources.length ? (popup.depth ? depthText(popup.depth.elevation) : "…") : "No depth data"}</strong><small>{sources.find((s) => s.id === popup.depth?.source)?.name}</small></p>
+            <p className="mono">{formatPosition(popup.at[1], popup.at[0], settings.coords)}</p>
+            <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button><button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
+          </section>
+        )}
+        {measure && <Measure path={measure} hasDepth={sources.length > 0} unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)} />}
+
+        <div className="status">
+          {sources.length > 0 && settings.shading && (
+            <div className="scale" role="img" aria-label={`Depth colours from ${scale.stops[0]!.depth} to ${Math.round(scale.stops.at(-1)!.depth)} metres`}>
+              {scale.stops.map((s) => <span key={s.color} style={{ background: s.color }}><small>{Math.round(s.depth)}</small></span>)}<b>m</b>
+            </div>
+          )}
+          {cursor && <p className="readout mono">{formatPosition(cursor[1], cursor[0], settings.coords)}{sources.length > 0 && <strong>{cursorDepth ? depthText(cursorDepth.elevation) : "…"}</strong>}</p>}
+          <p className="warning">Not for navigation</p>
+        </div>
+      </main>
+
+      <aside className="panel" ref={panel} aria-label="Marks panel">
+        <SheetHandle sheet={sheet} onSheet={setSheet} />
+        {(view.name === "marks" || view.name === "collections") && (
+          <header className="panel-head">
+            <nav aria-label="Panel">
+              <button type="button" aria-current={view.name === "marks" ? "page" : undefined} onClick={() => list("marks")}>Marks</button>
+              <button type="button" aria-current={view.name === "collections" ? "page" : undefined} onClick={() => list("collections")}>Collections</button>
+            </nav>
+            <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>
+          </header>
+        )}
+        {view.name === "marks" && (
+          <MarkList marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onOpen={show} onChanged={refresh}
+            onAdd={() => { const c = chart?.map.getCenter(); startForm(c ? [c.lng, c.lat] : [151.3, -33.8]); }}
+            onImport={() => setOpen({ name: "import" })}
+            onExport={(m) => setOpen({ name: "export", marks: m, title: m.length === shown.length && filter.collection ? collections.find((c) => c.id === filter.collection)!.name : "OpenMarks selection" })} />
+        )}
+        {view.name === "collections" && (
+          <Collections collections={collections} marks={marks} onChanged={async () => { await refresh(); setFilter((f) => ({ ...f, collection: null })); }}
+            onShow={(c) => { setFilter({ ...NO_FILTER, collection: c.id }); setView({ name: "marks" }); chart?.fit(marks.filter((m) => m.collectionIds.includes(c.id)), padding()); }}
+            onExport={(c, m) => setOpen({ name: "export", title: c.name, marks: m })} />
+        )}
+        {view.name === "mark" && openMark && (
+          <MarkDetail key={openMark.id} mark={openMark} collections={collections} sources={sources} coords={settings.coords} onChanged={refresh}
+            onBack={() => setView({ name: "marks" })} onEdit={() => startForm([openMark.lng, openMark.lat], openMark.id)}
+            onExport={() => setOpen({ name: "export", title: openMark.name, marks: [openMark] })}
+            onDeleted={() => { setView({ name: "marks" }); void refresh(); }} />
+        )}
+        {view.name === "form" && (
+          <MarkForm key={view.id ?? "new"} mark={openMark} collections={collections} origins={origins} coords={settings.coords} position={view.position}
+            startIn={filter.collection !== null && !collections.find((c) => c.id === filter.collection)?.isDefault ? [filter.collection] : []}
+            onPosition={(position) => setView((v) => (v.name === "form" ? { ...v, position } : v))}
+            onNewCollection={async (name) => { const { id } = await api.saveCollection(name, ""); setCollections(await api.collections()); return id!; }}
+            onSaved={(m) => { setMarks((old) => [...old.filter((o) => o.id !== m.id), m].sort((a, b) => a.name.localeCompare(b.name))); show(m, false); }}
+            onCancel={() => setView(view.id ? { name: "mark", id: view.id } : { name: "marks" })} />
+        )}
+      </aside>
+
+      {open?.name === "export" && <ExportDialog title={open.title} marks={open.marks} onClose={() => setOpen(null)} />}
+      {open?.name === "import" && <ImportDialog collections={collections} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
+      {open?.name === "goto" && <GoToDialog onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
+      {open?.name === "account" && <AccountDialog username={username} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
+    </div>
+  );
+}
+
+/** On a phone, the panel is a sheet that can be dragged or tapped between three heights. */
+function SheetHandle({ sheet, onSheet }: { sheet: Sheet; onSheet: (s: Sheet) => void }) {
+  const start = useRef<number | null>(null);
+  const order: Sheet[] = ["low", "half", "full"];
+  return (
+    <button type="button" className="sheet-handle" aria-label={sheet === "full" ? "Shrink the panel" : "Enlarge the panel"}
+      onPointerDown={(e) => { start.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }}
+      onPointerUp={(e) => {
+        const dy = start.current === null ? 0 : e.clientY - start.current;
+        start.current = null;
+        if (Math.abs(dy) < 12) return;
+        const next = order.indexOf(sheet) + (dy < 0 ? 1 : -1) * (Math.abs(dy) > innerHeight * 0.4 ? 2 : 1);
+        onSheet(order[Math.max(0, Math.min(2, next))]!);
+        e.currentTarget.dataset.dragged = "1";
+      }}
+      onClick={(e) => {
+        if (e.currentTarget.dataset.dragged) return void delete e.currentTarget.dataset.dragged;
+        onSheet(sheet === "low" ? "half" : sheet === "half" ? "full" : "low");
+      }}><span /></button>
+  );
+}

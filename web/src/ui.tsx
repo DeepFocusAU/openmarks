@@ -1,0 +1,53 @@
+import { useEffect, useRef, type ReactNode } from "react";
+import type { MarkType } from "../../shared/types.ts";
+import { symbolUrl } from "./symbols.ts";
+
+const ICONS = {
+  plus: "M12 5v14M5 12h14", close: "M6 6l12 12M18 6 6 18", back: "M15 5l-7 7 7 7", search: "M11 4a7 7 0 1 0 0 14 7 7 0 0 0 0-14ZM16.500 16.500 21 21",
+  layers: "M12 3 3 8l9 5 9-5-9-5ZM3 13l9 5 9-5", ruler: "M3 16 16 3l5 5L8 21l-5-5ZM7 12l2 2M10 9l2 2M13 6l2 2", target: "M12 7a5 5 0 1 0 0 10 5 5 0 0 0 0-10ZM12 2v5M12 17v5M2 12h5M17 12h5",
+  fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", zoomIn: "M12 6v12M6 12h12", zoomOut: "M6 12h12", user: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 21c0-4 3.500-6 8-6s8 2 8 6",
+  panel: "M4 5h16v14H4zM10 5v14", undo: "M9 6 4 11l5 5M4 11h10a6 6 0 0 1 0 12", trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", edit: "M4 20l1-4L16 5l3 3L8 19l-4 1Z",
+  download: "M12 4v11M7 11l5 5 5-5M5 20h14", upload: "M12 16V5M7 9l5-5 5 5M5 20h14", check: "M5 12.500 10 17 19 7",
+} as const;
+export type IconName = keyof typeof ICONS;
+export const Icon = ({ name }: { name: IconName }) => (
+  <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>
+);
+export const Symbol = ({ type, confirmed }: { type: MarkType; confirmed: boolean }) => (
+  <img className="symbol" src={symbolUrl(type, confirmed)} alt="" width={28} height={28} />
+);
+
+export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
+  const ref = useRef<HTMLDialogElement>(null);
+  useEffect(() => {
+    const d = ref.current!;
+    if (!d.open) d.showModal();
+  }, []);
+  return (
+    <dialog ref={ref} aria-label={title} onClose={onClose} onMouseDown={(e) => e.target === ref.current && ref.current!.close()}>
+      <div className="dialog-body">
+        <header className="dialog-head">
+          <h2>{title}</h2>
+          <button type="button" className="icon-btn" aria-label="Close" onClick={() => ref.current!.close()}><Icon name="close" /></button>
+        </header>
+        {children}
+      </div>
+    </dialog>
+  );
+}
+
+export const Problem = ({ text }: { text: string | null }) => (text ? <p className="problem" role="alert">{text}</p> : null);
+
+export function Segmented<T extends string>({ label, value, options, onChange }: { label: string; value: T; options: [T, string][]; onChange: (v: T) => void }) {
+  return (
+    <div className="segmented" role="group" aria-label={label}>
+      {options.map(([v, text]) => <button key={v} type="button" aria-pressed={v === value} onClick={() => onChange(v)}>{text}</button>)}
+    </div>
+  );
+}
+export const Toggle = ({ label, checked, onChange, hint }: { label: string; checked: boolean; onChange: (v: boolean) => void; hint?: string }) => (
+  <label className="toggle">
+    <input type="checkbox" role="switch" checked={checked} onChange={(e) => onChange(e.target.checked)} />
+    <span>{label}{hint && <small>{hint}</small>}</span>
+  </label>
+);

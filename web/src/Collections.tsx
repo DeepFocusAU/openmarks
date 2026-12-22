@@ -1,0 +1,62 @@
+import { useState, type FormEvent } from "react";
+import type { Collection, Mark } from "../../shared/types.ts";
+import { api } from "./api.ts";
+import { Dialog, Icon, Problem } from "./ui.tsx";
+
+interface Props {
+  collections: Collection[];
+  marks: Mark[];
+  onShow: (c: Collection) => void;
+  onExport: (c: Collection, marks: Mark[]) => void;
+  onChanged: () => Promise<void>;
+}
+export function Collections({ collections, marks, onShow, onExport, onChanged }: Props) {
+  const [editing, setEditing] = useState<Collection | "new" | null>(null);
+  return (
+    <section className="view" aria-label="Collections">
+      <ul className="scroll list">
+        {collections.map((c) => {
+          const inside = marks.filter((m) => m.collectionIds.includes(c.id));
+          return (
+            <li key={c.id} className="collection">
+              <button type="button" className="item" onClick={() => onShow(c)}><span className="name">{c.name}<small>{inside.length} {inside.length === 1 ? "mark" : "marks"}{c.description && `, ${c.description}`}</small></span></button>
+              {inside.length > 0 && <button type="button" className="icon-btn" aria-label={`Export ${c.name}`} onClick={() => onExport(c, inside)}><Icon name="download" /></button>}
+              {!c.isDefault && <button type="button" className="icon-btn" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}><Icon name="edit" /></button>}
+            </li>
+          );
+        })}
+      </ul>
+      <footer className="view-foot row"><button type="button" className="btn primary" onClick={() => setEditing("new")}><Icon name="plus" />New collection</button></footer>
+      {editing && <Editor key={editing === "new" ? 0 : editing.id} collection={editing === "new" ? null : editing} onClose={() => setEditing(null)} onChanged={onChanged} />}
+    </section>
+  );
+}
+
+function Editor({ collection, onClose, onChanged }: { collection: Collection | null; onClose: () => void; onChanged: () => Promise<void> }) {
+  const [name, setName] = useState(collection?.name ?? "");
+  const [description, setDescription] = useState(collection?.description ?? "");
+  const [problem, setProblem] = useState<string | null>(null);
+  const run = async (fn: () => Promise<unknown>) => {
+    try {
+      await fn();
+      await onChanged();
+      onClose();
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+  };
+  return (
+    <Dialog title={collection ? "Edit collection" : "New collection"} onClose={onClose}>
+      <form className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); void run(() => api.saveCollection(name, description, collection?.id)); }}>
+        <label className="field"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} autoFocus /></label>
+        <label className="field"><span>Description</span><textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} /></label>
+        <Problem text={problem} />
+        <div className="row">
+          <button className="btn primary">{collection ? "Save collection" : "Create collection"}</button>
+          {collection && <button type="button" className="btn danger-text" onClick={() => run(() => api.deleteCollection(collection.id))}>Delete collection</button>}
+        </div>
+        {collection && <small>Deleting a collection keeps its marks. Any that belong nowhere else move to Unsorted.</small>}
+      </form>
+    </Dialog>
+  );
+}
