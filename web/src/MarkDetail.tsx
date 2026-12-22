@@ -4,13 +4,14 @@ import type { Collection, DepthSample, ChartLayer, Mark } from "../../shared/typ
 import { api } from "./api.ts";
 import { depthText } from "./settings.ts";
 import { typeLabel } from "./symbols.ts";
-import { Icon, Problem, Symbol } from "./ui.tsx";
+import { FormatToggle, Icon, Problem, Symbol } from "./ui.tsx";
 
 interface Props {
   mark: Mark;
   collections: Collection[];
   sources: ChartLayer[];
   coords: CoordFormat;
+  onCoords: (f: CoordFormat) => void;
   onBack: () => void;
   onEdit: () => void;
   onExport: () => void;
@@ -19,7 +20,7 @@ interface Props {
 }
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 
-export function MarkDetail({ mark, collections, sources, coords, onBack, onEdit, onExport, onChanged, onDeleted }: Props) {
+export function MarkDetail({ mark, collections, sources, coords, onCoords, onBack, onEdit, onExport, onChanged, onDeleted }: Props) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -69,9 +70,12 @@ export function MarkDetail({ mark, collections, sources, coords, onBack, onEdit,
       </header>
       <div className="scroll detail">
         <p className="kind"><Symbol type={mark.type} confirmed={mark.confirmed} />{typeLabel(mark.type)}<span className={mark.confirmed ? "tag yes" : "tag"}>{mark.confirmed ? "Confirmed" : "Not confirmed"}</span></p>
-        <button type="button" className="position mono" aria-label={`Copy position ${position}`} onClick={() => navigator.clipboard?.writeText(position).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
-          {position}<small>{copied ? "Copied" : "Copy"}</small>
-        </button>
+        <div className="position-row">
+          <button type="button" className="position mono" aria-label={`Copy position ${position}`} onClick={() => navigator.clipboard?.writeText(position).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
+            {position}<small>{copied ? "Copied" : "Copy"}</small>
+          </button>
+          <FormatToggle coords={coords} onChange={onCoords} />
+        </div>
         {sources.length > 0 && <p className="depth-line"><strong>{depth ? depthText(depth.elevation) : "…"}</strong>{source && <small>{source.name}</small>}</p>}
         {mark.photoIds.length > 0 && (
           <div className="photos">

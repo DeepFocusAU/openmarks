@@ -108,7 +108,7 @@ export function ChartPanel({ settings: s, change, status, view3d, onAdd, onRemov
       </fieldset>
       <fieldset>
         <p className="card-label">Position format</p>
-        <Segmented label="Position format" value={s.coords} onChange={(coords) => change({ coords })} options={[["ddm", "D° M.m'"], ["dms", "D° M' S\""], ["dd", "D.d°"]]} />
+        <Segmented label="Position format" value={s.coords} onChange={(coords) => change({ coords })} options={[["ddm", "33° 24.900' S"], ["dd", "-33.41500"]]} />
       </fieldset>
     </section>
   );

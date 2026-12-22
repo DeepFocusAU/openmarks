@@ -112,6 +112,8 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 .kind { display: flex; align-items: center; gap: 9px; font-weight: 500; }
 .tag { margin-left: auto; padding: 2px 9px; border-radius: 6px; border: 1px dashed var(--muted); font-size: 14px; color: var(--muted); }
 .tag.yes { border: 1px solid var(--ok); color: var(--ok); }
+.position-row { display: flex; gap: 8px; }
+.position-row .position { flex: 1; min-width: 0; }
 .position { display: flex; justify-content: space-between; align-items: center; gap: 10px; width: 100%; padding: 10px 12px; border: 0; border-radius: 8px; background: var(--sunk); font-size: 18px; text-align: left; }
 .depth-line { display: flex; align-items: baseline; gap: 10px; }
 .depth-line strong { font-size: 26px; font-weight: 600; font-variant-numeric: tabular-nums; }
@@ -190,6 +192,13 @@ details .form { padding-top: 10px; }
 .status > * + * { border-left: 1px solid var(--line); }
 .readout { display: flex; gap: 12px; }
 .readout strong { min-width: 84px; font-weight: 600; }
+.format { display: inline-flex; align-items: center; gap: 3px; min-height: 32px; padding: 0 10px; border: 1px solid var(--field); border-radius: 8px; background: var(--surface); font-size: 13.500px; font-weight: 600; }
+.format:hover { background: var(--sunk); }
+.format .icon { width: 15px; height: 15px; }
+.status .format { pointer-events: auto; border-width: 0 0 0 1px; border-color: var(--line); border-radius: 0; background: none; }
+.status .format:hover { background: var(--sunk); }
+.status .format:focus-visible { outline-offset: -3px; }
+.with-format { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .warning { color: var(--muted); }
 .scale { display: flex; align-items: flex-end; padding: 5px 8px 3px 10px; }
 .scale span { width: 30px; height: 25px; display: flex; flex-direction: column; justify-content: flex-end; box-shadow: inset 0 -17px var(--surface); }
@@ -202,6 +211,23 @@ details .form { padding-top: 10px; }
 dialog { border: 0; padding: 0; border-radius: 14px; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); color: inherit; box-shadow: var(--shadow); }
 dialog::backdrop { background: rgb(8 26 40 / .55); }
 .dialog-body { padding: 18px 20px 20px; }
+.results { display: grid; max-height: 264px; overflow-y: auto; border: 1px solid var(--line); border-radius: 10px; }
+.results li + li { border-top: 1px solid var(--line); }
+.results button { display: flex; align-items: center; gap: 10px; width: 100%; min-height: 48px; padding: 5px 12px; border: 0; background: none; text-align: left; font-weight: 500; }
+.results button:hover { background: var(--sunk); }
+.results button:focus-visible { outline-offset: -3px; }
+.results button > :first-child { flex: none; }
+.results small { display: block; font-weight: 400; color: var(--muted); }
+.credit { color: var(--muted); font-size: 13px; }
+.position-fields { margin-top: 18px; padding-top: 14px; border-top: 1px solid var(--line); }
+.position-fields header { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.position-fields h3 { font-size: 16px; font-weight: 600; }
+.coord { display: flex; align-items: center; gap: 6px; }
+.coord span { width: 78px; flex: none; font-weight: 500; }
+.coord input { flex: 1; min-width: 0; }
+.coord input:first-of-type:not(:last-of-type) { flex: 0 0 62px; }
+.coord i { font-style: normal; color: var(--muted); }
+.coord select { width: 62px; flex: none; }
 .google-account { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
 .google-account .row { gap: 8px; }
 .google-account .row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
@@ -238,7 +264,7 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
   .sheet-handle { display: grid; place-items: center; flex: none; width: 100%; height: 26px; border: 0; background: none; touch-action: none; }
   .sheet-handle span { width: 42px; height: 5px; border-radius: 3px; background: #9fb0bb; }
   .panel-head { padding-top: 0; }
-  .panel-toggle, .tools .zoom, .readout { display: none; }
+  .panel-toggle, .tools .zoom, .readout, .status .format { display: none; }
   .tools .zoom + .tool:not(.zoom) { border-top: 0; }
   .status { left: 12px; min-height: 0; font-size: 13px; }
   .maplibregl-ctrl-top-left { top: 36px; left: 2px; }

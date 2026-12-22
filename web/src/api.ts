@@ -1,4 +1,4 @@
-import type { Collection, DepthSample, ExportFormat, ImportResult, LayerStatus, Mark, MarkInput, MarkType } from "../../shared/types.ts";
+import type { Collection, DepthSample, ExportFormat, ImportResult, LayerStatus, Mark, MarkInput, MarkType, Place } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -56,6 +56,8 @@ export interface LayerOptions {
 export const api = {
   me: () => json<{ username: string }>("GET", "/api/me"),
   login: (username: string, password: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
+  places: (q: string, near: [number, number] | null, signal: AbortSignal) =>
+    json<Place[]>("GET", `/api/places?${new URLSearchParams({ q, ...(near && { lng: String(near[0]), lat: String(near[1]) }) })}`, undefined, signal),
   loginOptions: () => json<{ google: boolean }>("GET", "/api/login-options"),
   /** Leaves the page for Google. */
   googleSignIn: async () => location.assign((await json<{ url: string }>("POST", "/api/google/start", {})).url),

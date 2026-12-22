@@ -64,3 +64,5 @@ export interface ImportResult {
 }
 /** How a trip to Google ended. */
 export type GoogleOutcome = "connected" | "unconnected" | "taken" | "cancelled" | "expired" | "offline" | "secret" | "failed";
+/** A named place from the built-in list. */
+export interface Place { name: string; kind: string; near: string; lat: number; lng: number }

@@ -6,15 +6,19 @@ if exist app\node.exe goto run
 goto missing
 :unpack
 echo Setting up OpenMarks. This takes about a minute, and only happens after a new version arrives.
-copy /b pieces\app.zip.* app.zip >nul || goto failed
+copy /b pieces\app.zip.* app.zip >nul
+if not exist app.zip goto failed
 if exist app.new rmdir /s /q app.new
 mkdir app.new
 tar -xf app.zip -C app.new || goto failed
+if not exist app.new\node.exe goto failed
 if exist app.old rmdir /s /q app.old
 if not exist app goto place
-ren app app.old || goto running
+ren app app.old
+if exist app goto running
 :place
-ren app.new app || goto failed
+ren app.new app
+if not exist app goto failed
 del app.zip
 del pieces\app.zip.*
 if exist app.old rmdir /s /q app.old

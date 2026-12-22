@@ -31,7 +31,11 @@ export function store(key: string, value: object) {
   }
 }
 export function useSettings() {
-  const [settings, set] = useState(() => load("openmarks.settings.2", DEFAULTS));
+  const [settings, set] = useState(() => {
+    const s = load("openmarks.settings.2", DEFAULTS);
+    // Degrees, minutes and seconds used to be a choice.
+    return { ...s, coords: s.coords === "dd" ? "dd" : "ddm" } satisfies Settings;
+  });
   const change = (patch: Partial<Settings>) =>
     set((s) => {
       const next = { ...s, ...patch };

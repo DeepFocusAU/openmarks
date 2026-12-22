@@ -6,13 +6,14 @@ import { api, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
 import { Collections } from "./Collections.tsx";
-import { AccountDialog, ExportDialog, GoToDialog, ImportDialog, LayerDialog } from "./Dialogs.tsx";
+import { AccountDialog, ExportDialog, ImportDialog, LayerDialog } from "./Dialogs.tsx";
+import { GoToDialog } from "./GoTo.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
-import { GoogleLogo, Icon, Problem } from "./ui.tsx";
+import { FormatToggle, GoogleLogo, Icon, Problem } from "./ui.tsx";
 
 const OUTCOMES: Record<GoogleOutcome, string> = {
   connected: "Google is connected. You can now sign in with it.",
@@ -275,7 +276,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
         {popup && !measure && (
           <section className="card popup" aria-label="Position">
             <p className="depth-line"><strong>{sources.length ? (popup.depth ? depthText(popup.depth.elevation) : "…") : "No depth data"}</strong><small>{sources.find((s) => s.id === popup.depth?.source)?.name}</small></p>
-            <p className="mono">{formatPosition(popup.at[1], popup.at[0], settings.coords)}</p>
+            <p className="mono with-format">{formatPosition(popup.at[1], popup.at[0], settings.coords)}<FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} /></p>
             <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button><button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
           </section>
         )}
@@ -288,6 +289,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
             </div>
           )}
           {cursor && <p className="readout mono">{formatPosition(cursor[1], cursor[0], settings.coords)}{sources.length > 0 && <strong>{cursorDepth ? depthText(cursorDepth.elevation) : "…"}</strong>}</p>}
+          <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
           <p className="warning">Not for navigation</p>
         </div>
       </main>
@@ -315,7 +317,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
             onExport={(c, m) => setOpen({ name: "export", title: c.name, marks: m })} />
         )}
         {view.name === "mark" && openMark && (
-          <MarkDetail key={openMark.id} mark={openMark} collections={collections} sources={sources} coords={settings.coords} onChanged={refresh}
+          <MarkDetail key={openMark.id} mark={openMark} collections={collections} sources={sources} coords={settings.coords} onCoords={(coords) => change({ coords })} onChanged={refresh}
             onBack={() => setView({ name: "marks" })} onEdit={() => startForm([openMark.lng, openMark.lat], openMark.id)}
             onExport={() => setOpen({ name: "export", title: openMark.name, marks: [openMark] })}
             onDeleted={() => { setView({ name: "marks" }); void refresh(); }} />
@@ -333,7 +335,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
       {open?.name === "export" && <ExportDialog title={open.title} marks={open.marks} onClose={() => setOpen(null)} />}
       {open?.name === "import" && <ImportDialog collections={collections} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
       {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
-      {open?.name === "goto" && <GoToDialog onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
+      {open?.name === "goto" && <GoToDialog marks={marks} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? chart.map.getCenter().toArray() : null} onMark={(m) => show(m)} onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
       {open?.name === "account" && <AccountDialog username={username} note={open.note} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
     </div>
   );
