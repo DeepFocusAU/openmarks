@@ -25,7 +25,8 @@ class Downloads(private val app: App) {
     private val store get() = app.store
     private val worker = Executors.newSingleThreadExecutor()
     private val land = Executors.newFixedThreadPool(6)
-    @Volatile private var working = false
+    @Volatile var working = false
+        private set
     @Volatile private var current: Long? = null
 
     private class Stopped : Exception()
@@ -92,6 +93,7 @@ class Downloads(private val app: App) {
         if (store.areas().any { it.state == "waiting" }) start()
     }
 
+    @Synchronized
     fun start() {
         tell()
         if (working) return
@@ -104,9 +106,11 @@ class Downloads(private val app: App) {
                     run(a)
                 }
             } finally {
-                working = false
                 current = null
-                app.stopService(Intent(app, DownloadService::class.java))
+                working = false
+                app.stopDownloads()
+                // One may have been added just as the last one finished.
+                if (store.areas().any { it.state == "waiting" }) start()
             }
         }
     }
@@ -249,15 +253,24 @@ class DownloadService : Service() {
         val note = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_download).setContentTitle("Downloading offline maps").setContentIntent(open).setOngoing(true).setProgress(0, 0, true).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(1, note)
         if (awake == null) awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "openmarks:download").apply { acquire(3 * 3600_000L) }
+        // Android closes an app that stops this service before it has shown its notification, so a very short download ends here.
+        if ((application as App).downloads.working) running = this else stopSelf()
         // The system may stop the app anyway. The download then carries on the next time it's opened.
         return START_NOT_STICKY
     }
     override fun onTimeout(startId: Int, fgsType: Int) = stopSelf()
     override fun onDestroy() {
+        running = null
         awake?.let { if (it.isHeld) it.release() }
         awake = null
     }
-    private companion object { const val CHANNEL = "downloads" }
+    companion object {
+        private const val CHANNEL = "downloads"
+        /** Only used on the main thread. */
+        var running: DownloadService? = null
+    }
 }
 
 fun Context.startDownloads() = runCatching { startForegroundService(Intent(this, DownloadService::class.java)) }
+
+fun Context.stopDownloads() = android.os.Handler(mainLooper).post { if (!(applicationContext as App).downloads.working) DownloadService.running?.stopSelf() }
