@@ -56,7 +56,7 @@ describe("loading GeoTIFFs", () => {
     const got = new Map<string, number>();
     let after: [number, number, number] | null = null, packs = 0;
     for (let more = true; more; packs++) {
-      const pack = layers.pack(id, all, after, 1)!;
+      const pack: NonNullable<ReturnType<Layers["pack"]>> = layers.pack(id, all, after, 1)!;
       for (const t of pack.tiles) {
         got.set(`${t.z}/${t.x}/${t.y}`, t.data.length);
         expect(layers.raw(id, t.z, t.x, t.y)).toEqual(t.data);
