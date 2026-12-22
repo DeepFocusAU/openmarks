@@ -3,6 +3,8 @@ services:
     build: .
     restart: unless-stopped
     init: true
+    environment:
+      PUBLIC_URL: https://${DOMAIN}
     volumes:
       - ./data:/app/data
   caddy:

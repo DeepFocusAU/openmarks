@@ -85,6 +85,10 @@ export function openStore(path: string) {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.exec(SCHEMA);
+  // Libraries made before Google sign-in existed don't have these columns yet.
+  if (!db.prepare("SELECT 1 FROM pragma_table_info('users') WHERE name = 'google_id'").get())
+    db.exec("ALTER TABLE users ADD COLUMN google_id TEXT; ALTER TABLE users ADD COLUMN google_email TEXT");
+  db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_id) WHERE google_id IS NOT NULL");
   const now = () => new Date().toISOString();
 
   const defaultCollection = (userId: number) =>
@@ -129,6 +133,12 @@ export function openStore(path: string) {
       db.prepare("UPDATE users SET password_hash = ? WHERE id = ?").run(hash, userId);
       db.prepare("DELETE FROM sessions WHERE user_id = ? AND token_hash != ?").run(userId, keepSession ?? "");
     }),
+    findGoogleUser: (googleId: string) =>
+      db.prepare("SELECT id, username FROM users WHERE google_id = ?").get(googleId) as { id: number; username: string } | undefined,
+    googleEmail: (userId: number) =>
+      (db.prepare("SELECT google_email AS email FROM users WHERE id = ? AND google_id IS NOT NULL").get(userId) as { email: string } | undefined)?.email ?? null,
+    connectGoogle: (userId: number, googleId: string | null, email: string | null) =>
+      void db.prepare("UPDATE users SET google_id = ?, google_email = ? WHERE id = ?").run(googleId, email, userId),
     addSession(tokenHash: string, userId: number, expiresAt: number) {
       db.prepare("DELETE FROM sessions WHERE expires_at < ?").run(Date.now());
       db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run(tokenHash, userId, expiresAt);

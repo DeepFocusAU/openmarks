@@ -1,10 +1,10 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { parsePosition } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type Collection, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
-import { Dialog, Problem, Segmented, Toggle } from "./ui.tsx";
+import { Dialog, GoogleLogo, Problem, Segmented, Toggle } from "./ui.tsx";
 
 export function ExportDialog({ title, marks, onClose }: { title: string; marks: Mark[]; onClose: () => void }) {
   const [format, setFormat] = useState<ExportFormat>("gpx");
@@ -131,13 +131,38 @@ export function GoToDialog({ onGo, onClose }: { onGo: (p: LngLat) => void; onClo
   );
 }
 
-export function AccountDialog({ username, onClose, onSignedOut }: { username: string; onClose: () => void; onSignedOut: () => void }) {
+function GoogleAccount({ note }: { note?: string }) {
+  const [state, setState] = useState<{ available: boolean; email: string | null } | null>(null);
+  const [asking, setAsking] = useState(false);
+  const [current, setCurrent] = useState("");
+  const [problem, setProblem] = useState<string | null>(null);
+  useEffect(() => { api.google().then(setState, () => {}); }, []);
+  if (!state || (!state.available && state.email === null)) return note && <p role="status" className="note">{note}</p>;
+  const attempt = (fn: () => Promise<unknown>) => { setProblem(null); fn().catch((e: Error) => setProblem(e.message)); };
+  return (
+    <section className="form google-account" aria-label="Google sign-in">
+      {note && <p role="status" className="note">{note}</p>}
+      {state.email !== null ? (
+        <div className="row"><GoogleLogo /><span>Google: {state.email || "connected"}</span><button type="button" className="link" onClick={() => attempt(async () => { await api.googleDisconnect(); setState({ ...state, email: null }); })}>Disconnect</button></div>
+      ) : asking ? (
+        <form className="form" onSubmit={(e) => { e.preventDefault(); attempt(() => api.googleConnect(current)); }}>
+          <label className="field"><span>Your OpenMarks password</span><input type="password" value={current} onChange={(e) => setCurrent(e.target.value)} autoComplete="current-password" autoFocus required /></label>
+          <button className="btn google"><GoogleLogo />Continue to Google</button>
+        </form>
+      ) : <button type="button" className="btn google" onClick={() => setAsking(true)}><GoogleLogo />Connect Google</button>}
+      <Problem text={problem} />
+    </section>
+  );
+}
+
+export function AccountDialog({ username, note, onClose, onSignedOut }: { username: string; note?: string; onClose: () => void; onSignedOut: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   return (
     <Dialog title={username} onClose={onClose}>
+      <GoogleAccount note={note} />
       <form className="form" onSubmit={async (e) => {
         e.preventDefault();
         setProblem(null);

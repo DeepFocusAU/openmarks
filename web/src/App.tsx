@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
-import { type Collection, type DepthSample, type LayerStatus, type Mark } from "../../shared/types.ts";
+import { type Collection, type DepthSample, type GoogleOutcome, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { api, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
@@ -12,7 +12,25 @@ import { MarkForm } from "./MarkForm.tsx";
 import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
-import { Icon, Problem } from "./ui.tsx";
+import { GoogleLogo, Icon, Problem } from "./ui.tsx";
+
+const OUTCOMES: Record<GoogleOutcome, string> = {
+  connected: "Google is connected. You can now sign in with it.",
+  unconnected: "That Google account isn't connected to a login here yet. Sign in with your password, then connect it from your account menu.",
+  taken: "That Google account is already connected to a different login.",
+  cancelled: "Google sign-in was cancelled.",
+  expired: "That Google sign-in took too long. Try again.",
+  offline: "Google couldn't be reached. Check the internet connection, or use your password.",
+  secret: "Google didn't accept the secret in google.json. Create a new one and replace the file.",
+  failed: "Google didn't complete the sign-in. Try again, or use your password.",
+};
+/** Set when the page was opened by coming back from Google, until the person has been told. */
+let returned = (() => {
+  const code = new URLSearchParams(location.search).get("google");
+  if (code === null) return null;
+  history.replaceState(null, "", location.pathname);
+  return code in OUTCOMES ? (code as GoogleOutcome) : null;
+})();
 
 export function App() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
@@ -27,8 +45,10 @@ export function App() {
 function SignIn({ onDone }: { onDone: (username: string) => void }) {
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(returned && OUTCOMES[returned]);
   const [busy, setBusy] = useState(false);
+  const [google, setGoogle] = useState(false);
+  useEffect(() => { api.loginOptions().then((o) => setGoogle(o.google), () => {}); }, []);
   return (
     <main className="sign-in">
       <form className="form" onSubmit={async (e) => {
@@ -36,7 +56,10 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
         setBusy(true);
         setProblem(null);
         try {
-          onDone((await api.login(username, password)).username);
+          const done = await api.login(username, password);
+          // Someone who came to connect Google is taken straight to where they can. Other news is old by now.
+          if (returned !== "unconnected") returned = null;
+          onDone(done.username);
         } catch (err) {
           setProblem((err as Error).message);
           setBusy(false);
@@ -47,6 +70,7 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
         <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         <Problem text={problem} />
         <button className="btn primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        {google && <button type="button" className="btn google" disabled={busy} onClick={() => api.googleSignIn().catch((e: Error) => setProblem(e.message))}><GoogleLogo />Sign in with Google</button>}
       </form>
     </main>
   );
@@ -54,7 +78,7 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
 
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
 type Popup = { at: LngLat; depth: DepthSample | null };
-type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account" } | { name: "layer" } | null;
+type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | null;
 type Sheet = "low" | "half" | "full";
 
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
@@ -69,7 +93,8 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
   const [view3d, setView3d] = useState(false);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [view, setView] = useState<View>({ name: "marks" });
-  const [open, setOpen] = useState<Open>(null);
+  const [open, setOpen] = useState<Open>(returned && { name: "account", note: returned === "unconnected" ? undefined : OUTCOMES[returned] });
+  useEffect(() => { returned = null; }, []);
   const [measure, setMeasure] = useState<LngLat[] | null>(null);
   const [popup, setPopup] = useState<Popup | null>(null);
   const [cursor, setCursor] = useState<LngLat | null>(null);
@@ -309,7 +334,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
       {open?.name === "import" && <ImportDialog collections={collections} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
       {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
       {open?.name === "goto" && <GoToDialog onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
-      {open?.name === "account" && <AccountDialog username={username} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
+      {open?.name === "account" && <AccountDialog username={username} note={open.note} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
     </div>
   );
 }

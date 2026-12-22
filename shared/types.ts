@@ -62,3 +62,5 @@ export interface ImportResult {
   ignored: number;
   photos: number;
 }
+/** How a trip to Google ended. */
+export type GoogleOutcome = "connected" | "unconnected" | "taken" | "cancelled" | "expired" | "offline" | "secret" | "failed";

@@ -11,7 +11,9 @@
 }
 [data-theme=night] .map canvas { filter: brightness(.5) saturate(.85); }
 [data-theme=night] :is(.symbol, .photos img) { filter: brightness(.8); }
-[data-theme=night] .btn.danger { color: #1c0b0a; }
+[data-theme=night] .btn.google { background: #fff; border-color: #747775; color: #1f1f1f; }
+.btn.google:hover:not(:disabled) { background: #f2f2f2; }
+.btn.danger { color: #1c0b0a; }
 *, ::before, ::after { box-sizing: border-box; }
 html, body, #root { height: 100%; margin: 0; overscroll-behavior: none; }
 h1, h2, p, ul, ol, dl, figure, fieldset { margin: 0; padding: 0; border: 0; }
@@ -129,7 +131,7 @@ dd { margin: 0; overflow-wrap: anywhere; }
 .tool[aria-pressed=true], .tools .tool[aria-expanded=true] { background: var(--deep); color: #fff; }
 .panel-toggle { position: absolute; left: 12px; top: 12px; border-radius: 10px; box-shadow: var(--shadow); }
 .card { position: absolute; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); padding: 16px; display: grid; gap: 12px; }
-.layers { right: 68px; top: 12px; width: 318px; gap: 0; padding: 6px 16px 12px; max-height: calc(100% - 68px); overflow-y: auto; z-index: 3; }
+.layers { right: 68px; top: 60px; width: 318px; gap: 0; padding: 6px 16px 12px; max-height: calc(100% - 96px); overflow-y: auto; z-index: 3; }
 .card-head { display: flex; align-items: center; justify-content: space-between; margin-right: -10px; }
 .card-head h2 { font-size: 20px; font-weight: 600; }
 .layers fieldset { display: grid; gap: 11px; padding: 13px 0; border-top: 1px solid var(--line); min-width: 0; }
@@ -157,7 +159,7 @@ summary { cursor: pointer; font-weight: 500; padding: 4px 0; }
 details .form { padding-top: 10px; }
 .legend { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; font-size: 15px; }
 .legend li { display: flex; align-items: center; gap: 7px; }
-.popup { z-index: 1; left: 50%; translate: -50%; bottom: 64px; width: min(360px, calc(100% - 24px)); gap: 6px; }
+.popup { z-index: 1; left: 50%; translate: -50%; bottom: 36px; width: min(360px, calc(100% - 24px)); gap: 6px; }
 .popup .row { margin-top: 6px; }
 .segmented { display: flex; border: 1px solid var(--field); border-radius: 8px; overflow: hidden; }
 .segmented button { flex: 1; min-height: 38px; padding: 0 10px; border: 0; background: none; font-weight: 500; white-space: nowrap; }
@@ -165,7 +167,7 @@ details .form { padding-top: 10px; }
 .segmented button[aria-pressed=true] { background: var(--deep); color: #fff; }
 .segmented button:focus-visible { outline-offset: -3px; }
 
-.measure { position: absolute; left: 12px; right: 12px; bottom: 58px; margin: 0 auto; max-width: 560px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); padding: 10px 12px; }
+.measure { position: absolute; left: 12px; right: 12px; bottom: 36px; margin: 0 auto; max-width: 560px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); padding: 10px 12px; }
 .measure header { display: flex; align-items: center; gap: 2px; }
 .measure .segmented { margin-right: 6px; }
 .total { flex: 1; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
@@ -183,8 +185,8 @@ details .form { padding-top: 10px; }
 .profile figcaption { font-size: 14.500px; text-align: center; font-variant-numeric: tabular-nums; }
 .profile.loading { padding: 14px 0; text-align: center; color: var(--muted); }
 
-.status { position: absolute; left: 50%; translate: -50%; bottom: 10px; display: flex; align-items: stretch; pointer-events: none; font-size: 15px; background: color-mix(in srgb, var(--surface) 92%, transparent); border-radius: 8px; box-shadow: 0 1px 3px rgb(11 34 51 / .25); overflow: hidden; white-space: nowrap; }
-.status > p { padding: 6px 12px; }
+.status { position: absolute; left: 68px; top: 12px; min-height: 44px; display: flex; align-items: stretch; pointer-events: none; font-size: 15px; background: color-mix(in srgb, var(--surface) 92%, transparent); border-radius: 8px; box-shadow: 0 1px 3px rgb(11 34 51 / .25); overflow: hidden; white-space: nowrap; }
+.status > p { padding: 6px 12px; align-self: center; }
 .status > * + * { border-left: 1px solid var(--line); }
 .readout { display: flex; gap: 12px; }
 .readout strong { min-width: 84px; font-weight: 600; }
@@ -193,13 +195,16 @@ details .form { padding-top: 10px; }
 .scale span { width: 30px; height: 25px; display: flex; flex-direction: column; justify-content: flex-end; box-shadow: inset 0 -17px var(--surface); }
 .scale small { font-size: 11.500px; line-height: 17px; text-align: left; color: var(--ink); font-variant-numeric: tabular-nums; }
 .scale b { font-size: 11.500px; line-height: 17px; font-weight: 500; }
-.notice { position: absolute; left: 50%; top: 14px; translate: -50%; background: var(--surface); padding: 10px 16px; border-radius: 8px; box-shadow: var(--shadow); max-width: calc(100% - 130px); }
-.maplibregl-ctrl-bottom-left { display: flex; gap: 6px; bottom: 0; left: 4px; }
+.notice { position: absolute; left: 50%; top: 92px; translate: -50%; background: var(--surface); padding: 10px 16px; border-radius: 8px; box-shadow: var(--shadow); max-width: calc(100% - 130px); }
+.maplibregl-ctrl-top-left { display: flex; top: 54px; left: 58px; }
 .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--surface) 75%, transparent); border-color: var(--ink); color: var(--ink); font-family: inherit; }
 
 dialog { border: 0; padding: 0; border-radius: 14px; width: min(440px, calc(100vw - 24px)); max-height: calc(100dvh - 24px); color: inherit; box-shadow: var(--shadow); }
 dialog::backdrop { background: rgb(8 26 40 / .55); }
 .dialog-body { padding: 18px 20px 20px; }
+.google-account { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+.google-account .row { gap: 8px; }
+.google-account .row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .dialog-head { display: flex; align-items: center; justify-content: space-between; margin: -6px -8px 12px 0; }
 .dialog-head h2 { font-size: 21px; font-weight: 600; overflow-wrap: anywhere; }
 .drop { display: grid; place-items: center; text-align: center; min-height: 84px; padding: 12px; border: 2px dashed var(--off); border-radius: 10px; font-weight: 500; cursor: pointer; overflow-wrap: anywhere; }
@@ -212,10 +217,15 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
 .sign-in form { width: min(360px, 100%); background: var(--surface); padding: 28px 26px 26px; border-radius: 16px; box-shadow: var(--shadow); }
 .sign-in h1 { display: flex; align-items: center; gap: 12px; font-size: 28px; font-weight: 600; }
 
+@media (max-width: 1240px) { .scale { display: none; } }
 @media (max-width: 1100px) {
   .app { grid-template-columns: 330px minmax(0, 1fr); }
-  .scale { display: none; }
-  .status { left: auto; right: 44px; translate: none; }
+}
+@media (max-width: 930px) {
+  .status { flex-direction: column; justify-content: center; font-size: 14px; }
+  .status > p { padding: 3px 12px; align-self: auto; }
+  .status > * + * { border-left: 0; }
+  .maplibregl-ctrl-top-left { top: 66px; }
 }
 @media (max-width: 700px) {
   .app, .app.panel-shut { display: block; position: relative; overflow: hidden; }
@@ -230,14 +240,14 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
   .panel-head { padding-top: 0; }
   .panel-toggle, .tools .zoom, .readout { display: none; }
   .tools .zoom + .tool:not(.zoom) { border-top: 0; }
-  .status { bottom: auto; top: 12px; left: 12px; right: auto; font-size: 13px; }
-  .chart:has(.popup) .maplibregl-ctrl-bottom-left, .chart:has(.popup) .maplibregl-ctrl-bottom-right { display: none; }
+  .status { left: 12px; min-height: 0; font-size: 13px; }
+  .maplibregl-ctrl-top-left { top: 36px; left: 2px; }
+  .chart:has(.popup) .maplibregl-ctrl-bottom-right { display: none; }
   .popup { bottom: calc(100px + env(safe-area-inset-bottom)); }
   .sheet-half .popup { bottom: calc(52dvh + 10px); }
   .sheet-full .chart .card { display: none; }
   .measure { bottom: calc(12px + env(safe-area-inset-bottom)); }
-  .maplibregl-ctrl-bottom-left, .maplibregl-ctrl-bottom-right { bottom: calc(92px + env(safe-area-inset-bottom)); }
-  .measuring .maplibregl-ctrl-bottom-left, .measuring .maplibregl-ctrl-bottom-right { bottom: auto; top: 48px; }
+  .maplibregl-ctrl-bottom-right { bottom: calc(92px + env(safe-area-inset-bottom)); }
   .measuring .maplibregl-ctrl-bottom-right { display: none; }
   .layers { position: fixed; inset: auto 0 0; width: auto; max-height: 62dvh; border-radius: 16px 16px 0 0; padding-bottom: calc(12px + env(safe-area-inset-bottom)); }
 }

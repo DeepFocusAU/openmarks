@@ -9,6 +9,10 @@ export const BACKUP_DIR = join(DATA_DIR, "backups");
 export const WEB_DIR = join(root, "dist");
 export const PORT = Number(process.env.PORT ?? 8080);
 export const HOST = process.env.HOST ?? "127.0.0.1";
+/** The address people open. Google sign-in only works at this one. */
+export const PUBLIC_URL = (process.env.PUBLIC_URL ?? `http://localhost:${PORT}`).replace(/\/+$/, "");
+/** The JSON file downloaded from Google when creating a web client. */
+export const GOOGLE_FILE = join(DATA_DIR, "google.json");
 /** Set INSECURE_COOKIES=1 only to try the app over plain HTTP on your own machine. */
 export const SECURE_COOKIES = process.env.INSECURE_COOKIES !== "1";
 /** Set TRUST_PROXY=1 when a reverse proxy sits in front, so sign-in limits see each visitor's own address. */

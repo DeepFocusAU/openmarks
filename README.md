@@ -50,6 +50,16 @@ Caddy gets the HTTPS certificate. Everything you create is in `data/`. A copy of
 | `TRUST_PROXY=1` | Set behind a reverse proxy, so sign-in limits see real addresses | off |
 | `INSECURE_COOKIES=1` | Allows signing in over plain HTTP. Only for trying it locally | off |
 
+## Sign in with Google
+
+This is optional, and the username and password keep working. Google sign-in never creates logins: each person connects their own Google account from the account menu first.
+
+1. In [Google Auth Platform](https://console.cloud.google.com/auth/clients), create a client of the type **Web application**.
+2. Add the redirect URI `http://localhost:8080/api/google/callback`, or `https://your-domain/api/google/callback` when hosted.
+3. Save the JSON file it offers as `data/google.json` and restart OpenMarks.
+
+Google only accepts `localhost` or an HTTPS domain name, so the button doesn't appear at a home-network address. `PUBLIC_URL` sets the address if it isn't `http://localhost:PORT`; `compose.yaml` sets it from `DOMAIN`.
+
 ## Depth data
 
 No depth data is included. Add it in the app from **Chart layers > Add GeoTIFF**. Free sources for Australia, both CC BY 4.0:

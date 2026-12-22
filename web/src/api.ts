@@ -56,6 +56,12 @@ export interface LayerOptions {
 export const api = {
   me: () => json<{ username: string }>("GET", "/api/me"),
   login: (username: string, password: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
+  loginOptions: () => json<{ google: boolean }>("GET", "/api/login-options"),
+  /** Leaves the page for Google. */
+  googleSignIn: async () => location.assign((await json<{ url: string }>("POST", "/api/google/start", {})).url),
+  googleConnect: async (current: string) => location.assign((await json<{ url: string }>("POST", "/api/google/connect", { current })).url),
+  google: () => json<{ available: boolean; email: string | null }>("GET", "/api/google"),
+  googleDisconnect: () => json("DELETE", "/api/google"),
   logout: () => json("POST", "/api/logout", {}),
   changePassword: (current: string, next: string) => json("POST", "/api/password", { current, next }),
   marks: () => json<Mark[]>("GET", "/api/marks"),

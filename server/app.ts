@@ -1,12 +1,13 @@
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
-import Fastify, { type FastifyRequest } from "fastify";
+import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import { existsSync } from "node:fs";
-import { EXPORT_FORMATS, MARK_TYPES, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
+import { EXPORT_FORMATS, MARK_TYPES, type ExportFormat, type GoogleOutcome, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
 import { distance } from "../shared/geo.ts";
 import { hashPassword, hashToken, LoginThrottle, newToken, passwordProblem, verifyPassword } from "./auth.ts";
 import { HttpError, type Photo, type Store } from "./db.ts";
+import { CALLBACK, GoogleError, type Google } from "./google.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
 import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "./exchange.ts";
@@ -55,8 +56,10 @@ const param = (req: FastifyRequest) => {
   return id;
 };
 
-export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; trustProxy?: boolean }) {
-  const { store, layers, loader } = opts;
+const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", CALLBACK]);
+
+export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; google?: Google | null; trustProxy?: boolean }) {
+  const { store, layers, loader, google = null } = opts;
   const app = Fastify({ bodyLimit: 1 << 20, trustProxy: opts.trustProxy ?? false });
   const throttle = new LoginThrottle();
   // Checked when a username doesn't exist, so that both failures take the same time.
@@ -93,12 +96,26 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     if (!path.startsWith("/api/") && !path.startsWith("/tiles/")) return;
     // A cross-site form can't add a header, which with the strict cookie rules out forged requests.
     if (req.method !== "GET" && req.headers["x-openmarks"] !== "1") throw new HttpError(403, "That request was blocked.");
-    if (path === "/api/login" || path === "/api/health") return;
+    if (OPEN.has(path)) return;
     const token = req.cookies[COOKIE];
     const user = token && store.sessionUser(hashToken(token));
     if (!user) throw new HttpError(401, "Sign in to continue.");
     req.user = user;
   });
+
+  const signIn = (reply: FastifyReply, userId: number) => {
+    const token = newToken();
+    store.addSession(hashToken(token), userId, Date.now() + SESSION_DAYS * 86400_000);
+    reply.setCookie(COOKIE, token, cookieOpts);
+  };
+  const checkPassword = async (userId: number, username: string, given: unknown) => {
+    const keys = [`password:${userId}`];
+    if (throttle.waitSeconds(keys)) throw new HttpError(429, "Too many attempts. Wait a few minutes and try again.");
+    if (typeof given !== "string" || !(await verifyPassword(given.slice(0, 200), store.findUser(username)!.passwordHash))) {
+      throttle.fail(keys);
+      throw new HttpError(400, "Your current password isn't right.");
+    }
+  };
 
   app.get("/api/health", async () => ({ ok: true }));
   app.post("/api/login", async (req, reply) => {
@@ -115,9 +132,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
       throw new HttpError(401, "That username and password don't match.");
     }
     throttle.clear(keys);
-    const token = newToken();
-    store.addSession(hashToken(token), user.id, Date.now() + SESSION_DAYS * 86400_000);
-    reply.setCookie(COOKIE, token, cookieOpts);
+    signIn(reply, user.id);
     return { username: user.username };
   });
   app.post("/api/logout", async (req, reply) => {
@@ -128,17 +143,62 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   app.get("/api/me", async (req) => ({ username: req.user.username }));
   app.post("/api/password", async (req) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const user = store.findUser(req.user.username)!;
-    const keys = [`password:${user.id}`];
-    if (throttle.waitSeconds(keys)) throw new HttpError(429, "Too many attempts. Wait a few minutes and try again.");
-    if (typeof b.current !== "string" || !(await verifyPassword(b.current.slice(0, 200), user.passwordHash))) {
-      throttle.fail(keys);
-      throw new HttpError(400, "Your current password isn't right.");
-    }
+    await checkPassword(req.user.id, req.user.username, b.current);
     const problem = passwordProblem(b.next);
     if (problem) throw new HttpError(400, problem);
-    store.setPassword(user.id, await hashPassword(b.next as string), hashToken(req.cookies[COOKIE]!));
+    store.setPassword(req.user.id, await hashPassword(b.next as string), hashToken(req.cookies[COOKIE]!));
     return { ok: true };
+  });
+
+  // Google only returns people to the one address it was given, so elsewhere, such as a home-network address, it isn't offered.
+  const googleHere = (req: FastifyRequest) => (google && google.config.origin === `${req.protocol}://${req.headers.host}` ? google : null);
+  const needGoogle = (req: FastifyRequest) => {
+    const g = googleHere(req);
+    if (!g) throw new HttpError(404, "Google sign-in isn't available at this address.");
+    return g;
+  };
+  const GOOGLE_COOKIE = "openmarks_google";
+  // Lax, because the browser has to send it when Google hands the person back.
+  const googleCookie = { path: CALLBACK, httpOnly: true, sameSite: "lax", secure: opts.secureCookies } as const;
+  const toGoogle = (reply: FastifyReply, g: Google, linkTo: number | null) => {
+    const { url, browser } = g.start(linkTo);
+    reply.setCookie(GOOGLE_COOKIE, browser, { ...googleCookie, maxAge: 600 });
+    return { url };
+  };
+  app.get("/api/login-options", async (req) => ({ google: !!googleHere(req) }));
+  app.post("/api/google/start", async (req, reply) => toGoogle(reply, needGoogle(req), null));
+  // Connecting an account gives lasting access, so like changing the password it needs the current one.
+  app.post("/api/google/connect", async (req, reply) => {
+    const g = needGoogle(req);
+    await checkPassword(req.user.id, req.user.username, (req.body as { current?: unknown } | null)?.current);
+    return toGoogle(reply, g, req.user.id);
+  });
+  app.get("/api/google", async (req) => ({ available: !!googleHere(req), email: store.googleEmail(req.user.id) }));
+  app.delete("/api/google", async (req) => {
+    store.connectGoogle(req.user.id, null, null);
+    return { ok: true };
+  });
+  app.get(CALLBACK, async (req, reply) => {
+    const q = req.query as Record<string, string | undefined>;
+    const done = (outcome?: GoogleOutcome) => reply.clearCookie(GOOGLE_COOKIE, googleCookie).redirect(outcome ? `/?google=${outcome}` : "/");
+    if (!google) return done("failed");
+    if (q.error || !q.code || !q.state) return done(q.error === "access_denied" ? "cancelled" : "failed");
+    try {
+      const who = await google.finish(String(q.state), String(q.code), req.cookies[GOOGLE_COOKIE]);
+      const owner = store.findGoogleUser(who.sub);
+      if (who.linkTo !== null) {
+        if (owner && owner.id !== who.linkTo) return done("taken");
+        store.connectGoogle(who.linkTo, who.sub, who.email);
+        return done("connected");
+      }
+      // Never makes an account: only a Google account someone has connected can sign in.
+      if (!owner) return done("unconnected");
+      signIn(reply, owner.id);
+      return done();
+    } catch (e) {
+      if (!(e instanceof GoogleError)) throw e;
+      return done(e.code);
+    }
   });
 
   app.get("/api/collections", async (req) => store.listCollections(req.user.id));

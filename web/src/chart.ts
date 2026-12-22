@@ -101,8 +101,8 @@ export class Chart {
     }));
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
-    map.addControl(new maplibregl.ScaleControl({ unit: "nautical", maxWidth: 110 }), "bottom-left");
-    map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 110 }), "bottom-left");
+    map.addControl(new maplibregl.ScaleControl({ unit: "nautical", maxWidth: 110 }), "top-left");
+    map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 110 }), "top-left");
 
     map.on("mousemove", (e) => {
       events.move([e.lngLat.lng, e.lngLat.lat]);
