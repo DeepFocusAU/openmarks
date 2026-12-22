@@ -36,7 +36,7 @@ export function People() {
           {all?.invites.map((i) => (
             <li key={`i${i.id}`}><div className="row"><span>{i.note || "Invite"}<small>Not used yet, ends {day(i.expiresAt)}</small></span>
               <button type="button" className="link" onClick={() => attempt(() => api.cancelInvite(i.id))}>Cancel invite</button></div>
-              {i.token ? <LinkBox label={`Invite link${i.note && ` for ${i.note}`}`} link={api.link(`#invite=${i.token}`)} /> : <small>This link was made before links could be shown again. If you no longer have it, cancel it and create a new one.</small>}</li>
+              {i.token ? <LinkBox label={`Invite link${i.note && ` for ${i.note}`}`} link={api.link(`#invite=${i.token}`)!} /> : <small>This link was made before links could be shown again. If you no longer have it, cancel it and create a new one.</small>}</li>
           ))}
         </ul>
       )}
