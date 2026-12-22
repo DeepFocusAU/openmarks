@@ -1,0 +1,264 @@
+<?php
+declare(strict_types=1);
+namespace OpenMarks;
+
+/** Reads and writes GPX, KML and KMZ. The files are the same as those from server/exchange.ts. */
+final class Exchange
+{
+    private const NS = 'https://openmarks.app/ns/1';
+    // Garmin symbol names, which most chart plotters recognise.
+    private const GPX_SYMBOL = ['dive site' => 'Diver Down Flag 1', 'reef' => 'Fishing Area', 'wreck' => 'Shipwreck', 'spear' => 'Fishing Hot Spot Facility', 'other' => 'Waypoint'];
+    /** KML colours are written alpha, blue, green, red. */
+    private const KML_COLOR = ['dive site' => 'ff3b2fd6', 'reef' => 'ff4f8a1f', 'wreck' => 'ff4a3a2b', 'spear' => 'ff0a7be0', 'other' => 'ff8a7a6b'];
+    private const EXTENSION = ['image/jpeg' => 'jpg', 'image/png' => 'png', 'image/webp' => 'webp'];
+    private const MAX_XML = 50 << 20;
+    private const MAX_UNZIPPED = 500 << 20;
+
+    // XML 1.0 forbids most control characters even when escaped.
+    private static function esc(string $s): string
+    {
+        return strtr(preg_replace('/[^\t\n\r\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $s) ?? '', ['&' => '&amp;', '<' => '&lt;', '>' => '&gt;', '"' => '&quot;', "'" => '&apos;']);
+    }
+    /** Origin and confirmed have no standard field, so they are also spelled out in the description. */
+    private static function fullDescription(array $m): string
+    {
+        $facts = array_filter(["Type: {$m['type']}", $m['origin'] !== '' ? "Origin: {$m['origin']}" : '', 'Confirmed: ' . ($m['confirmed'] ? 'yes' : 'no')]);
+        return implode("\n\n", array_filter([$m['description'], implode("\n", $facts)], fn($s) => $s !== ''));
+    }
+    private static function fixed(float $v): string
+    {
+        return number_format($v, 7, '.', '');
+    }
+
+    public static function gpx(string $title, array $marks): string
+    {
+        $out = [];
+        foreach ($marks as $m) $out[] = '  <wpt lat="' . self::fixed($m['lat']) . '" lon="' . self::fixed($m['lng']) . '">
+    <time>' . self::esc($m['createdAt']) . '</time>
+    <name>' . self::esc($m['name']) . '</name>
+    <desc>' . self::esc(self::fullDescription($m)) . '</desc>
+    <sym>' . self::GPX_SYMBOL[$m['type']] . '</sym>
+    <type>' . self::esc($m['type']) . '</type>
+    <extensions>
+      <om:mark>
+        <om:description>' . self::esc($m['description']) . '</om:description>
+        <om:origin>' . self::esc($m['origin']) . '</om:origin>
+        <om:confirmed>' . ($m['confirmed'] ? 'true' : 'false') . '</om:confirmed>
+        <om:modified>' . self::esc($m['updatedAt']) . '</om:modified>
+      </om:mark>
+    </extensions>
+  </wpt>';
+        return '<?xml version="1.0" encoding="UTF-8"?>
+<gpx version="1.1" creator="OpenMarks" xmlns="http://www.topografix.com/GPX/1/1" xmlns:om="' . self::NS . '">
+  <metadata><name>' . self::esc($title) . "</name></metadata>\n" . implode("\n", $out) . "\n</gpx>\n";
+    }
+
+    private static function photoPath(int $id, string $mime): string
+    {
+        return "files/photo-$id." . (self::EXTENSION[$mime] ?? 'jpg');
+    }
+    /** `$collections` gives the collection names for a mark, so that importing the file again can restore them. `$mime` is given for a KMZ, whose photos are inside. */
+    public static function kml(string $title, array $marks, callable $collections, ?callable $mime = null): string
+    {
+        $id = fn(string $t) => str_replace(' ', '-', $t);
+        $data = fn(string $name, string $value) => "<Data name=\"$name\"><value>" . self::esc($value) . '</value></Data>';
+        $styles = $places = [];
+        foreach (MARK_TYPES as $t) $styles[] = "    <Style id=\"{$id($t)}\">
+      <IconStyle><color>" . self::KML_COLOR[$t] . '</color><scale>1.1</scale><Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon><hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle>
+    </Style>';
+        foreach ($marks as $m) {
+            // Google Earth reads the description as HTML.
+            $balloon = [];
+            if ($mime) foreach ($m['photoIds'] as $p) $balloon[] = '<img src="' . self::photoPath($p, $mime($p)) . '" width="400"/>';
+            $balloon[] = str_replace("\n", '<br/>', self::esc(self::fullDescription($m)));
+            $places[] = '    <Placemark>
+      <name>' . self::esc($m['name']) . '</name>
+      <description>' . self::esc(implode('<br/>', $balloon)) . '</description>
+      <TimeStamp><when>' . self::esc($m['createdAt']) . '</when></TimeStamp>
+      <styleUrl>#' . $id($m['type']) . '</styleUrl>
+      <ExtendedData>
+        ' . implode("\n        ", [
+                $data('om:type', $m['type']), $data('om:description', $m['description']), $data('om:origin', $m['origin']), $data('om:confirmed', $m['confirmed'] ? 'true' : 'false'),
+                $data('om:modified', $m['updatedAt']), $data('om:collections', json($collections($m))),
+            ]) . '
+      </ExtendedData>
+      <Point><coordinates>' . self::fixed($m['lng']) . ',' . self::fixed($m['lat']) . '</coordinates></Point>
+    </Placemark>';
+        }
+        return '<?xml version="1.0" encoding="UTF-8"?>
+<kml xmlns="http://www.opengis.net/kml/2.2">
+  <Document>
+    <name>' . self::esc($title) . "</name>\n" . implode("\n", $styles) . "\n" . implode("\n", $places) . "\n  </Document>\n</kml>\n";
+    }
+    /** Like KML, with each mark's photos packed inside the file. Returns the path of a temporary file. */
+    public static function kmz(string $title, array $marks, callable $collections, callable $mime, callable $photo): string
+    {
+        $path = tempnam(sys_get_temp_dir(), 'om');
+        $zip = new \ZipArchive();
+        $zip->open($path, \ZipArchive::OVERWRITE);
+        $zip->addFromString('doc.kml', self::kml($title, $marks, $collections, $mime));
+        $n = 0;
+        foreach ($marks as $m) foreach ($m['photoIds'] as $id) {
+            $name = self::photoPath($id, $mime($id));
+            $zip->addFromString($name, $photo($id));
+            $zip->setCompressionName($name, \ZipArchive::CM_STORE);
+            // Photos wait in memory until the file is closed, so a big library is written in parts.
+            if (++$n % 40 === 0) {
+                $zip->close();
+                $zip->open($path);
+            }
+        }
+        $zip->close();
+        return $path;
+    }
+
+    /** @return array{text: string, zip: ?\ZipArchive, names: string[]} */
+    private static function openKmz(string $path): array
+    {
+        $zip = new \ZipArchive();
+        if ($zip->open($path, \ZipArchive::RDONLY) !== true) throw new HttpError(400, "That KMZ file couldn't be opened.");
+        $total = 0;
+        $names = $kml = [];
+        for ($i = 0; $i < $zip->numFiles; $i++) {
+            $s = $zip->statIndex($i);
+            $isKml = (bool) preg_match('/\.kml$/i', $s['name']);
+            if (!$isKml && !preg_match('/\.(jpe?g|png|webp|gif)$/i', $s['name'])) continue;
+            $total += $s['size'];
+            if ($total > self::MAX_UNZIPPED || ($isKml && $s['size'] > self::MAX_XML)) throw new HttpError(413, 'That file is too large to import.');
+            $names[] = $s['name'];
+            if ($isKml) $kml[] = $s['name'];
+        }
+        usort($kml, fn($a, $b) => substr_count($a, '/') <=> substr_count($b, '/'));
+        if (!$kml) throw new HttpError(400, 'That KMZ file has no placemarks file inside it.');
+        $text = $zip->getFromName($kml[0]);
+        if ($text === false) throw new HttpError(400, "That KMZ file couldn't be opened.");
+        return ['text' => $text, 'zip' => $zip, 'names' => $names];
+    }
+
+    private static function kids(\DOMElement $el, string $name): array
+    {
+        $out = [];
+        foreach ($el->childNodes as $n) if ($n instanceof \DOMElement && $n->localName === $name) $out[] = $n;
+        return $out;
+    }
+    private static function childText(\DOMElement $el, string $name): string
+    {
+        return trimmed((self::kids($el, $name)[0] ?? null)?->textContent ?? '');
+    }
+    private static function base(string $path): string
+    {
+        return mb_strtolower(preg_replace('~^.*[\\\\/]~s', '', $path));
+    }
+    private static function guessType(string ...$hints): ?string
+    {
+        foreach ($hints as $h) if (in_array(mb_strtolower(trimmed($h)), MARK_TYPES, true)) return mb_strtolower(trimmed($h));
+        $s = mb_strtolower(implode(' ', $hints));
+        foreach (['wreck' => '/wreck/', 'spear' => '/spear/', 'dive site' => '/\bdiv(e|er|ing)\b|scuba/', 'reef' => '/reef|bommie|bombora/'] as $type => $p) if (preg_match($p, $s)) return $type;
+        return null;
+    }
+    private static function htmlToText(string $s): string
+    {
+        $s = preg_replace('/<br\s*\/?>\s*|<\/(p|div|tr|li)>\s*/i', "\n", $s);
+        $s = preg_replace('/<[a-z\/!][^>]*>/i', '', $s);
+        $s = preg_replace_callback('/&(amp|lt|gt|quot|apos|nbsp);/', fn($m) => ['amp' => '&', 'lt' => '<', 'gt' => '>', 'quot' => '"', 'apos' => "'", 'nbsp' => ' '][$m[1]], $s);
+        $s = preg_replace_callback('/&#(\d{1,6});/', fn($m) => mb_chr((int) $m[1], 'UTF-8') ?: '', $s);
+        return trimmed(preg_replace(['/[ \t]+\n/', '/\n{3,}/'], ["\n", "\n\n"], $s));
+    }
+    private static function date(string $s): ?string
+    {
+        $ms = parseDate($s);
+        return $ms === null ? null : iso($ms);
+    }
+    private static function number(string $s): float
+    {
+        return preg_match('/^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i', $s, $m) ? (float) $m[0] : NAN;
+    }
+
+    /**
+     * Reads waypoints and point placemarks from a file on disk. Tracks, routes and shapes are counted as ignored.
+     * Each mark's photos are functions that read one when it's needed.
+     */
+    public static function parse(string $path): array
+    {
+        $start = (string) file_get_contents($path, false, null, 0, 2);
+        $kmz = $start === 'PK' ? self::openKmz($path) : null;
+        if (!$kmz && filesize($path) > self::MAX_XML) throw new HttpError(413, 'That file is too large to import.');
+        $text = $kmz ? $kmz['text'] : (string) file_get_contents($path);
+        if ($start === "\xFF\xFE") $text = preg_replace('/(<\?xml[^>]*encoding=["\'])[^"\']+/i', '$1UTF-8', mb_convert_encoding(substr($text, 2), 'UTF-8', 'UTF-16LE'));
+        $bad = new HttpError(400, "That file isn't a GPX, KML or KMZ file I can read.");
+        // Neither format needs a DTD, and refusing one rules out entity-expansion attacks. A null byte would hide one in another encoding.
+        if (preg_match('/<!DOCTYPE|<!ENTITY|\x00/i', $text)) throw $bad;
+        $doc = new \DOMDocument();
+        $quiet = libxml_use_internal_errors(true);
+        $ok = $doc->loadXML(mb_check_encoding($text, 'UTF-8') || preg_match('/^\s*<\?xml[^>]*encoding=/i', $text) ? $text : mb_scrub($text, 'UTF-8'), LIBXML_NONET | LIBXML_PARSEHUGE | LIBXML_COMPACT);
+        libxml_clear_errors();
+        libxml_use_internal_errors($quiet);
+        $root = $doc->documentElement;
+        if (!$ok || !$root || $doc->doctype || !in_array($root->localName, ['gpx', 'kml'], true)) throw $bad;
+
+        $marks = [];
+        $ignored = 0;
+        $add = function (array $m) use (&$marks, &$ignored) {
+            if (is_nan($m['lat']) || is_nan($m['lng']) || abs($m['lat']) > 90 || abs($m['lng']) > 180) return $ignored++;
+            $marks[] = [...$m, 'name' => mb_substr($m['name'] !== '' ? $m['name'] : 'Unnamed mark', 0, 200), 'description' => mb_substr($m['description'], 0, 10000), 'origin' => mb_substr($m['origin'], 0, 500)];
+        };
+        if ($root->localName === 'gpx') {
+            $ignored += count(self::kids($root, 'trk')) + count(self::kids($root, 'rte'));
+            foreach (self::kids($root, 'wpt') as $w) {
+                $ext = null;
+                foreach (self::kids($w, 'extensions') as $e) foreach (self::kids($e, 'mark') as $m) if ($m->namespaceURI === self::NS) $ext ??= $m;
+                $name = self::childText($w, 'name');
+                $add([
+                    'name' => $name, 'lat' => self::number($w->getAttribute('lat')), 'lng' => self::number($w->getAttribute('lon')),
+                    'type' => self::guessType(self::childText($w, 'type'), self::childText($w, 'sym'), $name),
+                    'description' => $ext ? self::childText($ext, 'description') : self::htmlToText(self::childText($w, 'desc') ?: self::childText($w, 'cmt')),
+                    'origin' => $ext ? self::childText($ext, 'origin') : self::childText($w, 'src'),
+                    'confirmed' => $ext ? self::childText($ext, 'confirmed') === 'true' : null, 'collections' => [], 'photos' => [],
+                    'createdAt' => self::date(self::childText($w, 'time')), 'updatedAt' => $ext ? self::date(self::childText($ext, 'modified')) : null,
+                ]);
+            }
+            return ['marks' => $marks, 'ignored' => $ignored];
+        }
+
+        $img = '/<img[^>]+src\s*=\s*["\']([^"\']+)["\']/i';
+        $files = array_flip($kmz['names'] ?? []);
+        $byBase = [];
+        foreach ($kmz['names'] ?? [] as $n) $byBase[self::base($n)] = $n;
+        // A picture repeated on many marks is a letterhead, not a photo of the site.
+        preg_match_all($img, $text, $all);
+        $banners = array_filter(array_count_values(array_map(self::base(...), $all[1])), fn($n) => $n > 20);
+        foreach (iterator_to_array($root->getElementsByTagNameNS('*', 'Placemark')) as $p) {
+            $point = self::kids($p, 'Point')[0] ?? null;
+            foreach (self::kids($p, 'MultiGeometry') as $g) $point ??= self::kids($g, 'Point')[0] ?? null;
+            if (!$point) {
+                $ignored++;
+                continue;
+            }
+            $data = [];
+            foreach ($p->getElementsByTagNameNS('*', 'Data') as $d) $data[$d->getAttribute('name')] = self::childText($d, 'value');
+            $ours = isset($data['om:type']);
+            [$lng, $lat] = [...explode(',', self::childText($point, 'coordinates')), '', ''];
+            $name = self::childText($p, 'name');
+            $html = self::childText($p, 'description');
+            preg_match_all($img, $html, $srcs);
+            $photos = [];
+            foreach ($srcs[1] as $src) {
+                $file = rawurldecode(preg_replace('~^\./~', '', $src));
+                // Files edited by hand often drop the folder, so fall back to the bare file name.
+                $found = isset($files[$file]) ? $file : (isset($files[$src]) ? $src : $byBase[self::base($file)] ?? null);
+                if ($found !== null && !isset($banners[self::base($file)])) $photos[] = fn() => (string) $kmz['zip']->getFromName($found);
+            }
+            $names = json_decode($data['om:collections'] ?? '[]', true);
+            $names = is_array($names) ? array_values(array_filter($names, fn($n) => is_string($n) && trimmed($n) !== '')) : [];
+            $when = self::kids($p, 'TimeStamp')[0] ?? null;
+            $add([
+                'photos' => $photos, 'collections' => array_map(fn($n) => mb_substr(trimmed($n), 0, 100), $names),
+                'name' => $name, 'lat' => self::number($lat), 'lng' => self::number($lng), 'type' => self::guessType($ours ? $data['om:type'] : $name),
+                'description' => $ours ? $data['om:description'] ?? '' : self::htmlToText($html), 'origin' => $data['om:origin'] ?? '',
+                'confirmed' => $ours ? ($data['om:confirmed'] ?? '') === 'true' : null,
+                'createdAt' => $when ? self::date(self::childText($when, 'when')) : null, 'updatedAt' => self::date($data['om:modified'] ?? ''),
+            ]);
+        }
+        return ['marks' => $marks, 'ignored' => $ignored];
+    }
+}
