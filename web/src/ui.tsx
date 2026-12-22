@@ -1,5 +1,5 @@
 import type { CoordFormat } from "../../shared/coords.ts";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import type { MarkType } from "../../shared/types.ts";
 import { symbolUrl } from "./symbols.ts";
 
@@ -75,3 +75,25 @@ export const Slider = ({ label, value, min, max, step = 1, text, onChange }: { l
     <input type="range" min={min} max={max} step={step} value={value} aria-valuetext={text} onChange={(e) => onChange(Number(e.target.value))} />
   </label>
 );
+
+/** The box is selected first, which the older way of copying needs. Browsers only offer the newer one on https. */
+const copy = async (link: string) => {
+  try {
+    await navigator.clipboard.writeText(link);
+    return true;
+  } catch {
+    return document.execCommand("copy");
+  }
+};
+
+/** A web address with a button that copies it. */
+export function LinkBox({ label, link }: { label: string; link: string }) {
+  const [copied, setCopied] = useState(false);
+  const box = useRef<HTMLInputElement>(null);
+  return (
+    <div className="row">
+      <input ref={box} readOnly aria-label={label} value={link} onFocus={(e) => e.target.select()} />
+      <button type="button" className="btn" aria-label={`Copy ${label[0]!.toLowerCase()}${label.slice(1)}`} onClick={() => { box.current!.select(); copy(link).then(setCopied, () => {}); }}>{copied ? "Copied" : "Copy"}</button>
+    </div>
+  );
+}

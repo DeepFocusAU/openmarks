@@ -1,8 +1,8 @@
-import { useRef, useState } from "react";
+import { useState } from "react";
 import type { Collection, Mark, Share, Sharing } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { hashOf, publicHash, type Target } from "./links.ts";
-import { Dialog, Icon, Problem } from "./ui.tsx";
+import { Dialog, Icon, LinkBox, Problem } from "./ui.tsx";
 
 export const NO_SHARING: Sharing = { people: [], shares: [], links: [] };
 /** Whether an address only works on this computer or home network. */
@@ -24,26 +24,6 @@ export function markSharedWith(mark: Mark, collections: Collection[], sharing: S
     const who = mark.collectionIds.includes(c.id) && collectionSharedWith(c.id, sharing);
     return who ? [`${who} (through ${c.name})`] : [];
   })];
-}
-
-/** The box is selected first, which the older way of copying needs. Browsers only offer the newer one on https. */
-const copy = async (link: string) => {
-  try {
-    await navigator.clipboard.writeText(link);
-    return true;
-  } catch {
-    return document.execCommand("copy");
-  }
-};
-function LinkBox({ label, link }: { label: string; link: string }) {
-  const [copied, setCopied] = useState(false);
-  const box = useRef<HTMLInputElement>(null);
-  return (
-    <div className="row">
-      <input ref={box} readOnly aria-label={label} value={link} onFocus={(e) => e.target.select()} />
-      <button type="button" className="btn" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => { box.current!.select(); copy(link).then(setCopied, () => {}); }}>{copied ? "Copied" : "Copy"}</button>
-    </div>
-  );
 }
 
 interface Props {

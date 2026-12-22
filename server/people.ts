@@ -12,21 +12,28 @@ export function inviteStore(store: Store) {
   const { db } = store;
   const open = (token: unknown) =>
     typeof token === "string" ? (db.prepare("SELECT id FROM invites WHERE token_hash = ? AND used_by IS NULL AND expires_at > ?").get(hashToken(token), Date.now()) as { id: number } | undefined) : undefined;
+  const dropExpired = () => db.prepare("DELETE FROM invites WHERE used_by IS NULL AND expires_at <= ?").run(Date.now());
+  dropExpired();
   return {
     open,
     create(note: string): { token: string; expiresAt: number } {
       const token = newToken(), now = Date.now(), expiresAt = now + INVITE_DAYS * 86400_000;
-      db.prepare("INSERT INTO invites (token_hash, note, created_at, expires_at) VALUES (?, ?, ?, ?)").run(hashToken(token), note, now, expiresAt);
+      dropExpired();
+      db.prepare("INSERT INTO invites (token_hash, token, note, created_at, expires_at) VALUES (?, ?, ?, ?, ?)").run(hashToken(token), token, note, now, expiresAt);
       return { token, expiresAt };
     },
-    pending: () => db.prepare("SELECT id, note, expires_at AS expiresAt FROM invites WHERE used_by IS NULL AND expires_at > ? ORDER BY id DESC").all(Date.now()) as PendingInvite[],
+    /** Unused invites, with their links so that the admin can copy one again. */
+    pending() {
+      dropExpired();
+      return db.prepare("SELECT id, note, expires_at AS expiresAt, token FROM invites WHERE used_by IS NULL ORDER BY id DESC").all() as PendingInvite[];
+    },
     cancel: (id: number) => db.prepare("DELETE FROM invites WHERE id = ? AND used_by IS NULL").run(id).changes > 0,
     /** Makes the login and uses up the invite together, so one link can never let in two people. */
     accept: db.transaction((token: unknown, makeUser: () => number): number | null => {
       const invite = open(token);
       if (!invite) return null;
       const id = makeUser();
-      db.prepare("UPDATE invites SET used_by = ? WHERE id = ?").run(id, invite.id);
+      db.prepare("UPDATE invites SET used_by = ?, token = NULL WHERE id = ?").run(id, invite.id);
       return id;
     }),
   };
