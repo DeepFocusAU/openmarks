@@ -45,6 +45,9 @@ const inviteIn = (hash: string) => new URLSearchParams(hash.slice(1)).get("invit
 const INVITE = "openmarks.invite";
 const invited = inviteIn(location.hash) ?? sessionStorage.getItem(INVITE);
 if (invited) sessionStorage.setItem(INVITE, invited);
+/** Set when the invite this tab opened turned out to be used or ended, so that a refusal by Google sign-in can say so. */
+const CLOSED = "openmarks.invite-closed";
+if (invited) sessionStorage.removeItem(CLOSED);
 function forgetInvite() {
   sessionStorage.removeItem(INVITE);
   if (inviteIn(location.hash)) history.replaceState(null, "", location.pathname);
@@ -61,7 +64,7 @@ export function App() {
 function Private() {
   const [user, setUser] = useState<Me | null | undefined>(undefined);
   const [invite, setInvite] = useState(invited);
-  const load = () => api.me().then((me) => { forgetInvite(); setUser(me); }, () => setUser(null));
+  const load = () => api.me().then((me) => { forgetInvite(); sessionStorage.removeItem(CLOSED); setUser(me); }, () => setUser(null));
   useEffect(() => {
     setSignedOutHandler(() => setUser(null));
     void load();
@@ -75,7 +78,8 @@ function SignIn({ onDone }: { onDone: () => void }) {
   const [server, setServer] = useState(import.meta.env.VITE_SITE ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
-  const [problem, setProblem] = useState<string | null>(returned && OUTCOMES[returned]);
+  const [problem, setProblem] = useState<string | null>(!returned ? null : returned === "unconnected" && sessionStorage.getItem(CLOSED)
+    ? "The invite link you opened has already been used, or is no longer valid, so this Google account can't join with it. Ask for a new invite link." : OUTCOMES[returned]);
   const [busy, setBusy] = useState(false);
   const [google, setGoogle] = useState(false);
   useEffect(() => { api.loginOptions().then((o) => setGoogle(o.google), () => {}); }, []);
@@ -118,7 +122,10 @@ function Join({ token, onDone, onSignIn }: { token: string; onDone: () => void; 
   const [google, setGoogle] = useState(false);
   useEffect(() => {
     api.checkInvite(token).then(() => setState("open"), (e: Error) => {
-      if (e instanceof ApiError && e.status === 404) forgetInvite();
+      if (e instanceof ApiError && e.status === 404) {
+        forgetInvite();
+        sessionStorage.setItem(CLOSED, "1");
+      }
       setProblem(e.message);
       setState("closed");
     });
