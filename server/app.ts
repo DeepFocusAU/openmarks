@@ -1,14 +1,17 @@
 import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyRequest } from "fastify";
+import type { Readable } from "node:stream";
 import { existsSync } from "node:fs";
-import { EXPORT_FORMATS, MARK_TYPES, type ExportFormat, type ImportResult, type Mark, type MarkInput } from "../shared/types.ts";
+import { EXPORT_FORMATS, MARK_TYPES, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
 import { distance } from "../shared/geo.ts";
 import { hashPassword, hashToken, LoginThrottle, newToken, passwordProblem, verifyPassword } from "./auth.ts";
 import { HttpError, type Photo, type Store } from "./db.ts";
-import { MAX_ZOOM, type Depth } from "./depth.ts";
+import type { Layers } from "./layers.ts";
+import type { Loader } from "./loader.ts";
 import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "./exchange.ts";
 import { preparePhoto } from "./photos.ts";
+import { projection } from "./raster.ts";
 
 const SESSION_DAYS = 30;
 const COOKIE = "openmarks_session";
@@ -52,8 +55,8 @@ const param = (req: FastifyRequest) => {
   return id;
 };
 
-export function buildApp(opts: { store: Store; depth: Depth; webDir: string; secureCookies: boolean; trustProxy?: boolean }) {
-  const { store, depth } = opts;
+export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; trustProxy?: boolean }) {
+  const { store, layers, loader } = opts;
   const app = Fastify({ bodyLimit: 1 << 20, trustProxy: opts.trustProxy ?? false });
   const throttle = new LoginThrottle();
   // Checked when a username doesn't exist, so that both failures take the same time.
@@ -62,6 +65,9 @@ export function buildApp(opts: { store: Store; depth: Depth; webDir: string; sec
 
   app.register(cookie);
   app.addContentTypeParser("application/octet-stream", { parseAs: "buffer" }, (_req, body, done) => done(null, body));
+
+  // Chart files can be gigabytes, so they go straight to disk instead of through memory.
+  app.addContentTypeParser("application/x-chart-layer", (_req, payload, done) => done(null, payload));
 
   app.addHook("onSend", async (_req, reply) => {
     reply.headers({
@@ -232,13 +238,14 @@ export function buildApp(opts: { store: Store; depth: Depth; webDir: string; sec
 
     // Photos are prepared before the transaction, because it can't wait on anything.
     const seen = new Map<string, [number, number][]>();
+    const mine = store.listMarks(user);
     const isNew = (m: { name: string; lat: number; lng: number }) => {
       const key = m.name.toLowerCase(), at: [number, number] = [m.lng, m.lat], known = seen.get(key) ?? [];
       if (known.some((p) => distance(p, at) < 1)) return false;
       seen.set(key, [...known, at]);
       return true;
     };
-    store.listMarks(user).forEach(isNew);
+    mine.forEach(isNew);
     const fresh = marks.filter(isNew);
     const prepared: { m: (typeof marks)[number]; photos: Photo[] }[] = [];
     for (const m of fresh) {
@@ -262,23 +269,58 @@ export function buildApp(opts: { store: Store; depth: Depth; webDir: string; sec
         for (const p of pics) store.addPhoto(id, p);
         photos += pics.length;
       }
+      // Marks that were already here still join the collection they arrived in.
+      const join = target ?? (newCollection ? collection(newCollection) : null);
+      if (join !== null)
+        for (const m of marks) {
+          const old = mine.find((o) => o.name.toLowerCase() === m.name.toLowerCase() && distance([o.lng, o.lat], [m.lng, m.lat]) < 1);
+          if (old && !old.collectionIds.includes(join)) {
+            store.setCollections(user, old.id, [...old.collectionIds, join]);
+            old.collectionIds.push(join);
+          }
+        }
     })();
     return { added: fresh.length, skipped: marks.length - fresh.length, ignored, photos };
   });
 
-  app.get("/api/depth/sources", async () => ({ sources: depth.info, maxzoom: MAX_ZOOM }));
+  const status = (): LayerStatus => ({ layers: layers.info, jobs: loader.jobs, maxzoom: layers.maxzoom, version: layers.version });
+  app.get("/api/layers", async () => status());
+  app.post("/api/layers", async (req) => {
+    const q = req.query as Record<string, string | undefined>;
+    if (req.headers["content-type"] !== "application/x-chart-layer") throw new HttpError(400, "No file was sent.");
+    const epsg = q.epsg ? Number(q.epsg) : undefined;
+    if (epsg !== undefined && !projection(epsg)) throw new HttpError(400, "That coordinate system isn't supported.");
+    await loader.receive(req.body as Readable, {
+      name: required(q.name, 100, "Name"), attribution: text(q.attribution, 300, "Credit").replace(/[<>&]/g, " "), epsg, positiveDepths: q.positive === "1",
+    });
+    return status();
+  });
+  app.delete("/api/layers/:id", async (req) => {
+    const { id } = req.params as { id: string };
+    if (loader.jobs.some((j) => j.id === id)) loader.dismiss(id);
+    else if (!layers.remove(id)) throw new HttpError(404, "That layer no longer exists.");
+    return status();
+  });
   app.post("/api/depth", async (req) => {
     const points = (req.body as { points?: unknown } | null)?.points;
     if (!Array.isArray(points) || points.length > 1000 ||
       !points.every((p) => Array.isArray(p) && p.length === 2 && p.every((n) => typeof n === "number" && Number.isFinite(n)) && Math.abs(p[0]) <= 180 && Math.abs(p[1]) <= 90))
       throw new HttpError(400, "Those positions aren't valid.");
-    return depth.sample(points as [number, number][]);
+    return layers.sample(points as [number, number][]);
   });
-  app.get("/tiles/depth/:z/:x/:y", async (req, reply) => {
-    const p = req.params as { z: string; x: string; y: string };
-    const [z, x, y] = [p.z, p.x, p.y.replace(/\.png$/, "")].map(Number) as [number, number, number];
-    if (![z, x, y].every(Number.isInteger) || z < 0 || z > MAX_ZOOM || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) throw new HttpError(404, "Not found.");
-    return reply.type("image/png").header("cache-control", "private, max-age=86400").send(await depth.tile(z, x, y));
+  const tileAt = (p: { z: string; x: string; y: string }, max: number) => {
+    const [z, x, y] = [p.z, p.x, p.y.replace(/\.webp$/, "")].map(Number) as [number, number, number];
+    if (![z, x, y].every(Number.isInteger) || z < 0 || z > max || x < 0 || y < 0 || x >= 2 ** z || y >= 2 ** z) throw new HttpError(404, "Not found.");
+    return [z, x, y] as const;
+  };
+  // Tile addresses carry the layer version, so they can be kept for good.
+  const KEEP = "private, max-age=31536000, immutable";
+  app.get("/tiles/depth/:z/:x/:y", async (req, reply) =>
+    reply.type("image/webp").header("cache-control", KEEP).send(await layers.depthTile(...tileAt(req.params as { z: string; x: string; y: string }, layers.maxzoom))));
+  app.get("/tiles/image/:id/:z/:x/:y", async (req, reply) => {
+    const p = req.params as { id: string; z: string; x: string; y: string };
+    const tile = layers.image(p.id, ...tileAt(p, 24));
+    return reply.header("cache-control", KEEP).type("image/webp").code(tile ? 200 : 204).send(tile);
   });
 
   if (existsSync(opts.webDir)) {

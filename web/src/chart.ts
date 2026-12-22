@@ -4,7 +4,7 @@ import mlcontour from "maplibre-contour";
 import type * as GeoJSON from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as MlMap, RasterDEMSourceSpecification, StyleSpecification } from "maplibre-gl";
 import type { LngLat } from "../../shared/geo.ts";
-import { MARK_TYPES, type DepthSource, type Mark } from "../../shared/types.ts";
+import { MARK_TYPES, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { symbolUrl } from "./symbols.ts";
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -14,27 +14,56 @@ const LAND = "#efe6cf";
 const PLAIN_STYLE: StyleSpecification = { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#d4ebf0" } }] };
 const EMPTY = { type: "FeatureCollection" as const, features: [] };
 
-/** Shallow to deep, as fractions of the depth range being shown. */
-const RAMP = ["#d9f1ec", "#aedde3", "#7fc3d8", "#4fa3c8", "#2f7fb0", "#215d92", "#18406f", "#102a4c"];
+/** Shallow to deep, evenly spaced over the depth range being shown. */
+export const PALETTES = {
+  chart: ["#d9f1ec", "#aedde3", "#7fc3d8", "#4fa3c8", "#2f7fb0", "#215d92", "#18406f", "#102a4c"],
+  relief: ["#c8321f", "#ee7d2f", "#f6c945", "#a6d25c", "#3fb68b", "#2a8fc4", "#3b52a8", "#4a2272"],
+  contrast: ["#fffbe0", "#ffe27a", "#8fd694", "#2fa7a0", "#1b6f9c", "#203a7d", "#1a1446", "#07040f"],
+} as const;
+export type Palette = keyof typeof PALETTES;
 /** Depths in metres for the fixed scale, one per ramp colour. */
 const FIXED = [0, 10, 20, 40, 80, 200, 2000, 5000];
 
 export interface DepthScale {
   stops: { depth: number; color: string }[];
 }
-export function depthScale(range: [number, number] | null): DepthScale {
-  return { stops: RAMP.map((color, i) => ({ color, depth: range ? range[0] + ((range[1] - range[0]) * i) / (RAMP.length - 1) : FIXED[i]! })) };
+export function depthScale(palette: Palette, range: [number, number] | null): DepthScale {
+  const ramp = PALETTES[palette];
+  return { stops: ramp.map((color, i) => ({ color, depth: range ? range[0] + ((range[1] - range[0]) * i) / (ramp.length - 1) : FIXED[i]! })) };
 }
 function reliefColor(scale: DepthScale): ExpressionSpecification {
   const stops = [...scale.stops].reverse().flatMap((s) => [-Math.max(s.depth, 0.2), s.color]);
   return ["interpolate", ["linear"], ["elevation"], ...stops, -0.1, "rgba(217,241,236,0)"] as unknown as ExpressionSpecification;
 }
+const HIGHLIGHT = "rgba(255,176,0,.62)", CLEAR = "rgba(255,176,0,0)";
+function highlightColor([from, to]: [number, number]): ExpressionSpecification {
+  const top = -Math.max(Math.min(from, to), 0.2), bottom = Math.min(-Math.max(from, to), top - 0.05);
+  return ["interpolate", ["linear"], ["elevation"], bottom - 0.02, CLEAR, bottom, HIGHLIGHT, top, HIGHLIGHT, top + 0.02, CLEAR] as unknown as ExpressionSpecification;
+}
+
+export type Density = "off" | "fewer" | "normal" | "more";
+/** Metres between lines, and between the heavier labelled lines, from each zoom level in. */
+const SPACING: Record<Exclude<Density, "off">, Record<number, [number, number]>> = {
+  fewer: { 4: [2000, 4000], 7: [500, 1000], 9: [100, 500], 10: [50, 200], 11: [20, 100], 12: [10, 50], 14: [5, 20], 15: [2, 10] },
+  normal: { 4: [1000, 5000], 6: [500, 1000], 8: [100, 500], 9: [50, 200], 10: [20, 100], 11: [10, 50], 12: [5, 25], 13: [5, 20], 14: [2, 10], 15: [1, 5] },
+  more: { 4: [500, 1000], 6: [200, 1000], 8: [50, 200], 9: [20, 100], 10: [10, 50], 11: [5, 25], 12: [2, 10], 13: [1, 5], 15: [0.5, 5] },
+};
 
 export interface LayerSettings {
   shading: boolean;
   relief: boolean;
-  contours: boolean;
+  /** From 0 to 100. */
+  reliefStrength: number;
+  /** Compass bearing the light comes from. */
+  light: number;
+  contours: Density;
   labels: boolean;
+  highlight: boolean;
+  highlightRange: [number, number];
+  exaggeration: number;
+  night: boolean;
+  /** Image layers: opacity from 0 to 100, where 0 is hidden. Those not listed are fully visible. */
+  images: Record<string, number>;
 }
 export type Padding = { top: number; bottom: number; left: number; right: number };
 export interface ChartEvents {
@@ -64,16 +93,15 @@ export class Chart {
   readonly map: MlMap;
   readonly ready: Promise<void>;
 
-  constructor(container: HTMLElement, style: StyleSpecification, view: { center: LngLat; zoom: number }, depth: { sources: DepthSource[]; maxzoom: number }, events: ChartEvents) {
+  constructor(container: HTMLElement, style: StyleSpecification, view: { center: LngLat; zoom: number }, layers: LayerStatus, events: ChartEvents) {
     const map = (this.map = new maplibregl.Map({
       container, style, center: view.center, zoom: view.zoom, maxZoom: 19, attributionControl: false,
-      dragRotate: false, pitchWithRotate: false, rollEnabled: false, touchPitch: false,
+      dragRotate: false, rollEnabled: false, touchPitch: false, maxPitch: 75,
     }));
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.addControl(new maplibregl.ScaleControl({ unit: "nautical", maxWidth: 110 }), "bottom-left");
     map.addControl(new maplibregl.ScaleControl({ unit: "metric", maxWidth: 110 }), "bottom-left");
-    map.addControl(new maplibregl.AttributionControl({ compact: true, customAttribution: depth.sources.map((s) => s.attribution) }), "bottom-right");
 
     map.on("mousemove", (e) => {
       events.move([e.lngLat.lng, e.lngLat.lat]);
@@ -86,8 +114,8 @@ export class Chart {
     this.ready = new Promise((resolve) => {
       map.once("style.load", async () => {
         await this.addSymbols();
-        if (depth.sources.length) this.addDepth(depth.maxzoom);
         this.addOverlays();
+        this.setSources(layers);
         resolve();
         events.view();
       });
@@ -118,46 +146,100 @@ export class Chart {
     );
   }
 
-  private addDepth(maxzoom: number) {
-    const url = `${location.origin}/tiles/depth/{z}/{x}/{y}.png`;
-    const dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, worker: true, cacheSize: 120 });
-    dem.setupMaplibre(maplibregl as never);
+  private attribution: maplibregl.AttributionControl | null = null;
+  private dem: InstanceType<typeof mlcontour.DemSource> | null = null;
+  private imageIds: string[] = [];
+  private density: Density = "normal";
+
+  /** Puts the depth and image layers on the map, replacing any from before. */
+  setSources(status: LayerStatus) {
     const { map } = this;
-    const source: RasterDEMSourceSpecification = { type: "raster-dem", encoding: "terrarium", tileSize: 512, maxzoom, tiles: [url] };
-    // Shading and relief sample tiles differently, so each needs its own copy of the source.
-    map.addSource("depth", source);
-    map.addSource("relief", source);
-    map.addSource("contours", {
-      type: "vector", maxzoom: 15,
-      tiles: [dem.contourProtocolUrl({
-        thresholds: { 4: [1000, 5000], 6: [500, 1000], 8: [100, 500], 9: [50, 200], 10: [20, 100], 11: [10, 50], 12: [5, 25], 13: [5, 20], 14: [2, 10], 15: [1, 5] },
-        contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 0,
-      })],
-    });
+    map.setTerrain(null);
+    for (const id of ["depth-labels", "depth-contours", "depth-relief", "depth-highlight", "depth-shading"]) if (map.getLayer(id)) map.removeLayer(id);
+    for (const id of this.imageIds) map.removeLayer(id);
+    for (const id of ["depth", "relief", "terrain", "contours", ...this.imageIds]) if (map.getSource(id)) map.removeSource(id);
+    this.imageIds = [];
+    this.dem = null;
+
+    if (this.attribution) map.removeControl(this.attribution);
+    this.attribution = new maplibregl.AttributionControl({ compact: true, customAttribution: [...new Set(status.layers.map((l) => l.attribution).filter(Boolean))] });
+    map.addControl(this.attribution, "bottom-right");
+    // Starts as a button, because the full credits would cover the scale bars on a small screen.
+    map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.classList.remove("maplibregl-compact-show");
+    map.getContainer().querySelector(".maplibregl-ctrl-attrib")?.removeAttribute("open");
+
     const layers = map.getStyle().layers;
     const water = layers.findIndex((l) => l.id === "water");
-    const above = water >= 0 ? layers[water + 1]?.id : undefined;
-    const under = layers.find((l) => l.type === "symbol")?.id;
-    const add = (l: LayerSpecification, before?: string) => map.addLayer(l, before);
-    add({ id: "depth-shading", type: "color-relief", source: "depth", paint: { "color-relief-color": reliefColor(depthScale(null)), "color-relief-opacity": 1 } }, above);
+    const above = layers[water + 1]?.id, under = layers.find((l) => l.type === "symbol")?.id;
+    const hasDepth = status.layers.some((l) => l.kind === "depth");
+    if (hasDepth) this.addDepth(status, above);
+    // Images go over the depth colours, under the contour lines. The first listed is the finest, so it goes on top.
+    for (const l of status.layers.filter((l) => l.kind === "image").reverse()) {
+      const id = `image-${l.id}`;
+      map.addSource(id, { type: "raster", tileSize: 512, maxzoom: l.maxzoom, bounds: l.bounds, tiles: [`${location.origin}/tiles/image/${l.id}/{z}/{x}/{y}.webp?v=${status.version}`] });
+      map.addLayer({ id, type: "raster", source: id }, hasDepth ? "depth-contours" : above);
+      this.imageIds.push(id);
+    }
+    if (hasDepth)
+      map.addLayer({
+        id: "depth-labels", type: "symbol", source: "contours", "source-layer": "contours", filter: ["all", ["<", ["get", "ele"], 0], [">", ["get", "level"], 0]],
+        layout: {
+          "symbol-placement": "line", "symbol-spacing": 260, "text-size": 11, "text-font": ["Noto Sans Regular"],
+          "text-field": ["concat", ["to-string", ["abs", ["get", "ele"]]], " m"], "text-padding": 6,
+        },
+        paint: { "text-color": "#0d2f4b", "text-halo-color": "rgba(255,255,255,.8)", "text-halo-width": 1.3 },
+      }, under);
+  }
+
+  private contourTiles = () => [this.dem!.contourProtocolUrl({
+    thresholds: SPACING[this.density === "off" ? "normal" : this.density], contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 0,
+  })];
+
+  private addDepth(status: LayerStatus, above: string | undefined) {
+    const { map } = this;
+    const { maxzoom } = status, url = `${location.origin}/tiles/depth/{z}/{x}/{y}.webp?v=${status.version}`;
+    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, worker: true, cacheSize: 120, id: `depth-${status.version}` });
+    this.dem.setupMaplibre(maplibregl as never);
+    const source: RasterDEMSourceSpecification = { type: "raster-dem", encoding: "terrarium", tileSize: 512, maxzoom, tiles: [url] };
+    // Colours, shading and 3D sample tiles differently, so each needs its own copy of the source.
+    for (const id of ["depth", "relief", "terrain"]) map.addSource(id, source);
+    map.addSource("contours", { type: "vector", maxzoom: 15, tiles: this.contourTiles() });
+    const add = (l: LayerSpecification) => map.addLayer(l, above);
+    add({ id: "depth-shading", type: "color-relief", source: "depth", paint: { "color-relief-color": reliefColor(depthScale("chart", null)) } });
+    add({ id: "depth-highlight", type: "color-relief", source: "depth", layout: { visibility: "none" }, paint: { "color-relief-color": highlightColor([0, 10]) } });
     add({
       id: "depth-relief", type: "hillshade", source: "relief",
-      paint: { "hillshade-exaggeration": ["interpolate", ["linear"], ["zoom"], 6, 0.35, 12, 0.6, 16, 0.75], "hillshade-shadow-color": "#0a2740", "hillshade-highlight-color": "rgba(255,255,255,.75)", "hillshade-accent-color": "rgba(10,39,64,.25)" },
-    }, above);
-    const underwater: ExpressionSpecification = ["<", ["get", "ele"], 0];
+      paint: { "hillshade-illumination-anchor": "map", "hillshade-shadow-color": "#0a2740", "hillshade-highlight-color": "rgba(255,255,255,.75)", "hillshade-accent-color": "rgba(10,39,64,.25)" },
+    });
     add({
-      id: "depth-contours", type: "line", source: "contours", "source-layer": "contours", filter: underwater,
+      id: "depth-contours", type: "line", source: "contours", "source-layer": "contours", filter: ["<", ["get", "ele"], 0],
       layout: { "line-join": "round" },
       paint: { "line-color": "#0d2f4b", "line-opacity": ["match", ["get", "level"], 1, 0.62, 0.32], "line-width": ["match", ["get", "level"], 1, 1.2, 0.6] },
-    }, above);
-    add({
-      id: "depth-labels", type: "symbol", source: "contours", "source-layer": "contours", filter: ["all", underwater, [">", ["get", "level"], 0]],
-      layout: {
-        "symbol-placement": "line", "symbol-spacing": 260, "text-size": 11, "text-font": ["Noto Sans Regular"],
-        "text-field": ["concat", ["to-string", ["abs", ["get", "ele"]]], " m"], "text-padding": 6,
-      },
-      paint: { "text-color": "#0d2f4b", "text-halo-color": "rgba(255,255,255,.8)", "text-halo-width": 1.3 },
-    }, under);
+    });
+  }
+
+  private tilted = false;
+  /** Switches between the flat chart and the 3D seabed. */
+  set3d(on: boolean, exaggeration: number) {
+    const { map } = this;
+    if (!map.getSource("terrain")) on = false;
+    map.setTerrain(on ? { source: "terrain", exaggeration } : null);
+    if (on === this.tilted) return;
+    this.tilted = on;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (on) {
+      map.dragRotate.enable();
+      map.touchZoomRotate.enableRotation();
+      map.touchPitch.enable();
+      map.keyboard.enableRotation();
+      map.easeTo({ pitch: 60, duration: still ? 0 : 900 });
+    } else {
+      map.dragRotate.disable();
+      map.touchZoomRotate.disableRotation();
+      map.touchPitch.disable();
+      map.keyboard.disableRotation();
+      map.easeTo({ pitch: 0, bearing: 0, duration: still ? 0 : 600 });
+    }
   }
 
   private addOverlays() {
@@ -201,12 +283,34 @@ export class Chart {
     this.set("measure-points", [...path, ...(hover ? [hover] : [])].map((p) => Chart.point(p)));
   }
   setLayers(s: LayerSettings) {
-    const show = (id: string, on: boolean) => this.map.getLayer(id) && this.map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
-    show("depth-shading", s.shading);
-    show("depth-relief", s.relief);
-    show("depth-contours", s.contours);
-    show("depth-labels", s.contours);
-    if (this.map.getLayer("marks")) this.map.setLayoutProperty("marks", "text-field", s.labels ? ["step", ["zoom"], "", 10, ["get", "name"]] : "");
+    const { map } = this;
+    const show = (id: string, on: boolean) => map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+    if (map.getLayer("depth-shading")) {
+      show("depth-shading", s.shading);
+      show("depth-highlight", s.highlight);
+      map.setPaintProperty("depth-highlight", "color-relief-color", highlightColor(s.highlightRange));
+      show("depth-relief", s.relief);
+      const k = s.reliefStrength / 100;
+      map.setPaintProperty("depth-relief", "hillshade-exaggeration", ["interpolate", ["linear"], ["zoom"], 6, 0.55 * k, 12, k, 16, k]);
+      map.setPaintProperty("depth-relief", "hillshade-illumination-direction", s.light);
+      show("depth-contours", s.contours !== "off");
+      show("depth-labels", s.contours !== "off");
+      if (s.contours !== "off" && s.contours !== this.density) {
+        this.density = s.contours;
+        (map.getSource("contours") as maplibregl.VectorTileSource).setTiles(this.contourTiles());
+      }
+    }
+    for (const id of this.imageIds) {
+      const opacity = s.images[id.slice(6)] ?? 100;
+      show(id, opacity > 0);
+      map.setPaintProperty(id, "raster-opacity", opacity / 100);
+    }
+    // The whole map is dimmed at night, so names switch to light on dark to stay readable.
+    for (const id of ["marks", "depth-labels"]) if (map.getLayer(id)) {
+      map.setPaintProperty(id, "text-color", s.night ? "#fff" : id === "marks" ? "#0b2233" : "#0d2f4b");
+      map.setPaintProperty(id, "text-halo-color", s.night ? "rgba(0,0,0,.85)" : id === "marks" ? "rgba(255,255,255,.92)" : "rgba(255,255,255,.8)");
+    }
+    map.setLayoutProperty("marks", "text-field", s.labels ? ["step", ["zoom"], "", 10, ["get", "name"]] : "");
   }
   setScale(scale: DepthScale) {
     if (this.map.getLayer("depth-shading")) this.map.setPaintProperty("depth-shading", "color-relief-color", reliefColor(scale));
@@ -216,12 +320,15 @@ export class Chart {
   goTo(p: LngLat, zoom: number, padding: Padding) {
     this.map.flyTo({ center: p, zoom: Math.max(this.map.getZoom(), zoom), padding, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900 });
   }
-  fit(marks: { lat: number; lng: number }[], padding: Padding) {
+  fitBounds([w, s, e, n]: [number, number, number, number], padding: Padding) {
+    this.fit([{ lng: w, lat: s }, { lng: e, lat: n }], padding, 16);
+  }
+  fit(marks: { lat: number; lng: number }[], padding: Padding, maxZoom = 13) {
     if (!marks.length) return;
     const b = new maplibregl.LngLatBounds();
     for (const m of marks) b.extend([m.lng, m.lat]);
     const pad = { top: padding.top + 50, bottom: padding.bottom + 50, left: padding.left + 50, right: padding.right + 50 };
-    this.map.fitBounds(b, { padding: pad, maxZoom: 13, duration: 700 });
+    this.map.fitBounds(b, { padding: pad, maxZoom, duration: 700 });
   }
   /** A grid of points across the visible map, for reading the range of depths on screen. */
   viewGrid(n: number, padding: Padding): LngLat[] {

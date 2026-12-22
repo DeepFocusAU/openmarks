@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { formatPosition, type CoordFormat } from "../../shared/coords.ts";
-import type { Collection, DepthSample, DepthSource, Mark } from "../../shared/types.ts";
+import type { Collection, DepthSample, ChartLayer, Mark } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { depthText } from "./settings.ts";
 import { typeLabel } from "./symbols.ts";
@@ -9,7 +9,7 @@ import { Icon, Problem, Symbol } from "./ui.tsx";
 interface Props {
   mark: Mark;
   collections: Collection[];
-  sources: DepthSource[];
+  sources: ChartLayer[];
   coords: CoordFormat;
   onBack: () => void;
   onEdit: () => void;

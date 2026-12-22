@@ -158,6 +158,7 @@ export function openStore(path: string) {
         AND NOT EXISTS (SELECT 1 FROM mark_collections WHERE mark_id = m.id)`).run(defaultCollection(userId), userId);
     }),
 
+    setCollections,
     listMarks: (userId: number): Mark[] =>
       (db.prepare(`${MARK_SELECT} WHERE m.user_id = ? ORDER BY m.name COLLATE NOCASE`).all(userId) as MarkRow[]).map(toMark),
     getMark(userId: number, id: number): Mark {

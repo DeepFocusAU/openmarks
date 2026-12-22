@@ -32,13 +32,29 @@ export interface DepthSample {
   elevation: number | null;
   source: string | null;
 }
-export interface DepthSource {
+export interface ChartLayer {
   id: string;
   name: string;
   attribution: string;
   datum: string;
+  kind: "depth" | "image";
   maxzoom: number;
   bounds: [number, number, number, number];
+  /** When it was loaded through the app. Null for a file placed in the data folder by hand. */
+  added: string | null;
+}
+export interface LayerJob {
+  id: string;
+  name: string;
+  /** From 0 to 1. */
+  progress: number;
+  error: string | null;
+}
+export interface LayerStatus {
+  layers: ChartLayer[];
+  jobs: LayerJob[];
+  maxzoom: number;
+  version: number;
 }
 export interface ImportResult {
   added: number;

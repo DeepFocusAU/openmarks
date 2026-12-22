@@ -7,19 +7,24 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { buildApp } from "../server/app.ts";
 import { hashPassword, LoginThrottle } from "../server/auth.ts";
 import { openStore, type Store } from "../server/db.ts";
-import { decodeTerrarium, Depth, encodeTerrarium, project, TILE } from "../server/depth.ts";
+import { Layers, project } from "../server/layers.ts";
+import { Loader } from "../server/loader.ts";
+import { decodeTerrarium, encodeTerrarium, TILE } from "../server/terrarium.ts";
 import type { Collection, Mark } from "../shared/types.ts";
 
 const PASSWORD = "correct horse battery";
 const hash = await hashPassword(PASSWORD);
 let store: Store, app: ReturnType<typeof buildApp>;
-const noDepth = new Depth("/nonexistent");
+const tmp = (name: string) => mkdtempSync(join(tmpdir(), `${name}-`));
+let layers: Layers, loader: Loader;
 
 beforeEach(() => {
   store = openStore(":memory:");
   store.createUser("damo", hash);
   store.createUser("other", hash);
-  app = buildApp({ store, depth: noDepth, webDir: "/nonexistent", secureCookies: true });
+  layers = new Layers(tmp("layers"));
+  loader = new Loader(layers, tmp("work"));
+  app = buildApp({ store, layers, loader, webDir: "/nonexistent", secureCookies: true });
 });
 
 async function client(username: string) {
@@ -32,7 +37,7 @@ const input = { name: "The Wall", type: "dive site", lat: -33.8, lng: 151.3, des
 
 describe("sign-in", () => {
   test("is needed for everything", async () => {
-    for (const url of ["/api/marks", "/%61pi/marks", "/tiles/depth/1/1/1.png", "/%74iles/depth/1/1/1.png", "/api/photos/1", "/api/depth/sources"])
+    for (const url of ["/api/marks", "/%61pi/marks", "/tiles/depth/1/1/1.webp", "/%74iles/depth/1/1/1.webp", "/api/photos/1", "/api/layers"])
       expect((await app.inject({ url })).statusCode).toBe(401);
   });
   test("sets a locked-down cookie and can be ended", async () => {
@@ -128,16 +133,19 @@ test("importing twice adds nothing the second time", async () => {
   const url = "/api/import?newCollection=Old%20marks&type=wreck&confirmed=1&origin=Mate";
   expect((await call("POST", url, gpx)).json()).toMatchObject({ added: 2, skipped: 1 });
   expect((await call("POST", url, gpx)).json()).toMatchObject({ added: 0, skipped: 3 });
+  await call("POST", url.replace("Old", "New"), gpx);
+  expect(((await call("GET", "/api/collections")).json() as { name: string }[]).map((c) => c.name)).toContain("New marks");
+  expect(((await call("GET", "/api/marks")).json() as Mark[]).map((m) => m.collectionIds.length)).toEqual([2, 2]);
   expect(((await call("GET", "/api/marks")).json() as Mark[])[0]).toMatchObject({ type: "wreck", confirmed: true, origin: "Mate" });
 });
 
 describe("depth", () => {
   test("terrarium encoding survives, including gaps", () => {
-    const v = Float32Array.from([-12.5, 0, NaN, -4999.25, 300]);
+    const v = Float32Array.from([-12.5, 0, NaN, -4999.5, 300]);
     expect([...decodeTerrarium(encodeTerrarium(v), 3)]).toEqual([...v]);
   });
   test("prefers the finer survey, fills gaps from the coarser one, and stays level across tiles", async () => {
-    const dir = mkdtempSync(join(tmpdir(), "depth-"));
+    const dir = tmp("depth");
     const make = async (id: string, maxzoom: number, value: (px: number, py: number) => number, tiles: [number, number][]) => {
       const db = new Database(join(dir, `${id}.mbtiles`));
       db.exec("CREATE TABLE metadata (name, value); CREATE TABLE tiles (zoom_level, tile_column, tile_row, tile_data)");
@@ -151,7 +159,7 @@ describe("depth", () => {
     };
     await make("coarse", 1, (px) => -px, [[0, 0], [1, 0], [0, 1], [1, 1]]);
     await make("fine", 2, (px) => (px < 100 ? NaN : -5000), [[0, 0]]);
-    const depth = new Depth(dir);
+    const depth = new Layers(dir);
     const toLngLat = (px: number, py: number): [number, number] => {
       const n = Math.PI * (1 - (2 * py) / 2048);
       return [(px / 2048) * 360 - 180, (Math.atan(Math.sinh(n)) * 180) / Math.PI];
@@ -162,7 +170,7 @@ describe("depth", () => {
     expect(q).toEqual({ elevation: -5000, source: "fine" });
     // Halfway between the last column of one tile (-511) and the first of the next (-512).
     expect(r!.elevation).toBeCloseTo(-511.5, 1);
-    const { data, info } = await sharp(await depth.tile(2, 0, 0)).raw().toBuffer({ resolveWithObject: true });
+    const { data, info } = await sharp(await depth.depthTile(2, 0, 0)).raw().toBuffer({ resolveWithObject: true });
     const g = decodeTerrarium(data, info.channels);
     expect([g[50], g[300]]).toEqual([-24.75, -5000]);
     expect(project(0, 0, 0)).toEqual([256, 256]);

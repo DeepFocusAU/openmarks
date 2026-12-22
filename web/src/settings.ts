@@ -1,15 +1,20 @@
 import { useState } from "react";
 import type { CoordFormat } from "../../shared/coords.ts";
 import type { DistanceUnit } from "../../shared/geo.ts";
-import type { LayerSettings } from "./chart.ts";
+import type { LayerSettings, Palette } from "./chart.ts";
 
 export interface Settings extends LayerSettings {
   coords: CoordFormat;
   unit: DistanceUnit;
-  /** Spreads the colours over only the depths on screen, which brings out low reef. */
-  fitColours: boolean;
+  palette: Palette;
+  /** Depths the colours are spread over: all, those on screen (which brings out low reef), or a chosen range. */
+  colours: "all" | "view" | "custom";
+  colourRange: [number, number];
 }
-const DEFAULTS: Settings = { shading: true, relief: true, contours: true, labels: true, coords: "ddm", unit: "nm", fitColours: false };
+const DEFAULTS: Settings = {
+  shading: true, palette: "chart", colours: "all", colourRange: [0, 40], relief: true, reliefStrength: 60, light: 315, contours: "normal", labels: true,
+  highlight: false, highlightRange: [0, 10], exaggeration: 4, images: {}, night: false, coords: "ddm", unit: "nm",
+};
 
 export function load<T extends object>(key: string, fallback: T): T {
   try {
@@ -26,11 +31,11 @@ export function store(key: string, value: object) {
   }
 }
 export function useSettings() {
-  const [settings, set] = useState(() => load("openmarks.settings", DEFAULTS));
+  const [settings, set] = useState(() => load("openmarks.settings.2", DEFAULTS));
   const change = (patch: Partial<Settings>) =>
     set((s) => {
       const next = { ...s, ...patch };
-      store("openmarks.settings", next);
+      store("openmarks.settings.2", next);
       return next;
     });
   return [settings, change] as const;

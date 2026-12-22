@@ -1,18 +1,18 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
-import { MARK_TYPES, type Collection, type DepthSample, type DepthSource, type Mark } from "../../shared/types.ts";
+import { type Collection, type DepthSample, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { api, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
+import { ChartPanel } from "./ChartPanel.tsx";
 import { Collections } from "./Collections.tsx";
-import { AccountDialog, ExportDialog, GoToDialog, ImportDialog } from "./Dialogs.tsx";
+import { AccountDialog, ExportDialog, GoToDialog, ImportDialog, LayerDialog } from "./Dialogs.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
-import { typeLabel } from "./symbols.ts";
-import { Icon, Problem, Segmented, Symbol, Toggle } from "./ui.tsx";
+import { Icon, Problem } from "./ui.tsx";
 
 export function App() {
   const [user, setUser] = useState<string | null | undefined>(undefined);
@@ -54,16 +54,19 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
 
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
 type Popup = { at: LngLat; depth: DepthSample | null };
-type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account" } | null;
+type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account" } | { name: "layer" } | null;
 type Sheet = "low" | "half" | "full";
 
+const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
 const isPhone = () => matchMedia("(max-width: 700px)").matches;
 
 function Workspace({ username, onSignedOut }: { username: string; onSignedOut: () => void }) {
   const [settings, change] = useSettings();
   const [marks, setMarks] = useState<Mark[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
-  const [sources, setSources] = useState<DepthSource[]>([]);
+  const [status, setStatus] = useState(NO_LAYERS);
+  const sources = useMemo(() => status.layers.filter((l) => l.kind === "depth"), [status.version]);
+  const [view3d, setView3d] = useState(false);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [view, setView] = useState<View>({ name: "marks" });
   const [open, setOpen] = useState<Open>(null);
@@ -74,13 +77,14 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
   const [layersOpen, setLayersOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [sheet, setSheet] = useState<Sheet>("low");
-  const [scale, setScale] = useState(() => depthScale(null));
+  const [scale, setScale] = useState(() => depthScale(settings.palette, null));
   const [viewCount, setViewCount] = useState(0);
   const [chart, setChart] = useState<Chart | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [basemap, setBasemap] = useState(true);
   const container = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
+  const drawn = useRef(0);
   const click = useRef<(p: LngLat, id: number | null) => void>(() => {});
 
   const refresh = useCallback(async () => {
@@ -98,12 +102,13 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
     let dead = false, made: Chart | null = null;
     void (async () => {
       try {
-        const [{ style, basemap: ok }, depth] = await Promise.all([loadStyle(), api.depthSources(), refresh()]);
+        const [{ style, basemap: ok }, found] = await Promise.all([loadStyle(), api.layers(), refresh()]);
         if (dead) return;
         setBasemap(ok);
-        setSources(depth.sources);
+        setStatus(found);
+        drawn.current = found.version;
         const saved = load("openmarks.view", { lng: 151.35, lat: -33.75, zoom: 9 });
-        made = new Chart(container.current!, style, { center: [saved.lng, saved.lat], zoom: saved.zoom }, depth, {
+        made = new Chart(container.current!, style, { center: [saved.lng, saved.lat], zoom: saved.zoom }, found, {
           move: setCursor,
           click: (p, id) => click.current(p, id),
           view: () => {
@@ -133,27 +138,44 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
   useEffect(() => { chart?.setSelected(view.name === "mark" ? openMark : null); }, [chart, view.name, openMark]);
   useEffect(() => { chart?.setDraft(draft ?? popup?.at ?? null); }, [chart, draft, popup]);
   useEffect(() => { chart?.setMeasure(measure ?? []); }, [chart, measure]);
-  useEffect(() => { chart?.setLayers(settings); }, [chart, settings]);
+  // New or removed layers are redrawn before any settings are applied to them.
+  useEffect(() => {
+    if (!chart || drawn.current === status.version) return;
+    drawn.current = status.version;
+    chart.setSources(status);
+  }, [chart, status]);
+  useEffect(() => { chart?.setLayers(settings); }, [chart, settings, status.version]);
+  useEffect(() => { chart?.set3d(view3d, settings.exaggeration); }, [chart, view3d, settings.exaggeration, status.version]);
+  useEffect(() => { document.documentElement.dataset.theme = settings.night ? "night" : "day"; }, [settings.night]);
+  // Follow a conversion until it finishes.
+  useEffect(() => {
+    if (!status.jobs.some((j) => !j.error)) return;
+    const wait = setTimeout(() => api.layers().then(setStatus, () => setStatus((s) => ({ ...s }))), 1500);
+    return () => clearTimeout(wait);
+  }, [status]);
 
   // Fit the colours to the depths on screen, leaving out the extremes.
   useEffect(() => {
     if (!chart) return;
-    if (!settings.fitColours) return setScale(depthScale(null));
+    if (settings.colours !== "view") {
+      const from = Math.min(...settings.colourRange), to = Math.max(...settings.colourRange);
+      return setScale(depthScale(settings.palette, settings.colours === "custom" ? [from, Math.max(to, from + 0.5)] : null));
+    }
     const abort = new AbortController();
     const wait = setTimeout(() => {
       api.depth(chart.viewGrid(18, padding()), abort.signal).then((d) => {
         const depths = d.flatMap((s) => (s.elevation !== null && s.elevation < 0 ? [-s.elevation] : [])).sort((a, b) => a - b);
         if (depths.length < 5) return;
         const lo = Math.floor(depths[Math.floor(depths.length * 0.03)]!), hi = Math.ceil(depths[Math.floor(depths.length * 0.97)]!);
-        setScale(depthScale([lo, Math.max(hi, lo + 4)]));
+        setScale(depthScale(settings.palette, [lo, Math.max(hi, lo + 4)]));
       }, () => {});
     }, 200);
     return () => {
       clearTimeout(wait);
       abort.abort();
     };
-  }, [chart, settings.fitColours, viewCount, padding]);
-  useEffect(() => { chart?.setScale(scale); }, [chart, scale]);
+  }, [chart, settings.palette, settings.colours, settings.colourRange, settings.colours === "view" && viewCount, padding, status.version]);
+  useEffect(() => { chart?.setScale(scale); }, [chart, scale, status.version]);
 
   // Depth under the pointer, asked for only once it pauses.
   useEffect(() => {
@@ -216,25 +238,13 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
           <button type="button" className="tool" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(shown, padding())}><Icon name="fit" /></button>
           <button type="button" className="tool" aria-label="Go to position" title="Go to position" onClick={() => setOpen({ name: "goto" })}><Icon name="target" /></button>
           <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
+          {sources.length > 0 && <button type="button" className="tool" aria-label="3D seabed" title="3D seabed" aria-pressed={view3d} onClick={() => setView3d(!view3d)}><Icon name="cube" /></button>}
           <button type="button" className="tool" aria-label="Chart layers" title="Chart layers" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Icon name="layers" /></button>
         </div>
 
         {layersOpen && (
-          <section className="card layers" aria-label="Chart layers">
-            {sources.length > 0 ? (
-              <>
-                <Toggle label="Depth colours" checked={settings.shading} onChange={(shading) => change({ shading })} />
-                <Toggle label="Match colours to view" hint="Brings out low reef." checked={settings.fitColours} onChange={(fitColours) => change({ fitColours })} />
-                <Toggle label="Seabed relief" checked={settings.relief} onChange={(relief) => change({ relief })} />
-                <Toggle label="Depth contours" checked={settings.contours} onChange={(contours) => change({ contours })} />
-              </>
-            ) : <p>No depth data is installed yet.</p>}
-            <Toggle label="Mark names" checked={settings.labels} onChange={(labels) => change({ labels })} />
-            <p className="card-label">Position format</p>
-            <Segmented label="Position format" value={settings.coords} onChange={(coords) => change({ coords })} options={[["ddm", "D° M.m'"], ["dms", "D° M' S\""], ["dd", "D.d°"]]} />
-            <p className="card-label">Marks</p>
-            <ul className="legend">{MARK_TYPES.map((t) => <li key={t}><Symbol type={t} confirmed />{typeLabel(t)}</li>)}<li><Symbol type="other" confirmed={false} />Not confirmed</li></ul>
-          </section>
+          <ChartPanel settings={settings} change={change} status={status} view3d={view3d} onClose={() => setLayersOpen(false)} onAdd={() => setOpen({ name: "layer" })}
+            onRemove={(id) => api.removeLayer(id).then(setStatus, (e: Error) => setProblem(e.message))} onZoomTo={(l) => chart?.fitBounds(l.bounds, padding())} />
         )}
 
         {popup && !measure && (
@@ -297,6 +307,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
 
       {open?.name === "export" && <ExportDialog title={open.title} marks={open.marks} onClose={() => setOpen(null)} />}
       {open?.name === "import" && <ImportDialog collections={collections} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
+      {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
       {open?.name === "goto" && <GoToDialog onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
       {open?.name === "account" && <AccountDialog username={username} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
     </div>

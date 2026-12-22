@@ -1,7 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { parsePosition } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
-import { MARK_TYPES, type Collection, type ExportFormat, type ImportResult, type Mark, type MarkType } from "../../shared/types.ts";
+import { MARK_TYPES, type Collection, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
 import { Dialog, Problem, Segmented, Toggle } from "./ui.tsx";
@@ -80,7 +80,7 @@ export function ImportDialog({ collections, onClose, onDone }: { collections: Co
       <Dialog title="Import finished" onClose={onClose}>
         <div className="form">
           <p>Added {result.added} {result.added === 1 ? "mark" : "marks"}{result.photos ? ` and ${result.photos} ${result.photos === 1 ? "photo" : "photos"}` : ""}.</p>
-          {result.skipped > 0 && <p>Skipped {result.skipped} you already have, with the same name and position.</p>}
+          {result.skipped > 0 && <p>{result.skipped} {result.skipped === 1 ? "was" : "were"} already here with the same name and position, so nothing was copied twice.{where !== "file" && " They are now in this collection too."}</p>}
           {result.ignored > 0 && <p>Left out {result.ignored} tracks, routes or shapes, because only points can be marks.</p>}
           <button type="button" className="btn primary" onClick={onClose}>Done</button>
         </div>
@@ -156,6 +156,64 @@ export function AccountDialog({ username, onClose, onSignedOut }: { username: st
         <Problem text={problem} />
         {saved && <p role="status">Password changed. Other devices have been signed out.</p>}
         <div className="row"><button className="btn primary">Change password</button><button type="button" className="btn" onClick={() => api.logout().finally(onSignedOut)}>Sign out</button></div>
+      </form>
+    </Dialog>
+  );
+}
+
+const SYSTEMS: [number, string][] = [
+  [4326, "Latitude and longitude"], [28356, "MGA94 zone 56 (east coast)"], [28355, "MGA94 zone 55"], [7856, "MGA2020 zone 56 (east coast)"], [7855, "MGA2020 zone 55"],
+  [32756, "WGS 84 UTM zone 56 south"], [32755, "WGS 84 UTM zone 55 south"], [3308, "NSW Lambert"], [3577, "Australian Albers"], [3857, "Web Mercator"],
+];
+export function LayerDialog({ onClose, onDone }: { onClose: () => void; onDone: (s: LayerStatus) => void }) {
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState("");
+  const [attribution, setAttribution] = useState("");
+  const [epsg, setEpsg] = useState("");
+  const [positiveDepths, setPositive] = useState(false);
+  const [sent, setSent] = useState<number | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  function choose(f: File | undefined) {
+    if (!f) return;
+    setFile(f);
+    setProblem(null);
+    setName(f.name.replace(/\.\w+$/, "").replace(/_/g, " ").slice(0, 100));
+  }
+  async function go(e: FormEvent) {
+    e.preventDefault();
+    if (!file) return setProblem("Choose a file first.");
+    setProblem(null);
+    setSent(0);
+    try {
+      onDone(await api.addLayer(file, { name, attribution, epsg: epsg ? Number(epsg) : null, positiveDepths }, setSent));
+      onClose();
+    } catch (err) {
+      setProblem((err as Error).message);
+      setSent(null);
+    }
+  }
+  return (
+    <Dialog title="Add a chart layer" onClose={onClose}>
+      <form className="form" onSubmit={go}>
+        <label className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); choose(e.dataTransfer.files[0]); }}>
+          <input type="file" accept=".tif,.tiff,.zip" onChange={(e) => choose(e.target.files?.[0])} />
+          {file ? file.name : "Choose a GeoTIFF, or a ZIP of them"}
+        </label>
+        <p className="hint">Depth grids join the depth chart, with the finest survey on top. Colour images, such as aerial photos or scanned charts, become their own layer.</p>
+        <label className="field"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>
+        <label className="field"><span>Credit</span><input value={attribution} onChange={(e) => setAttribution(e.target.value)} maxLength={300} placeholder="Who made it" /></label>
+        <details>
+          <summary>If it loads in the wrong place or upside down</summary>
+          <div className="form">
+            <label className="field"><span>Coordinate system, if the file doesn't say</span>
+              <select value={epsg} onChange={(e) => setEpsg(e.target.value)}><option value="">Not sure</option>{SYSTEMS.map(([code, label]) => <option key={code} value={code}>{label}</option>)}</select>
+            </label>
+            <Toggle label="Depths are positive numbers" hint="Most surveys store depth as negative height." checked={positiveDepths} onChange={setPositive} />
+          </div>
+        </details>
+        <Problem text={problem} />
+        {sent !== null && <progress value={sent} max={1} aria-label="Upload" />}
+        <button className="btn primary" disabled={sent !== null}>{sent === null ? "Add layer" : sent < 1 ? `Copying… ${Math.floor(sent * 100)}%` : "Checking…"}</button>
       </form>
     </Dialog>
   );

@@ -1,4 +1,4 @@
-import type { Collection, DepthSample, DepthSource, ExportFormat, ImportResult, Mark, MarkInput, MarkType } from "../../shared/types.ts";
+import type { Collection, DepthSample, ExportFormat, ImportResult, LayerStatus, Mark, MarkInput, MarkType } from "../../shared/types.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -46,6 +46,13 @@ export interface ImportOptions {
   confirmed: boolean;
 }
 
+export interface LayerOptions {
+  name: string;
+  attribution: string;
+  epsg: number | null;
+  positiveDepths: boolean;
+}
+
 export const api = {
   me: () => json<{ username: string }>("GET", "/api/me"),
   login: (username: string, password: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
@@ -67,7 +74,27 @@ export const api = {
     if (o.newCollection) q.set("newCollection", o.newCollection);
     return json<ImportResult>("POST", `/api/import?${q}`, file);
   },
-  depthSources: () => json<{ sources: DepthSource[]; maxzoom: number }>("GET", "/api/depth/sources"),
+  layers: () => json<LayerStatus>("GET", "/api/layers"),
+  removeLayer: (id: string) => json<LayerStatus>("DELETE", `/api/layers/${id}`),
+  /** Uses XMLHttpRequest because fetch can't report how much of a large upload has been sent. */
+  addLayer: (file: Blob, o: LayerOptions, onProgress: (fraction: number) => void) =>
+    new Promise<LayerStatus>((ok, fail) => {
+      const q = new URLSearchParams({ name: o.name, attribution: o.attribution, positive: o.positiveDepths ? "1" : "0" });
+      if (o.epsg) q.set("epsg", String(o.epsg));
+      const x = new XMLHttpRequest();
+      x.open("POST", `/api/layers?${q}`);
+      x.setRequestHeader("x-openmarks", "1");
+      x.setRequestHeader("content-type", "application/x-chart-layer");
+      x.responseType = "json";
+      x.upload.onprogress = (e) => onProgress(e.loaded / e.total);
+      x.onload = () => {
+        if (x.status === 200) return ok(x.response as LayerStatus);
+        if (x.status === 401) onSignedOut();
+        fail(new ApiError(x.status, (x.response as { error?: string } | null)?.error ?? "Something went wrong. Try again."));
+      };
+      x.onerror = () => fail(new ApiError(0, "The upload was cut off. Check that the server is running and has enough disk space."));
+      x.send(file);
+    }),
   depth: (points: [number, number][], signal?: AbortSignal) => json<DepthSample[]>("POST", "/api/depth", { points }, signal),
   async export(format: ExportFormat, title: string, markIds: number[]) {
     const blob = await (await send("POST", "/api/export", { format, title, markIds })).blob();

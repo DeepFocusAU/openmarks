@@ -4,6 +4,7 @@ const root = resolve(import.meta.dirname, "..");
 export const DATA_DIR = resolve(process.env.DATA_DIR ?? join(root, "data"));
 export const DB_PATH = join(DATA_DIR, "openmarks.db");
 export const DEPTH_DIR = join(DATA_DIR, "depth");
+export const WORK_DIR = join(DATA_DIR, "work");
 export const BACKUP_DIR = join(DATA_DIR, "backups");
 export const WEB_DIR = join(root, "dist");
 export const PORT = Number(process.env.PORT ?? 8080);
