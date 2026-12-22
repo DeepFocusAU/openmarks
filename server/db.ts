@@ -1,7 +1,11 @@
 import Database from "better-sqlite3";
+import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
+import { HttpError } from "../shared/errors.ts";
 import type { Collection, Mark, MarkInput, MarkType } from "../shared/types.ts";
+
+export { HttpError };
 
 const SCHEMA = `
 CREATE TABLE IF NOT EXISTS users (
@@ -52,15 +56,24 @@ CREATE TABLE IF NOT EXISTS photos (
   thumb BLOB NOT NULL
 );
 CREATE INDEX IF NOT EXISTS photos_mark ON photos(mark_id);
+CREATE TABLE IF NOT EXISTS devices (
+  id INTEGER PRIMARY KEY,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  name TEXT NOT NULL,
+  created_at TEXT NOT NULL,
+  seen_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sync_keys (
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  key TEXT NOT NULL,
+  id INTEGER NOT NULL,
+  PRIMARY KEY (user_id, key)
+);
+CREATE TABLE IF NOT EXISTS last_ids (kind TEXT PRIMARY KEY, id INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
 
-export class HttpError extends Error {
-  statusCode: number;
-  constructor(statusCode: number, message: string) {
-    super(message);
-    this.statusCode = statusCode;
-  }
-}
 
 interface MarkRow {
   id: number; name: string; type: MarkType; lat: number; lng: number; description: string;
@@ -90,6 +103,12 @@ export function openStore(path: string) {
     db.exec("ALTER TABLE users ADD COLUMN google_id TEXT; ALTER TABLE users ADD COLUMN google_email TEXT");
   db.exec("CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_id) WHERE google_id IS NOT NULL");
   const now = () => new Date().toISOString();
+  db.prepare("INSERT OR IGNORE INTO facts VALUES ('library', ?)").run(randomUUID());
+
+  /** SQLite hands the number of a deleted last row to the next one. A phone that was away would take the two for the same thing. */
+  const nextId = (kind: "marks" | "photos" | "collections"): number =>
+    (db.prepare(`INSERT INTO last_ids VALUES ('${kind}', (SELECT coalesce(max(id), 0) + 1 FROM ${kind}))
+      ON CONFLICT (kind) DO UPDATE SET id = max(id + 1, excluded.id) RETURNING id`).get() as { id: number }).id;
 
   const defaultCollection = (userId: number) =>
     (db.prepare("SELECT id FROM collections WHERE user_id = ? AND is_default = 1").get(userId) as { id: number }).id;
@@ -153,8 +172,8 @@ export function openStore(path: string) {
         .all(userId) as { id: number; name: string; description: string; is_default: number }[])
         .map(({ is_default, ...c }) => ({ ...c, isDefault: !!is_default })),
     createCollection: (userId: number, name: string, description: string): number =>
-      uniqueName(() => Number(db.prepare("INSERT INTO collections (user_id, name, description) VALUES (?, ?, ?)")
-        .run(userId, name, description).lastInsertRowid)),
+      uniqueName(() => Number(db.prepare("INSERT INTO collections (id, user_id, name, description) VALUES (?, ?, ?, ?)")
+        .run(nextId("collections"), userId, name, description).lastInsertRowid)),
     updateCollection(userId: number, id: number, name: string, description: string) {
       const r = uniqueName(() => db.prepare("UPDATE collections SET name = ?, description = ? WHERE id = ? AND user_id = ? AND is_default = 0")
         .run(name, description, id, userId));
@@ -179,9 +198,9 @@ export function openStore(path: string) {
     createMark: db.transaction((userId: number, m: MarkInput, times?: { createdAt?: string; updatedAt?: string }): number => {
       const t = now();
       const created = times?.createdAt ?? t;
-      const id = Number(db.prepare(`INSERT INTO marks (user_id, name, type, lat, lng, description, origin, confirmed, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(userId, m.name, m.type, m.lat, m.lng, m.description, m.origin, +m.confirmed, created, times?.updatedAt ?? created).lastInsertRowid);
+      const id = Number(db.prepare(`INSERT INTO marks (id, user_id, name, type, lat, lng, description, origin, confirmed, created_at, updated_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(nextId("marks"), userId, m.name, m.type, m.lat, m.lng, m.description, m.origin, +m.confirmed, created, times?.updatedAt ?? created).lastInsertRowid);
       setCollections(userId, id, m.collectionIds);
       return id;
     }),
@@ -196,7 +215,7 @@ export function openStore(path: string) {
         throw new HttpError(404, "That mark no longer exists.");
     },
     addPhoto: (markId: number, p: Photo): number =>
-      Number(db.prepare("INSERT INTO photos (mark_id, mime, image, thumb) VALUES (?, ?, ?, ?)").run(markId, p.mime, p.image, p.thumb).lastInsertRowid),
+      Number(db.prepare("INSERT INTO photos (id, mark_id, mime, image, thumb) VALUES (?, ?, ?, ?, ?)").run(nextId("photos"), markId, p.mime, p.image, p.thumb).lastInsertRowid),
     getPhoto(userId: number, id: number): Photo {
       const p = db.prepare(`SELECT p.mime, p.image, p.thumb FROM photos p JOIN marks m ON m.id = p.mark_id
         WHERE p.id = ? AND m.user_id = ?`).get(id, userId) as Photo | undefined;
