@@ -1,5 +1,5 @@
 import { defineConfig } from "vitest/config";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { brotliCompressSync } from "node:zlib";
 import react from "@vitejs/plugin-react";
@@ -13,10 +13,21 @@ const compress = {
   },
 };
 
-export default defineConfig({
+/** Puts the place names inside the Android app. It would unzip a .gz file by itself, so the name hides that. */
+const places = {
+  name: "places",
+  writeBundle: ({ dir }: { dir?: string }) => copyFileSync("server/places/au.tsv.gz", join(dir!, "places.bin")),
+};
+
+export default defineConfig(({ mode }) => ({
   root: "web",
-  plugins: [react(), compress],
-  build: { outDir: "../dist", emptyOutDir: true, chunkSizeWarningLimit: 2000 },
+  define: { PHONE: JSON.stringify(mode === "phone") },
+  plugins: [react(), mode === "phone" ? places : compress],
+  build: {
+    outDir: mode === "phone" ? "../android/web" : "../dist", emptyOutDir: true, chunkSizeWarningLimit: 2000,
+    // The website leaves out everything only the Android app uses.
+    rolldownOptions: { treeshake: { moduleSideEffects: (id: string) => mode === "phone" || !id.includes("/src/phone/") } },
+  },
   server: { proxy: { "/api": "http://127.0.0.1:8080", "/tiles": "http://127.0.0.1:8080" } },
   test: { root: ".", include: ["test/**/*.test.ts"] },
-});
+}));

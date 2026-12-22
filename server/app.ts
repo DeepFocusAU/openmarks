@@ -12,8 +12,9 @@ import { findPlaces } from "../shared/places.ts";
 import { places } from "./places.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
-import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "./exchange.ts";
+import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "../shared/exchange.ts";
 import { addPeopleRoutes, adminOnly, inviteStore } from "./people.ts";
+import { addShareRoutes, PUBLIC_ROUTES } from "./shares.ts";
 import { addSyncRoutes, deviceStore } from "./sync.ts";
 import { checkDocument, DOCUMENT_BYTES, documentHeaders } from "./documents.ts";
 import { preparePhoto } from "./photos.ts";
@@ -63,7 +64,7 @@ const param = (req: FastifyRequest) => {
   return id;
 };
 
-const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", "/api/device-login", "/api/invite", "/api/join", CALLBACK]);
+const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", "/api/device-login", "/api/invite", "/api/join", CALLBACK, ...PUBLIC_ROUTES]);
 /** A phone app stays signed in for good, so it can't change who gets in: that takes a sign-in on the website. */
 const NOT_FOR_DEVICES = /^\/api\/(password|google|devices|logout|people|invites)(\/|$)/;
 
@@ -108,9 +109,10 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     // A cross-site form can't add a header, which with the strict cookie rules out forged requests.
     if (req.method !== "GET" && req.headers["x-openmarks"] !== "1") throw new HttpError(403, "That request was blocked.");
     if (OPEN.has(path)) return;
-    const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-    if (bearer) {
-      const found = devices.find(bearer);
+    // Its own header, because some web hosts remove the standard Authorization one on the way in.
+    const phone = req.headers["x-openmarks-device"];
+    if (typeof phone === "string") {
+      const found = devices.find(phone);
       if (!found) throw new HttpError(401, "Sign in to continue.");
       if (NOT_FOR_DEVICES.test(path)) throw new HttpError(403, "Do this on the OpenMarks website.");
       req.user = { id: found.id, username: found.username, admin: !!found.admin };
@@ -264,6 +266,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   });
 
   addPeopleRoutes(app, { store, invites, required, text, param, signIn });
+  addShareRoutes(app, store, layers, param);
 
   app.get("/api/places", async (req) => {
     const q = req.query as Record<string, unknown>;
@@ -353,10 +356,10 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     const format = b.format as ExportFormat;
     if (!EXPORT_FORMATS.includes(format)) throw new HttpError(400, "Choose GPX, KML or KMZ.");
     const wanted = new Set(idList(b.markIds));
-    const marks = store.listMarks(req.user.id).filter((m) => wanted.has(m.id));
+    const marks = [...store.listMarks(req.user.id), ...store.listSharedMarks(req.user.id)].filter((m) => wanted.has(m.id));
     if (!marks.length) throw new HttpError(400, "There are no marks to export.");
     const title = text(b.title, 200, "Title") || "OpenMarks";
-    const names = new Map(store.listCollections(req.user.id).map((c) => [c.id, c]));
+    const names = new Map([...store.listCollections(req.user.id), ...store.listSharedCollections(req.user.id)].map((c) => [c.id, c]));
     const extras: ExportExtras = {
       collections: (m: Mark) => m.collectionIds.flatMap((id) => { const c = names.get(id); return c && !c.isDefault ? [c.name] : []; }),
       photo: (id) => store.getPhoto(req.user.id, id),

@@ -9,3 +9,9 @@ __pycache__/
 *.db
 *.mbtiles
 php-errors.log
+android/web/
+.gradle/
+build/
+local.properties
+*.jks
+*.apk

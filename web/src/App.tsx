@@ -7,13 +7,17 @@ import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
 import { Collections } from "./Collections.tsx";
 import { AccountDialog, ExportDialog, ImportDialog, LayerDialog } from "./Dialogs.tsx";
+import { hashOf, publicToken, takeTarget, targetOf, type Target } from "./links.ts";
 import { GoToDialog } from "./GoTo.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
+import { PhoneDialog, SyncButton } from "./phone/Phone.tsx";
+import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
+import { PublicPage } from "./Public.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
-import { FormatToggle, GoogleLogo, Icon, Problem } from "./ui.tsx";
+import { Dialog, FormatToggle, GoogleLogo, Icon, Problem } from "./ui.tsx";
 
 const OUTCOMES: Record<GoogleOutcome, string> = {
   connected: "Google is connected. You can now sign in with it.",
@@ -39,7 +43,15 @@ let returned = (() => {
 const invited = new URLSearchParams(location.hash.slice(1)).get("invite");
 if (invited) history.replaceState(null, "", location.pathname);
 
+/** A public link shows its one mark, whether or not the person has a login. */
+const viewing = publicToken(location.hash);
+addEventListener("hashchange", () => { if (viewing || publicToken(location.hash)) location.reload(); });
+
 export function App() {
+  return viewing ? <PublicPage token={viewing} /> : <Private />;
+}
+
+function Private() {
   const [user, setUser] = useState<Me | null | undefined>(undefined);
   const [invite, setInvite] = useState(invited);
   const load = () => api.me().then(setUser, () => setUser(null));
@@ -53,6 +65,7 @@ export function App() {
 }
 
 function SignIn({ onDone }: { onDone: () => void }) {
+  const [server, setServer] = useState(import.meta.env.VITE_SITE ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | null>(returned && OUTCOMES[returned]);
@@ -66,7 +79,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
         setBusy(true);
         setProblem(null);
         try {
-          await api.login(username, password);
+          await api.login(username, password, server);
           // Someone who came to connect Google is taken straight to where they can. Other news is old by now.
           if (returned !== "unconnected") returned = null;
           onDone();
@@ -76,10 +89,11 @@ function SignIn({ onDone }: { onDone: () => void }) {
         }
       }}>
         <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
-        <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus /></label>
+        {PHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="marks.example.com" required /><small>If OpenMarks runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as 192.168.1.20:8080. You only sign in once.</small></label>}
+        <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus={!PHONE} /></label>
         <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         <Problem text={problem} />
-        <button className="btn primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        <button className="btn primary" disabled={busy}>{!busy ? "Sign in" : PHONE ? "Copying your marks…" : "Signing in…"}</button>
         {google && <button type="button" className="btn google" disabled={busy} onClick={() => api.googleSignIn().catch((e: Error) => setProblem(e.message))}><GoogleLogo />Sign in with Google</button>}
       </form>
     </main>
@@ -130,9 +144,10 @@ function Join({ token, onDone, onSignIn }: { token: string; onDone: () => void; 
 
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
 type Popup = { at: LngLat; depth: DepthSample | null };
-type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | null;
+type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | { name: "phone" } | { name: "share"; target: Target } | { name: "missing"; kind: Target["kind"] } | null;
 type Sheet = "low" | "half" | "full";
 
+const byName = (a: Mark, b: Mark) => a.name.localeCompare(b.name);
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
 const isPhone = () => matchMedia("(max-width: 700px)").matches;
 
@@ -140,6 +155,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const [settings, change] = useSettings();
   const [marks, setMarks] = useState<Mark[]>([]);
   const [collections, setCollections] = useState<Collection[]>([]);
+  const [sharing, setSharing] = useState(NO_SHARING);
   const [status, setStatus] = useState(NO_LAYERS);
   const sources = useMemo(() => status.layers.filter((l) => l.kind === "depth"), [status.version]);
   const [view3d, setView3d] = useState(false);
@@ -162,12 +178,16 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const container = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const drawn = useRef(0);
+  const follow = useRef<(t: Target, all: { marks: Mark[]; collections: Collection[] }) => void>(() => {});
   const click = useRef<(p: LngLat, id: number | null) => void>(() => {});
 
   const refresh = useCallback(async () => {
-    const [m, c] = await Promise.all([api.marks(), api.collections()]);
-    setMarks(m);
-    setCollections(c);
+    const [m, c, theirs, s] = await Promise.all([api.marks(), api.collections(), api.shared(), api.shares()]);
+    const all = [...m, ...theirs.marks].sort(byName);
+    setMarks(all);
+    setCollections([...c, ...theirs.collections]);
+    setSharing(s);
+    return { marks: all, collections: [...c, ...theirs.collections] };
   }, []);
   const padding = useCallback((): Padding => {
     const bottom = isPhone() ? Math.min(panel.current?.offsetHeight ?? 0, innerHeight * 0.6) : 0;
@@ -206,10 +226,39 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     };
   }, [refresh]);
 
+  useEffect(() => api.watch(() => {
+    void refresh();
+    void api.layers().then(setStatus);
+  }), [refresh]);
+
   const shown = useMemo(() => applyFilter(marks, filter), [marks, filter]);
+  const own = useMemo(() => collections.filter((c) => !c.owner), [collections]);
   const openMark = view.name === "mark" || view.name === "form" ? marks.find((m) => m.id === view.id) ?? null : null;
   const draft = view.name === "form" ? view.position : null;
-  const origins = useMemo(() => [...new Set(marks.map((m) => m.origin).filter(Boolean))].sort(), [marks]);
+  const origins = useMemo(() => [...new Set(marks.filter((m) => !m.owner).map((m) => m.origin).filter(Boolean))].sort(), [marks]);
+
+  // The address always names the open mark or collection, so it can be copied or bookmarked.
+  useEffect(() => {
+    if (!chart) return;
+    const target = takeTarget();
+    if (target) follow.current(target, { marks, collections });
+    const changed = () => {
+      const t = targetOf(location.hash);
+      if (t) refresh().then((all) => follow.current(t, all), (e: Error) => setProblem(e.message));
+    };
+    addEventListener("hashchange", changed);
+    return () => removeEventListener("hashchange", changed);
+  }, [chart, refresh]);
+  // Picks up what others have shared or withdrawn since the page was last looked at.
+  useEffect(() => {
+    const back = () => { if (document.visibilityState === "visible") refresh().catch(() => {}); };
+    document.addEventListener("visibilitychange", back);
+    return () => document.removeEventListener("visibilitychange", back);
+  }, [refresh]);
+  useEffect(() => { if (view.name === "mark" && !openMark) setView({ name: "marks" }); }, [view, openMark]);
+  const here: Target | null = view.name === "mark" ? { kind: "mark", id: view.id } : view.name === "marks" && filter.collection !== null ? { kind: "collection", id: filter.collection } : null;
+  const hash = here && hashOf(here);
+  useEffect(() => { if (chart) history.replaceState(null, "", hash ?? location.pathname); }, [chart, hash]);
 
   useEffect(() => { chart?.setMarks(openMark && !shown.includes(openMark) ? [...shown, openMark] : shown); }, [chart, shown, openMark]);
   useEffect(() => { chart?.setSelected(view.name === "mark" ? openMark : null); }, [chart, view.name, openMark]);
@@ -272,6 +321,22 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     if (isPhone()) setSheet("half");
     if (move) requestAnimationFrame(() => chart?.goTo([m.lng, m.lat], 14, padding()));
   };
+  const showCollection = (c: Collection, all = marks) => {
+    setPopup(null);
+    setFilter({ ...NO_FILTER, collection: c.id });
+    setView({ name: "marks" });
+    chart?.fit(all.filter((m) => m.collectionIds.includes(c.id)), padding());
+  };
+  follow.current = (t, all) => {
+    setMeasure(null);
+    setOpen(null);
+    const mark = t.kind === "mark" && all.marks.find((m) => m.id === t.id), collection = t.kind === "collection" && all.collections.find((c) => c.id === t.id);
+    if (mark) return show(mark);
+    if (!collection) return setOpen({ name: "missing", kind: t.kind });
+    setPanelOpen(true);
+    if (isPhone()) setSheet("half");
+    requestAnimationFrame(() => showCollection(collection, all.marks));
+  };
   const startForm = (position: LngLat, id: number | null = null) => {
     setPopup(null);
     setMeasure(null);
@@ -302,6 +367,26 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     if (isPhone()) setSheet("low");
     setMeasure(measure ? null : []);
   };
+
+  // The phone's Back button closes whatever is on top, one thing at a time.
+  if (PHONE) window.openmarksBack = () => {
+    const dialog = [...document.querySelectorAll("dialog[open]")].at(-1) as HTMLDialogElement | undefined;
+    if (dialog) dialog.close();
+    else if (layersOpen) setLayersOpen(false);
+    else if (popup) setPopup(null);
+    else if (measure) setMeasure(null);
+    else if (view.name === "form" && view.id !== null) setView({ name: "mark", id: view.id });
+    else if (view.name !== "marks") setView({ name: "marks" });
+    else if (sheet !== "low" && isPhone()) setSheet("low");
+    else return false;
+    return true;
+  };
+  const sharedItem = (() => {
+    if (open?.name !== "share") return null;
+    const { target } = open, mark = target.kind === "mark" ? marks.find((m) => m.id === target.id) : undefined;
+    const item = mark ?? (target.kind === "collection" ? collections.find((c) => c.id === target.id) : undefined);
+    return item ? { target, mark, item } : null;
+  })();
 
   return (
     <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
@@ -353,41 +438,47 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
               <button type="button" aria-current={view.name === "marks" ? "page" : undefined} onClick={() => list("marks")}>Marks</button>
               <button type="button" aria-current={view.name === "collections" ? "page" : undefined} onClick={() => list("collections")}>Collections</button>
             </nav>
-            <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>
+            {PHONE ? <SyncButton onOpen={() => setOpen({ name: "phone" })} />
+              : <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>}
           </header>
         )}
         {view.name === "marks" && (
-          <MarkList marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onOpen={show} onChanged={refresh}
+          <MarkList marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onOpen={show} onChanged={async () => { await refresh(); }}
             onAdd={() => { const c = chart?.map.getCenter(); startForm(c ? [c.lng, c.lat] : [151.3, -33.8]); }}
             onImport={() => setOpen({ name: "import" })}
             onExport={(m) => setOpen({ name: "export", marks: m, title: m.length === shown.length && filter.collection ? collections.find((c) => c.id === filter.collection)!.name : "OpenMarks selection" })} />
         )}
         {view.name === "collections" && (
           <Collections collections={collections} marks={marks} onChanged={async () => { await refresh(); setFilter((f) => ({ ...f, collection: null })); }}
-            onShow={(c) => { setFilter({ ...NO_FILTER, collection: c.id }); setView({ name: "marks" }); chart?.fit(marks.filter((m) => m.collectionIds.includes(c.id)), padding()); }}
+            onShow={showCollection} sharing={sharing} onShare={(c) => setOpen({ name: "share", target: { kind: "collection", id: c.id } })}
             onExport={(c, m) => setOpen({ name: "export", title: c.name, marks: m })} />
         )}
         {view.name === "mark" && openMark && (
-          <MarkDetail key={openMark.id} mark={openMark} collections={collections} sources={sources} coords={settings.coords} onCoords={(coords) => change({ coords })} onChanged={refresh}
+          <MarkDetail key={openMark.id} mark={openMark} collections={collections} sources={sources} coords={settings.coords} onCoords={(coords) => change({ coords })} onChanged={async () => { await refresh(); }}
+            sharedWith={openMark.owner ? [] : markSharedWith(openMark, collections, sharing)} onShare={() => setOpen({ name: "share", target: { kind: "mark", id: openMark.id } })}
             onBack={() => setView({ name: "marks" })} onEdit={() => startForm([openMark.lng, openMark.lat], openMark.id)}
             onExport={() => setOpen({ name: "export", title: openMark.name, marks: [openMark] })}
             onDeleted={() => { setView({ name: "marks" }); void refresh(); }} />
         )}
         {view.name === "form" && (
-          <MarkForm key={view.id ?? "new"} mark={openMark} collections={collections} origins={origins} coords={settings.coords} position={view.position}
-            startIn={filter.collection !== null && !collections.find((c) => c.id === filter.collection)?.isDefault ? [filter.collection] : []}
+          <MarkForm key={view.id ?? "new"} mark={openMark} collections={own} origins={origins} coords={settings.coords} position={view.position}
+            startIn={filter.collection !== null && own.some((c) => c.id === filter.collection && !c.isDefault) ? [filter.collection] : []}
             onPosition={(position) => setView((v) => (v.name === "form" ? { ...v, position } : v))}
-            onNewCollection={async (name) => { const { id } = await api.saveCollection(name, ""); setCollections(await api.collections()); return id!; }}
-            onSaved={(m) => { setMarks((old) => [...old.filter((o) => o.id !== m.id), m].sort((a, b) => a.name.localeCompare(b.name))); show(m, false); }}
+            onNewCollection={async (name) => { const { id } = await api.saveCollection(name, ""); await refresh(); return id!; }}
+            onSaved={(m) => { setMarks((old) => [...old.filter((o) => o.id !== m.id), m].sort(byName)); show(m, false); }}
             onCancel={() => setView(view.id ? { name: "mark", id: view.id } : { name: "marks" })} />
         )}
       </aside>
 
       {open?.name === "export" && <ExportDialog title={open.title} marks={open.marks} onClose={() => setOpen(null)} />}
-      {open?.name === "import" && <ImportDialog collections={collections} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
+      {open?.name === "import" && <ImportDialog collections={own} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
       {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
       {open?.name === "goto" && <GoToDialog marks={marks} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? chart.map.getCenter().toArray() : null} onMark={(m) => show(m)} onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
-      {open?.name === "account" && <AccountDialog username={username} admin={admin} note={open.note} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
+      {PHONE && open?.name === "phone" && <PhoneDialog status={status} view={() => chart?.bounds ?? null} onShow={(b) => { if (isPhone()) setSheet("low"); chart?.fitBounds(b, padding()); }} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
+      {open?.name === "account" && <AccountDialog username={username} admin={admin} note={open.note} onClose={() => setOpen(null)} onSignedOut={() => { history.replaceState(null, "", location.pathname); onSignedOut(); }} />}
+      {sharedItem && <ShareDialog target={sharedItem.target} name={sharedItem.item.name} canShare={!sharedItem.item.owner && !("isDefault" in sharedItem.item && sharedItem.item.isDefault)} sharing={sharing}
+        through={sharedItem.mark ? markSharedWith({ ...sharedItem.mark, id: 0 }, collections, sharing) : []} onClose={() => setOpen(null)} onChanged={refresh} />}
+      {open?.name === "missing" && <Dialog title={`That ${open.kind} isn't available`} onClose={() => setOpen(null)}><p>It was deleted, or it hasn't been shared with you. You're signed in as {username}.</p></Dialog>}
     </div>
   );
 }

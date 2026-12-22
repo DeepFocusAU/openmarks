@@ -1,4 +1,6 @@
-import type { Collection, DepthSample, Device, ExportFormat, ImportResult, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place } from "../../shared/types.ts";
+import type { Collection, DepthSample, Device, ExportFormat, ImportResult, ItemKind, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place, SharedItems, Sharing } from "../../shared/types.ts";
+
+import { phoneApi } from "./phone/api.ts";
 
 export class ApiError extends Error {
   status: number;
@@ -53,9 +55,21 @@ export interface LayerOptions {
   positiveDepths: boolean;
 }
 
-export const api = {
+export const importQuery = (o: ImportOptions) => {
+  const q = new URLSearchParams({ type: o.type, origin: o.origin, confirmed: o.confirmed ? "1" : "0" });
+  if (o.collection) q.set("collection", String(o.collection));
+  if (o.newCollection) q.set("newCollection", o.newCollection);
+  return q;
+};
+export const fileName = (title: string, format: ExportFormat) => `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "OpenMarks"}.${format}`;
+
+export type Api = typeof webApi;
+const webApi = {
+  /** Calls back when the marks or layers change by themselves, which only happens on a phone. */
+  watch: (_changed: () => void): (() => void) => () => {},
   me: () => json<Me>("GET", "/api/me"),
-  login: (username: string, password: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
+  /** The address is only asked for on a phone. */
+  login: (username: string, password: string, _server?: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
   places: (q: string, near: [number, number] | null, signal: AbortSignal) =>
     json<Place[]>("GET", `/api/places?${new URLSearchParams({ q, ...(near && { lng: String(near[0]), lat: String(near[1]) }) })}`, undefined, signal),
   loginOptions: () => json<{ google: boolean }>("GET", "/api/login-options"),
@@ -82,18 +96,20 @@ export const api = {
   saveCollection: (name: string, description: string, id?: number) =>
     json<{ id?: number }>(id ? "PUT" : "POST", id ? `/api/collections/${id}` : "/api/collections", { name, description }),
   deleteCollection: (id: number) => json("DELETE", `/api/collections/${id}`),
+  shared: () => json<SharedItems>("GET", "/api/shared"),
+  shares: () => json<Sharing>("GET", "/api/shares"),
+  setShare: (kind: ItemKind, id: number, who: { everyone: boolean; users: number[] }) => json("PUT", `/api/shares/${kind}/${id}`, who),
+  /** The full web address of something in OpenMarks. */
+  link: (hash: string) => `${location.origin}/${hash}`,
+  /** Makes or turns off the link that shows a mark to anyone, without a login. */
+  setPublic: (mark: number, on: boolean) => json<{ token: string | null }>("PUT", `/api/marks/${mark}/link`, { on }),
   addPhoto: (markId: number, file: Blob) => json<{ id: number }>("POST", `/api/marks/${markId}/photos`, file),
   addDocument: (markId: number, file: File) => json<MarkDocument>("POST", `/api/marks/${markId}/documents?name=${encodeURIComponent(file.name)}`, file),
   deleteDocument: (id: number) => json("DELETE", `/api/documents/${id}`),
   /** Shows a PDF, picture or text file in a new tab, and saves anything else. */
   openDocument: async (d: MarkDocument) => void window.open(`/api/documents/${d.id}`, "_blank", "noopener"),
   deletePhoto: (id: number) => json("DELETE", `/api/photos/${id}`),
-  import: (file: Blob, o: ImportOptions) => {
-    const q = new URLSearchParams({ type: o.type, origin: o.origin, confirmed: o.confirmed ? "1" : "0" });
-    if (o.collection) q.set("collection", String(o.collection));
-    if (o.newCollection) q.set("newCollection", o.newCollection);
-    return json<ImportResult>("POST", `/api/import?${q}`, file);
-  },
+  import: (file: Blob, o: ImportOptions) => json<ImportResult>("POST", `/api/import?${importQuery(o)}`, file),
   layers: () => json<LayerStatus>("GET", "/api/layers"),
   removeLayer: (id: string) => json<LayerStatus>("DELETE", `/api/layers/${id}`),
   /** Uses XMLHttpRequest because fetch can't report how much of a large upload has been sent. */
@@ -120,8 +136,10 @@ export const api = {
     const blob = await (await send("POST", "/api/export", { format, title, markIds })).blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "OpenMarks"}.${format}`;
+    a.download = fileName(title, format);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   },
 };
+
+export const api: Api = PHONE ? phoneApi : webApi;

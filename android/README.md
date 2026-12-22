@@ -1,0 +1,25 @@
+# OpenMarks for Android
+
+The same interface as the website, inside an app that works without a connection. Marks, collections, photos, documents and place names are always on the phone. Charts are there for the areas you download, and for places you've looked at while connected.
+
+The website is the master copy. Changes made on the phone are kept there until it's in reach, then sent. Different edits to the same mark are combined. Where both changed the same thing, the website's version is kept and the app tells you what yours was. `docs/sync.md` has the details.
+
+You sign in once. The phone stays signed in until you sign out on it, sign it out from the website's account menu, or change your password.
+
+## Build it
+
+Needs the Android SDK (platform 36), JDK 21 and Gradle 9.4 or newer.
+
+```sh
+npm ci && npm run build:phone     # VITE_SITE=https://marks.example.com fills in the address on the sign-in page
+cd android && gradle testDebugUnitTest assembleDebug
+```
+
+For a version to give out, make a folder with a key called `openmarks.jks` (alias `openmarks`) and a `signing.properties` with `password=...`. Then run `OPENMARKS_SIGNING=/that/folder gradle assembleRelease`. Keep the folder safe and out of the repository: Android only installs an update that is signed with the same key.
+
+## How it fits together
+
+- `web/src/phone/` is the part of the interface only the app has. `library.ts` holds the marks and does the syncing.
+- `Bridge.kt` is what that page can ask of the phone, and `MainActivity.kt` answers its requests for tiles and photos.
+- `Depth.kt` combines depth surveys as `server/layers.ts` does. Its test compares the two, with numbers written by `node test/phone-depths.ts`.
+- `Downloads.kt` copies areas onto the phone. The land map comes from [OpenFreeMap](https://openfreemap.org).

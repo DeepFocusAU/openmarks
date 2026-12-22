@@ -15,14 +15,17 @@ interface Props {
   onBack: () => void;
   onEdit: () => void;
   onExport: () => void;
+  onShare: () => void;
+  /** Who else can see it, when it's mine. */
+  sharedWith: string[];
   onChanged: () => Promise<void>;
   onDeleted: () => void;
 }
 const day = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "numeric", month: "short", year: "numeric" });
 
-const fileSize = (n: number) => (n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
+export const fileSize = (n: number) => (n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
 
-export function MarkDetail({ mark, collections, sources, coords, onCoords, onBack, onEdit, onExport, onChanged, onDeleted }: Props) {
+export function MarkDetail({ mark, collections, sources, coords, onCoords, onBack, onEdit, onExport, onShare, sharedWith, onChanged, onDeleted }: Props) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -81,7 +84,8 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
       <header className="view-head">
         <button type="button" className="icon-btn" aria-label="Back to the list" onClick={onBack}><Icon name="back" /></button>
         <h2>{mark.name}</h2>
-        <button type="button" className="icon-btn" aria-label="Edit mark" onClick={onEdit}><Icon name="edit" /></button>
+        <button type="button" className="icon-btn" aria-label={mark.owner ? "Link to this mark" : "Share mark"} onClick={onShare}><Icon name="share" /></button>
+        {!mark.owner && <button type="button" className="icon-btn" aria-label="Edit mark" onClick={onEdit}><Icon name="edit" /></button>}
       </header>
       <div className="scroll detail">
         <p className="kind"><Symbol type={mark.type} confirmed={mark.confirmed} />{typeLabel(mark.type)}<span className={mark.confirmed ? "tag yes" : "tag"}>{mark.confirmed ? "Confirmed" : "Not confirmed"}</span></p>
@@ -97,26 +101,28 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
             {mark.photoIds.map((id, i) => <button type="button" key={id} aria-label={`Open photo ${i + 1} of ${mark.photoIds.length}`} onClick={() => setPhoto(id)}><img src={`/api/photos/${id}?size=thumb`} alt="" loading="lazy" /></button>)}
           </div>
         )}
-        <section className="documents" aria-label="Documents">
+        {(!mark.owner || mark.documents.length > 0) && <section className="documents" aria-label="Documents">
           {mark.documents.length > 0 && (
             <ul>
               {mark.documents.map((d) => (
                 <li key={d.id}>
                   <div className="row">
                     <button type="button" className="open" onClick={() => api.openDocument(d).catch((e: Error) => setProblem(e.message))}><Icon name="file" /><span>{d.name}<small>{fileSize(d.size)}</small></span></button>
-                    <button type="button" className="icon-btn" aria-label={`Remove ${d.name}`} onClick={() => setDropping(dropping === d.id ? null : d.id)}><Icon name="trash" /></button>
+                    {!mark.owner && <button type="button" className="icon-btn" aria-label={`Remove ${d.name}`} onClick={() => setDropping(dropping === d.id ? null : d.id)}><Icon name="trash" /></button>}
                   </div>
                   {dropping === d.id && <div className="row"><button type="button" className="btn" onClick={() => setDropping(null)}>Keep it</button><button type="button" className="btn danger" disabled={!!busy} onClick={() => attempt("Removing…", async () => { await api.deleteDocument(d.id); setDropping(null); await onChanged(); })}>Delete for good</button></div>}
                 </li>
               ))}
             </ul>
           )}
-          <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Attach document"}<input type="file" multiple disabled={!!busy} accept=".pdf,.txt,.md,.log,.csv,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.jpg,.jpeg,.png,.webp,.gif,.heic,.tif,.tiff,.gpx,.kml,.kmz,.zip" onChange={(e) => { void attach([...e.target.files!]); e.target.value = ""; }} /></label>
-        </section>
+          {!mark.owner && <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Attach document"}<input type="file" multiple disabled={!!busy} accept=".pdf,.txt,.md,.log,.csv,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.jpg,.jpeg,.png,.webp,.gif,.heic,.tif,.tiff,.gpx,.kml,.kmz,.zip" onChange={(e) => { void attach([...e.target.files!]); e.target.value = ""; }} /></label>}
+        </section>}
         {mark.description && <p className="description">{mark.description}</p>}
         <dl>
           <dt>Origin</dt><dd>{mark.origin || "Not recorded"}</dd>
-          <dt>Collections</dt><dd>{collections.filter((c) => mark.collectionIds.includes(c.id)).map((c) => c.name).join(", ")}</dd>
+          {mark.owner && <><dt>Shared by</dt><dd>{mark.owner}</dd></>}
+          {mark.collectionIds.length > 0 && <><dt>Collections</dt><dd>{collections.filter((c) => mark.collectionIds.includes(c.id)).map((c) => c.name).join(", ")}</dd></>}
+          {sharedWith.length > 0 && <><dt>Shared with</dt><dd>{sharedWith.join(", ")}</dd></>}
           <dt>Created</dt><dd>{day(mark.createdAt)}</dd>
           <dt>Modified</dt><dd>{day(mark.updatedAt)}</dd>
         </dl>
@@ -131,9 +137,9 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
           </>
         ) : (
           <>
-            <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Photos"}<input type="file" accept="image/*" multiple disabled={!!busy} onChange={(e) => { void upload([...e.target.files!]); e.target.value = ""; }} /></label>
+            {!mark.owner && <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Photos"}<input type="file" accept="image/*" multiple disabled={!!busy} onChange={(e) => { void upload([...e.target.files!]); e.target.value = ""; }} /></label>}
             <button type="button" className="btn" onClick={onExport}><Icon name="download" />Export</button>
-            <button type="button" className="icon-btn" aria-label="Delete mark" onClick={() => setAsking(true)}><Icon name="trash" /></button>
+            {!mark.owner && <button type="button" className="icon-btn" aria-label="Delete mark" onClick={() => setAsking(true)}><Icon name="trash" /></button>}
           </>
         )}
       </footer>
@@ -150,7 +156,7 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
               <>
                 <button type="button" className="btn primary" autoFocus onClick={() => viewer.current!.close()}>Close</button>
                 {mark.photoIds.length > 1 && <button type="button" className="btn" onClick={() => setPhoto(mark.photoIds[(mark.photoIds.indexOf(photo) + 1) % mark.photoIds.length]!)}>Next photo</button>}
-                <button type="button" className="btn" onClick={() => setRemoving(true)}>Remove photo</button>
+                {!mark.owner && <button type="button" className="btn" onClick={() => setRemoving(true)}>Remove photo</button>}
               </>
             )}
           </div>

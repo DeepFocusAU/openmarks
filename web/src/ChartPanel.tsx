@@ -89,7 +89,7 @@ export function ChartPanel({ settings: s, change, status, view3d, admin, onAdd, 
       )}
       <fieldset>
         <p className="card-label">Depth surveys and images</p>
-        {!status.layers.length && <p className="hint">None loaded yet. Add a GeoTIFF to see depths.</p>}
+        {!status.layers.length && <p className="hint">{PHONE ? "None loaded yet. Add a GeoTIFF on the website to see depths." : "None loaded yet. Add a GeoTIFF to see depths."}</p>}
         <ul className="sources">
           {status.layers.map((l) => (
             <Source key={l.id} layer={l} opacity={s.images[l.id] ?? 100} onOpacity={(v) => change({ images: { ...s.images, [l.id]: v } })} onRemove={admin ? () => onRemove(l.id) : undefined} onZoomTo={() => onZoomTo(l)} />

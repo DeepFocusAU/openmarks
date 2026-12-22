@@ -87,6 +87,25 @@ CREATE TABLE IF NOT EXISTS invites (
   expires_at INTEGER NOT NULL,
   used_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
+CREATE TABLE IF NOT EXISTS shares (
+  id INTEGER PRIMARY KEY,
+  owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mark_id INTEGER REFERENCES marks(id) ON DELETE CASCADE,
+  collection_id INTEGER REFERENCES collections(id) ON DELETE CASCADE,
+  -- Null shares it with everyone, including people who join later.
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  access TEXT NOT NULL DEFAULT 'view',
+  created_at TEXT NOT NULL,
+  CHECK ((mark_id IS NULL) != (collection_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS shares_mark ON shares(mark_id, coalesce(user_id, 0)) WHERE mark_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS shares_collection ON shares(collection_id, coalesce(user_id, 0)) WHERE collection_id IS NOT NULL;
+-- Links that show one mark to anyone, without a login. Kept readable so that the owner can copy the link again.
+CREATE TABLE IF NOT EXISTS public_links (
+  mark_id INTEGER PRIMARY KEY REFERENCES marks(id) ON DELETE CASCADE,
+  token TEXT NOT NULL UNIQUE,
+  created_at TEXT NOT NULL
+);
 CREATE TABLE IF NOT EXISTS last_ids (kind TEXT PRIMARY KEY, id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 `;
@@ -105,6 +124,15 @@ const toMark = (r: MarkRow): Mark => ({
 const MARK_SELECT = `SELECT m.*, (SELECT group_concat(collection_id) FROM mark_collections WHERE mark_id = m.id) AS cols,
   (SELECT group_concat(id) FROM photos WHERE mark_id = m.id) AS pics,
   (SELECT json_group_array(json_object('id', id, 'name', name, 'mime', mime, 'size', size) ORDER BY id) FROM documents WHERE mark_id = m.id) AS docs FROM marks m`;
+
+/** What other people have shared with @user. Turning off someone's access also hides what they shared. */
+const SHARED = `FROM shares s JOIN users o ON o.id = s.owner_id AND o.active = 1
+  WHERE s.owner_id != @user AND (s.user_id IS NULL OR s.user_id = @user)`;
+const SHARED_COLLECTIONS = `SELECT s.collection_id ${SHARED} AND s.collection_id IS NOT NULL`;
+const SHARED_MARKS = `SELECT s.mark_id ${SHARED} AND s.mark_id IS NOT NULL
+  UNION SELECT mark_id FROM mark_collections WHERE collection_id IN (${SHARED_COLLECTIONS})`;
+/** For the pictures and documents of a mark m, which anyone who can see the mark can open. */
+const CAN_SEE = `(m.user_id = @user OR m.id IN (${SHARED_MARKS}))`;
 
 export interface Photo { mime: string; image: Buffer; thumb: Buffer }
 
@@ -233,6 +261,16 @@ export function openStore(path: string) {
       if (!row) throw new HttpError(404, "That mark no longer exists.");
       return toMark(row);
     },
+    /** Only names the collections that are shared too, so that private ones stay private. */
+    listSharedMarks: db.transaction((user: number): Mark[] => {
+      const seen = new Set((db.prepare(SHARED_COLLECTIONS).pluck().all({ user })) as number[]);
+      return (db.prepare(`${MARK_SELECT.replace("m.*", "m.*, (SELECT username FROM users WHERE id = m.user_id) AS owner")}
+        WHERE m.id IN (${SHARED_MARKS}) ORDER BY m.name COLLATE NOCASE`).all({ user }) as (MarkRow & { owner: string })[])
+        .map((r) => { const m = toMark(r); return { ...m, collectionIds: m.collectionIds.filter((c) => seen.has(c)), owner: r.owner }; });
+    }),
+    listSharedCollections: (user: number): Collection[] =>
+      (db.prepare(`SELECT c.id, c.name, c.description, u.username AS owner FROM collections c JOIN users u ON u.id = c.user_id
+        WHERE c.id IN (${SHARED_COLLECTIONS}) ORDER BY c.name`).all({ user }) as Omit<Collection, "isDefault">[]).map((c) => ({ ...c, isDefault: false })),
     createMark: db.transaction((userId: number, m: MarkInput, times?: { createdAt?: string; updatedAt?: string }): number => {
       const t = now();
       const created = times?.createdAt ?? t;
@@ -259,7 +297,7 @@ export function openStore(path: string) {
     },
     getDocument(userId: number, id: number) {
       const d = db.prepare(`SELECT d.name, d.mime, d.data FROM documents d JOIN marks m ON m.id = d.mark_id
-        WHERE d.id = ? AND m.user_id = ?`).get(id, userId) as { name: string; mime: string; data: Buffer } | undefined;
+        WHERE d.id = @id AND ${CAN_SEE}`).get({ id, user: userId }) as { name: string; mime: string; data: Buffer } | undefined;
       if (!d) throw new HttpError(404, "That document no longer exists.");
       return d;
     },
@@ -271,7 +309,7 @@ export function openStore(path: string) {
       Number(db.prepare("INSERT INTO photos (id, mark_id, mime, image, thumb) VALUES (?, ?, ?, ?, ?)").run(nextId("photos"), markId, p.mime, p.image, p.thumb).lastInsertRowid),
     getPhoto(userId: number, id: number): Photo {
       const p = db.prepare(`SELECT p.mime, p.image, p.thumb FROM photos p JOIN marks m ON m.id = p.mark_id
-        WHERE p.id = ? AND m.user_id = ?`).get(id, userId) as Photo | undefined;
+        WHERE p.id = @id AND ${CAN_SEE}`).get({ id, user: userId }) as Photo | undefined;
       if (!p) throw new HttpError(404, "That photo no longer exists.");
       return p;
     },

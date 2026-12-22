@@ -8,13 +8,16 @@ final class App
     private const COOKIE = 'openmarks_session';
     private const GOOGLE_COOKIE = 'openmarks_google';
     private const SESSION_SECONDS = 30 * 86400;
-    private const OPEN = ['/api/login', '/api/health', '/api/login-options', '/api/google/start', '/api/device-login', '/api/invite', '/api/join', Google::CALLBACK];
+    /** The only marks, pictures and documents anyone can get without signing in. */
+    private const PUBLIC = ['/api/public/:token', '/api/public/:token/photos/:id', '/api/public/:token/documents/:id'];
+    private const OPEN = ['/api/login', '/api/health', '/api/login-options', '/api/google/start', '/api/device-login', '/api/invite', '/api/join', Google::CALLBACK, ...self::PUBLIC];
     /** A phone app stays signed in for good, so it can't change who gets in: that takes a sign-in on the website. */
     private const NOT_FOR_DEVICES = '~^/api/(password|google|devices|logout|people|invites)(/|$)~';
     private const KEEP = 'private, max-age=31536000, immutable';
     private const PACK_BYTES = 4 << 20;
 
     private Store $store;
+    private Shares $shares;
     private Scratch $scratch;
     private ?Google $google;
     private ?Layers $layers = null;
@@ -30,6 +33,7 @@ final class App
         $data = $config['dataDir'];
         if (!is_dir("$data/cache")) mkdir("$data/cache", 0700, true);
         $this->store = new Store("$data/openmarks.db");
+        $this->shares = new Shares($this->store);
         $this->scratch = new Scratch("$data/cache/scratch.db");
         $this->google = Google::read("$data/google.json", $config['publicUrl'], $this->scratch, $config['googleTokenUrl'] ?? null);
     }
@@ -85,6 +89,9 @@ final class App
             'PUT /api/marks/:id' => $this->editMark(...), 'DELETE /api/marks/:id' => $this->deleteMark(...),
             'POST /api/marks/:id/photos' => $this->addPhoto(...), 'GET /api/photos/:id' => $this->photo(...), 'DELETE /api/photos/:id' => $this->deletePhoto(...),
             'POST /api/marks/:id/documents' => $this->addDocument(...), 'GET /api/documents/:id' => $this->document(...), 'DELETE /api/documents/:id' => $this->deleteDocument(...),
+            'GET /api/shared' => fn() => $this->sendIfChanged($this->shares->shared($this->id())), 'GET /api/shares' => fn() => $this->shares->sharing($this->id()),
+            'PUT /api/shares/:kind/:id' => $this->share(...), 'PUT /api/marks/:id/link' => $this->publicLink(...),
+            'GET ' . self::PUBLIC[0] => $this->publicMark(...), 'GET ' . self::PUBLIC[1] => $this->publicPhoto(...), 'GET ' . self::PUBLIC[2] => $this->publicDocument(...),
             'POST /api/export' => $this->export(...), 'POST /api/import' => $this->import(...),
             'GET /api/layers' => fn() => $this->layers()->status(), 'POST /api/layers' => $this->addLayer(...), 'DELETE /api/layers/:id' => $this->deleteLayer(...),
             'POST /api/depth' => $this->depth(...), 'GET /tiles/depth/:z/:x/:y' => $this->depthTile(...), 'GET /tiles/image/:id/:z/:x/:y' => $this->imageTile(...),
@@ -486,9 +493,13 @@ final class App
     }
     private function photo(): null
     {
+        return $this->sendPhoto($this->id(), $this->param());
+    }
+    private function sendPhoto(int $user, int $id, string $cache = self::KEEP): null
+    {
         $thumb = $this->query('size') === 'thumb';
-        $p = $this->store->getPhoto($this->id(), $this->param(), $thumb ? 'thumb' : 'image');
-        $this->send($thumb ? 'image/jpeg' : $p['mime'], $p['data']);
+        $p = $this->store->getPhoto($user, $id, $thumb ? 'thumb' : 'image');
+        $this->send($thumb ? 'image/jpeg' : $p['mime'], $p['data'], $cache);
         return null;
     }
     private function deletePhoto(): array
@@ -507,8 +518,12 @@ final class App
     }
     private function document(): null
     {
-        $d = $this->store->getDocument($this->id(), $this->param());
-        foreach (documentHeaders($d) as $k => $v) header("$k: $v");
+        return $this->sendDocument($this->id(), $this->param());
+    }
+    private function sendDocument(int $user, int $id, array $headers = []): null
+    {
+        $d = $this->store->getDocument($user, $id);
+        foreach ([...documentHeaders($d), ...$headers] as $k => $v) header("$k: $v");
         header('content-length: ' . strlen($d['data']));
         echo $d['data'];
         return null;
@@ -519,16 +534,62 @@ final class App
         return ['ok' => true];
     }
 
+    // Sharing
+
+    private function share(): array
+    {
+        [$kind, $b] = [$this->args[0], $this->body()];
+        [$everyone, $users] = [$b['everyone'] ?? null, $b['users'] ?? null];
+        if ($kind !== 'mark' && $kind !== 'collection') throw new HttpError(404, 'Not found.');
+        if (!is_bool($everyone) || !is_array($users) || !array_is_list($users) || array_filter($users, fn($u) => !is_int($u))) throw new HttpError(400, 'Say who to share it with.');
+        $this->shares->set($this->id(), $kind, $this->param(1), $everyone, $users);
+        return ['ok' => true];
+    }
+    private function publicLink(): array
+    {
+        $on = $this->body()['on'] ?? null;
+        if (!is_bool($on)) throw new HttpError(400, 'Say whether the link is on or off.');
+        return ['token' => $this->shares->setPublic($this->id(), $this->param(), $on)];
+    }
+    /** Nothing here is kept by browsers or search engines, so turning a link off works at once. */
+    private function openLink(): array
+    {
+        header('x-robots-tag: noindex, nofollow');
+        return $this->shares->open($this->args[0]);
+    }
+    private function publicMark(): array
+    {
+        [, $m] = $this->openLink();
+        [$depth] = $this->layers()->sample([[$m['lng'], $m['lat']]]);
+        $names = array_column($this->layers()->info(), 'name', 'id');
+        return [...array_intersect_key($m, array_flip(['name', 'type', 'lat', 'lng', 'description', 'confirmed', 'photoIds', 'documents'])),
+            'depth' => ['elevation' => $depth['elevation'], 'source' => $names[$depth['source'] ?? ''] ?? null]];
+    }
+    private function publicPhoto(): null
+    {
+        [$owner, $m] = $this->openLink();
+        $id = $this->param(1);
+        if (!in_array($id, $m['photoIds'], true)) throw new HttpError(404, 'That photo no longer exists.');
+        return $this->sendPhoto($owner, $id, 'no-store');
+    }
+    private function publicDocument(): null
+    {
+        [$owner, $m] = $this->openLink();
+        $id = $this->param(1);
+        if (!in_array($id, array_column($m['documents'], 'id'), true)) throw new HttpError(404, 'That document no longer exists.');
+        return $this->sendDocument($owner, $id, ['cache-control' => 'no-store']);
+    }
+
     private function export(): null
     {
         $b = $this->body();
         $format = $b['format'] ?? null;
         if (!in_array($format, ['gpx', 'kml', 'kmz'], true)) throw new HttpError(400, 'Choose GPX, KML or KMZ.');
         $wanted = array_flip(idList($b['markIds'] ?? null));
-        $marks = array_values(array_filter($this->store->listMarks($this->id()), fn($m) => isset($wanted[$m['id']])));
+        $marks = array_values(array_filter([...$this->store->listMarks($this->id()), ...$this->store->listSharedMarks($this->id())], fn($m) => isset($wanted[$m['id']])));
         if (!$marks) throw new HttpError(400, 'There are no marks to export.');
         $title = text($b['title'] ?? null, 200, 'Title') ?: 'OpenMarks';
-        $names = array_column(array_filter($this->store->listCollections($this->id()), fn($c) => !$c['isDefault']), 'name', 'id');
+        $names = array_column(array_filter([...$this->store->listCollections($this->id()), ...$this->store->listSharedCollections($this->id())], fn($c) => !$c['isDefault']), 'name', 'id');
         $collections = fn(array $m) => array_values(array_filter(array_map(fn($id) => $names[$id] ?? null, $m['collectionIds']), fn($n) => $n !== null));
         if ($format === 'gpx') $this->send('application/gpx+xml', Exchange::gpx($title, $marks), 'no-store');
         elseif ($format === 'kml') $this->send('application/vnd.google-earth.kml+xml', Exchange::kml($title, $marks, $collections), 'no-store');
@@ -682,7 +743,12 @@ final class App
     }
     private function sync(): null
     {
-        $body = json(['library' => $this->store->library(), 'marks' => $this->store->listMarks($this->id()), 'collections' => $this->store->listCollections($this->id()), 'layers' => $this->layers()->info()]);
+        return $this->sendIfChanged(['library' => $this->store->library(), 'marks' => $this->store->listMarks($this->id()), 'collections' => $this->store->listCollections($this->id()), 'layers' => $this->layers()->info()]);
+    }
+    /** Saves sending a phone what it already has. */
+    private function sendIfChanged(array $value): null
+    {
+        $body = json($value);
         $tag = base64url(hash('sha256', $body, true));
         header("etag: \"$tag\"");
         header('cache-control: no-cache');

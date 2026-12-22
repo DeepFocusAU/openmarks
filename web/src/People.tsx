@@ -1,10 +1,10 @@
 import { useEffect, useState } from "react";
 import type { PendingInvite, Person } from "../../shared/types.ts";
 import { api } from "./api.ts";
+import { isLocal } from "./Share.tsx";
 import { Icon, Problem } from "./ui.tsx";
 
 const day = (t: number) => new Date(t).toLocaleDateString("en-AU", { day: "numeric", month: "short" });
-const LOCAL = /^(localhost|127\.|192\.168\.|10\.|172\.(1[6-9]|2\d|3[01])\.)/.test(location.hostname);
 
 /** For the admin: who can use this copy of OpenMarks, and links that let more people in. */
 export function People() {
@@ -28,7 +28,7 @@ export function People() {
   return (
     <section className="form people" aria-label="People">
       <h3>People</h3>
-      <small>Only people you invite can use OpenMarks. They keep their own marks and can't see yours.</small>
+      <small>Only people you invite can use OpenMarks. They keep their own marks and only see yours if you share them.</small>
       {(others.length > 0 || (all?.invites.length ?? 0) > 0) && (
         <ul>
           {others.map((p) => (
@@ -55,7 +55,7 @@ export function People() {
       </form>
       {link && (
         <div className="form">
-          <label className="field"><span>Invite link</span><input readOnly value={link} onFocus={(e) => e.target.select()} /><small>Works once, for 7 days. It isn't shown again, so copy it now.{LOCAL && " It only opens where this address does, so it won't work for people elsewhere until OpenMarks is online."}</small></label>
+          <label className="field"><span>Invite link</span><input readOnly value={link} onFocus={(e) => e.target.select()} /><small>Works once, for 7 days. It isn't shown again, so copy it now.{isLocal(location.hostname) && " It only opens where this address does, so it won't work for people elsewhere until OpenMarks is online."}</small></label>
           <button type="button" className="btn primary" onClick={() => navigator.clipboard?.writeText(link).then(() => setCopied(true), () => {})}>{copied ? "Copied" : "Copy link"}</button>
         </div>
       )}

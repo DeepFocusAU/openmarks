@@ -1,9 +1,10 @@
-import type { FastifyInstance, FastifyRequest } from "fastify";
+import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash } from "node:crypto";
 import type { LayerStatus, MarkInput, SyncState } from "../shared/types.ts";
 import { hashToken, newToken } from "./auth.ts";
 import { HttpError, type Store } from "./db.ts";
 import type { Layers, TileBox } from "./layers.ts";
+import { checkDocument, DOCUMENT_BYTES } from "./documents.ts";
 import { preparePhoto } from "./photos.ts";
 
 /** Everything the phone app needs beyond the website's own routes: lasting sign-in, safe retries, and chart downloads. */
@@ -41,6 +42,14 @@ interface Helpers {
   param: (req: FastifyRequest) => number;
 }
 
+/** Saves sending a phone what it already has. */
+export function sendIfChanged(req: FastifyRequest, reply: FastifyReply, value: unknown) {
+  const body = JSON.stringify(value), tag = `"${createHash("sha256").update(body).digest("base64url")}"`;
+  reply.header("etag", tag).header("cache-control", "no-cache");
+  if (req.headers["if-none-match"] === tag) return reply.code(304).send();
+  return reply.type("application/json").send(body);
+}
+
 export function addSyncRoutes(app: FastifyInstance, h: Helpers) {
   const { store, layers, devices } = h;
   const { db } = store;
@@ -60,11 +69,7 @@ export function addSyncRoutes(app: FastifyInstance, h: Helpers) {
       library: (db.prepare("SELECT value FROM facts WHERE name = 'library'").get() as { value: string }).value,
       marks: store.listMarks(req.user.id), collections: store.listCollections(req.user.id), layers: h.status().layers,
     };
-    const body = JSON.stringify(state);
-    const tag = `"${createHash("sha256").update(body).digest("base64url")}"`;
-    reply.header("etag", tag).header("cache-control", "no-cache");
-    if (req.headers["if-none-match"] === tag) return reply.code(304).send();
-    return reply.type("application/json").send(body);
+    return sendIfChanged(req, reply, state);
   });
 
   /**
@@ -123,6 +128,16 @@ export function addSyncRoutes(app: FastifyInstance, h: Helpers) {
     if (mark.photoIds.length >= 50) throw new HttpError(400, "A mark can have up to 50 photos.");
     const photo = await preparePhoto(req.body);
     return { id: once(req, key, () => store.addPhoto(store.getMark(user, mark.id).id, photo)) };
+  });
+
+  app.post("/api/sync/marks/:id/documents", { bodyLimit: DOCUMENT_BYTES }, async (req) => {
+    const user = req.user.id, { key, name } = req.query as { key?: string; name?: string };
+    const mark = store.getMark(user, h.param(req)), k = h.required(key, 100, "Key");
+    // Checked first, but only counted against the limit if it isn't one that's already here.
+    const id = once(req, k, () => store.addDocument(mark.id, checkDocument(name, req.body, mark.documents.length)).id);
+    const found = store.getMark(user, mark.id).documents.find((d) => d.id === id);
+    if (!found) throw new HttpError(404, "That document was deleted.");
+    return found;
   });
 
   const box = (req: FastifyRequest): TileBox => {
