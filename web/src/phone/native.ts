@@ -1,0 +1,41 @@
+/** The other side of this is Bridge.kt. */
+declare global {
+  interface Window {
+    OpenMarksNative?: { call(id: number, method: string, args: string): void };
+    openmarksReply?: (id: number, error: string | null, value: unknown) => void;
+    openmarksEvent?: (name: string, value: unknown) => void;
+    /** Answers the phone's Back button: true if it closed something here. */
+    openmarksBack?: () => boolean;
+  }
+}
+
+const waiting = new Map<number, { ok: (v: never) => void; fail: (e: Error) => void }>();
+let count = 0;
+window.openmarksReply = (id, error, value) => {
+  const w = waiting.get(id);
+  waiting.delete(id);
+  if (error !== null) w?.fail(new Error(error));
+  else w?.ok(value as never);
+};
+const listeners = new Map<string, (value: never) => void>();
+window.openmarksEvent = (name, value) => listeners.get(name)?.(value as never);
+export const onNative = <T>(name: string, fn: (value: T) => void) => void listeners.set(name, fn as (v: never) => void);
+
+export const native = <T = null>(method: string, args: object = {}) =>
+  new Promise<T>((ok, fail) => {
+    const id = ++count;
+    waiting.set(id, { ok, fail });
+    window.OpenMarksNative!.call(id, method, JSON.stringify(args));
+  });
+
+/** Hands a file to the app in pieces, because the bridge only carries text. Returns the name it's kept under. */
+export async function handOver(file: Blob, name: string): Promise<string> {
+  const step = 3 << 18;
+  for (let at = 0; at === 0 || at < file.size; at += step) {
+    const bytes = new Uint8Array(await file.slice(at, at + step).arrayBuffer());
+    let text = "";
+    for (let i = 0; i < bytes.length; i += 8192) text += String.fromCharCode(...bytes.subarray(i, i + 8192));
+    await native("file.write", { name, first: at === 0, data: btoa(text) });
+  }
+  return name;
+}

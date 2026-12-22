@@ -1,7 +1,7 @@
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
-import { MARK_TYPES, type Mark, type MarkInput, type MarkType } from "../shared/types.ts";
-import { HttpError } from "./db.ts";
+import { MARK_TYPES, type Mark, type MarkInput, type MarkType } from "./types.ts";
+import { HttpError } from "./errors.ts";
 
 const NS = "https://openmarks.app/ns/1";
 // XML 1.0 forbids most control characters even when escaped.

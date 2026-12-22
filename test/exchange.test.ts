@@ -1,7 +1,7 @@
 import { zipSync, strToU8 } from "fflate";
 import sharp from "sharp";
 import { describe, expect, test } from "vitest";
-import { parseImport, toGpx, toKml, toKmz } from "../server/exchange.ts";
+import { parseImport, toGpx, toKml, toKmz } from "../shared/exchange.ts";
 import type { Mark } from "../shared/types.ts";
 
 const mark: Mark = {

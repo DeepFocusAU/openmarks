@@ -10,6 +10,7 @@ const ICONS = {
   fit: "M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5", zoomIn: "M12 6v12M6 12h12", zoomOut: "M6 12h12", user: "M12 4a4 4 0 1 0 0 8 4 4 0 0 0 0-8ZM4 21c0-4 3.500-6 8-6s8 2 8 6",
   panel: "M4 5h16v14H4zM10 5v14", undo: "M9 6 4 11l5 5M4 11h10a6 6 0 0 1 0 12", trash: "M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13", edit: "M4 20l1-4L16 5l3 3L8 19l-4 1Z",
   download: "M12 4v11M7 11l5 5 5-5M5 20h14", upload: "M12 16V5M7 9l5-5 5 5M5 20h14", check: "M5 12.500 10 17 19 7",
+  phone: "M7 3h10v18H7zM11 18h2",
   cube: "M12 3 4 7.500v9L12 21l8-4.500v-9L12 3ZM4 7.500l8 4.500 8-4.500M12 12v9",
 } as const;
 export type IconName = keyof typeof ICONS;

@@ -323,6 +323,11 @@ export class Chart {
     const offset: [number, number] = [(padding.left - padding.right) / 2, (padding.top - padding.bottom) / 2];
     this.map.flyTo({ center: p, zoom: Math.max(this.map.getZoom(), zoom), offset, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900 });
   }
+  /** What the map shows now. */
+  get bounds(): [number, number, number, number] {
+    const b = this.map.getBounds();
+    return [Math.max(-180, b.getWest()), Math.max(-85, b.getSouth()), Math.min(180, b.getEast()), Math.min(85, b.getNorth())];
+  }
   fitBounds([w, s, e, n]: [number, number, number, number], padding: Padding) {
     this.fit([{ lng: w, lat: s }, { lng: e, lat: n }], padding, 16);
   }

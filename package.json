@@ -10,6 +10,7 @@
     "dev:server": "node --watch server/main.ts",
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
+    "build:phone": "tsc --noEmit && vite build --mode phone",
     "start": "node server/main.ts",
     "user": "node server/cli.ts",
     "backup": "node server/backup.ts",

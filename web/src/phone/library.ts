@@ -123,6 +123,9 @@ export class Library {
   }
   private remote = (id: number): number | null => (id > 0 ? id : this.s.ids[id]?.[1] ?? null);
 
+  /** Null for something the website doesn't have yet. */
+  websiteId = (id: number) => this.remote(id);
+
   private current() {
     if (this.view) return this.view;
     const marks = new Map(this.s.marks.map((m) => [m.id, m]));

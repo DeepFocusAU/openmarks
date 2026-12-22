@@ -1,5 +1,7 @@
 import type { Collection, DepthSample, Device, ExportFormat, ImportResult, LayerStatus, Mark, MarkInput, MarkType, Place } from "../../shared/types.ts";
 
+import { phoneApi } from "./phone/api.ts";
+
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string) {
@@ -53,9 +55,21 @@ export interface LayerOptions {
   positiveDepths: boolean;
 }
 
-export const api = {
+export const importQuery = (o: ImportOptions) => {
+  const q = new URLSearchParams({ type: o.type, origin: o.origin, confirmed: o.confirmed ? "1" : "0" });
+  if (o.collection) q.set("collection", String(o.collection));
+  if (o.newCollection) q.set("newCollection", o.newCollection);
+  return q;
+};
+export const fileName = (title: string, format: ExportFormat) => `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "OpenMarks"}.${format}`;
+
+export type Api = typeof webApi;
+const webApi = {
+  /** Calls back when the marks or layers change by themselves, which only happens on a phone. */
+  watch: (_changed: () => void): (() => void) => () => {},
   me: () => json<{ username: string }>("GET", "/api/me"),
-  login: (username: string, password: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
+  /** The address is only asked for on a phone. */
+  login: (username: string, password: string, _server?: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
   places: (q: string, near: [number, number] | null, signal: AbortSignal) =>
     json<Place[]>("GET", `/api/places?${new URLSearchParams({ q, ...(near && { lng: String(near[0]), lat: String(near[1]) }) })}`, undefined, signal),
   loginOptions: () => json<{ google: boolean }>("GET", "/api/login-options"),
@@ -78,12 +92,7 @@ export const api = {
   deleteCollection: (id: number) => json("DELETE", `/api/collections/${id}`),
   addPhoto: (markId: number, file: Blob) => json<{ id: number }>("POST", `/api/marks/${markId}/photos`, file),
   deletePhoto: (id: number) => json("DELETE", `/api/photos/${id}`),
-  import: (file: Blob, o: ImportOptions) => {
-    const q = new URLSearchParams({ type: o.type, origin: o.origin, confirmed: o.confirmed ? "1" : "0" });
-    if (o.collection) q.set("collection", String(o.collection));
-    if (o.newCollection) q.set("newCollection", o.newCollection);
-    return json<ImportResult>("POST", `/api/import?${q}`, file);
-  },
+  import: (file: Blob, o: ImportOptions) => json<ImportResult>("POST", `/api/import?${importQuery(o)}`, file),
   layers: () => json<LayerStatus>("GET", "/api/layers"),
   removeLayer: (id: string) => json<LayerStatus>("DELETE", `/api/layers/${id}`),
   /** Uses XMLHttpRequest because fetch can't report how much of a large upload has been sent. */
@@ -110,8 +119,10 @@ export const api = {
     const blob = await (await send("POST", "/api/export", { format, title, markIds })).blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
-    a.download = `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "OpenMarks"}.${format}`;
+    a.download = fileName(title, format);
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   },
 };
+
+export const api: Api = PHONE ? phoneApi : webApi;

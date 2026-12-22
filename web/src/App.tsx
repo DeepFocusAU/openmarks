@@ -12,6 +12,7 @@ import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
+import { PhoneDialog, SyncButton } from "./phone/Phone.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
 import { FormatToggle, GoogleLogo, Icon, Problem } from "./ui.tsx";
 
@@ -44,6 +45,7 @@ export function App() {
 }
 
 function SignIn({ onDone }: { onDone: (username: string) => void }) {
+  const [server, setServer] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | null>(returned && OUTCOMES[returned]);
@@ -57,7 +59,7 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
         setBusy(true);
         setProblem(null);
         try {
-          const done = await api.login(username, password);
+          const done = await api.login(username, password, server);
           // Someone who came to connect Google is taken straight to where they can. Other news is old by now.
           if (returned !== "unconnected") returned = null;
           onDone(done.username);
@@ -67,10 +69,11 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
         }
       }}>
         <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
-        <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus /></label>
+        {PHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="marks.example.com" required /><small>If OpenMarks runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as 192.168.1.20:8080. You only sign in once.</small></label>}
+        <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus={!PHONE} /></label>
         <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         <Problem text={problem} />
-        <button className="btn primary" disabled={busy}>{busy ? "Signing in…" : "Sign in"}</button>
+        <button className="btn primary" disabled={busy}>{!busy ? "Sign in" : PHONE ? "Copying your marks…" : "Signing in…"}</button>
         {google && <button type="button" className="btn google" disabled={busy} onClick={() => api.googleSignIn().catch((e: Error) => setProblem(e.message))}><GoogleLogo />Sign in with Google</button>}
       </form>
     </main>
@@ -79,7 +82,7 @@ function SignIn({ onDone }: { onDone: (username: string) => void }) {
 
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
 type Popup = { at: LngLat; depth: DepthSample | null };
-type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | null;
+type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | { name: "phone" } | null;
 type Sheet = "low" | "half" | "full";
 
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
@@ -154,6 +157,11 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
       made?.map.remove();
     };
   }, [refresh]);
+
+  useEffect(() => api.watch(() => {
+    void refresh();
+    void api.layers().then(setStatus);
+  }), [refresh]);
 
   const shown = useMemo(() => applyFilter(marks, filter), [marks, filter]);
   const openMark = view.name === "mark" || view.name === "form" ? marks.find((m) => m.id === view.id) ?? null : null;
@@ -250,6 +258,20 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
     setMeasure(measure ? null : []);
   };
 
+  // The phone's Back button closes whatever is on top, one thing at a time.
+  if (PHONE) window.openmarksBack = () => {
+    const dialog = [...document.querySelectorAll("dialog[open]")].at(-1) as HTMLDialogElement | undefined;
+    if (dialog) dialog.close();
+    else if (layersOpen) setLayersOpen(false);
+    else if (popup) setPopup(null);
+    else if (measure) setMeasure(null);
+    else if (view.name === "form" && view.id !== null) setView({ name: "mark", id: view.id });
+    else if (view.name !== "marks") setView({ name: "marks" });
+    else if (sheet !== "low" && isPhone()) setSheet("low");
+    else return false;
+    return true;
+  };
+
   return (
     <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
       <main className="chart" aria-label="Chart">
@@ -302,7 +324,8 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
               <button type="button" aria-current={view.name === "marks" ? "page" : undefined} onClick={() => list("marks")}>Marks</button>
               <button type="button" aria-current={view.name === "collections" ? "page" : undefined} onClick={() => list("collections")}>Collections</button>
             </nav>
-            <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>
+            {PHONE ? <SyncButton onOpen={() => setOpen({ name: "phone" })} />
+              : <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>}
           </header>
         )}
         {view.name === "marks" && (
@@ -336,6 +359,7 @@ function Workspace({ username, onSignedOut }: { username: string; onSignedOut: (
       {open?.name === "import" && <ImportDialog collections={collections} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
       {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
       {open?.name === "goto" && <GoToDialog marks={marks} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? chart.map.getCenter().toArray() : null} onMark={(m) => show(m)} onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
+      {PHONE && open?.name === "phone" && <PhoneDialog status={status} view={() => chart?.bounds ?? null} onShow={(b) => { if (isPhone()) setSheet("low"); chart?.fitBounds(b, padding()); }} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
       {open?.name === "account" && <AccountDialog username={username} note={open.note} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
     </div>
   );

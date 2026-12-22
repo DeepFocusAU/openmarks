@@ -87,7 +87,7 @@ export function ChartPanel({ settings: s, change, status, view3d, onAdd, onRemov
       )}
       <fieldset>
         <p className="card-label">Depth surveys and images</p>
-        {!status.layers.length && <p className="hint">None loaded yet. Add a GeoTIFF to see depths.</p>}
+        {!status.layers.length && <p className="hint">{PHONE ? "None loaded yet. Add a GeoTIFF on the website to see depths." : "None loaded yet. Add a GeoTIFF to see depths."}</p>}
         <ul className="sources">
           {status.layers.map((l) => (
             <Source key={l.id} layer={l} opacity={s.images[l.id] ?? 100} onOpacity={(v) => change({ images: { ...s.images, [l.id]: v } })} onRemove={() => onRemove(l.id)} onZoomTo={() => onZoomTo(l)} />
@@ -100,7 +100,7 @@ export function ChartPanel({ settings: s, change, status, view3d, onAdd, onRemov
             </li>
           ))}
         </ul>
-        <button type="button" className="btn" onClick={onAdd}><Icon name="plus" />Add GeoTIFF</button>
+        {!PHONE && <button type="button" className="btn" onClick={onAdd}><Icon name="plus" />Add GeoTIFF</button>}
       </fieldset>
       <fieldset>
         <Toggle label="Mark names" checked={s.labels} onChange={(labels) => change({ labels })} />
@@ -122,7 +122,7 @@ function Source({ layer: l, opacity, onOpacity, onRemove, onZoomTo }: { layer: C
         <button type="button" className="name" title="Show on the chart" onClick={onZoomTo}>{l.name}<small>{l.kind === "image" ? "Image" : "Depth"}</small></button>
         <button type="button" className="icon-btn" aria-label={`Remove ${l.name}`} onClick={() => setAsking(!asking)}><Icon name="trash" /></button>
       </div>
-      {asking && <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Keep it</button><button type="button" className="btn danger" onClick={onRemove}>Remove layer</button></div>}
+      {asking && <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Keep it</button><button type="button" className="btn danger" onClick={onRemove}>{PHONE ? "Remove from website and phone" : "Remove layer"}</button></div>}
       {l.kind === "image" && <Slider label="Opacity" value={opacity} min={0} max={100} step={5} text={opacity ? `${opacity}%` : "Hidden"} onChange={onOpacity} />}
     </li>
   );

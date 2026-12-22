@@ -40,7 +40,7 @@ async function phone(token?: string) {
       if (!net.online) return { status: 0, body: "" };
       const r = await app.inject({
         method: method as Method, url: path,
-        headers: { ...headers, authorization: `Bearer ${t}`, ...(send.etag && { "if-none-match": send.etag }), ...(send.file && { "content-type": "application/octet-stream" }) },
+        headers: { ...headers, "x-openmarks-device": t, ...(send.etag && { "if-none-match": send.etag }), ...(send.file && { "content-type": "application/octet-stream" }) },
         payload: send.file ? jpg : (send.json as object | undefined),
       });
       return net.lose() ? { status: 0, body: "" } : { status: r.statusCode, body: r.body, etag: r.headers.etag as string | undefined };
@@ -69,21 +69,21 @@ const bare = ({ name, type, lat, lng, description, origin, confirmed, createdAt 
 describe("staying signed in", () => {
   test("a device token lasts, but can't change who gets in", async () => {
     const { token } = await deviceLogin();
-    const call = (method: Method, url: string, payload?: object) => app.inject({ method, url, payload, headers: { ...headers, authorization: `Bearer ${token}` } });
+    const call = (method: Method, url: string, payload?: object) => app.inject({ method, url, payload, headers: { ...headers, "x-openmarks-device": token } });
     store.db.prepare("UPDATE devices SET created_at = '2001-01-01T00:00:00.000Z', seen_at = '2001-01-01T00:00:00.000Z'").run();
     expect((await call("GET", "/api/me")).json()).toEqual({ username: "damo" });
     expect(JSON.stringify(store.db.prepare("SELECT * FROM devices").all())).not.toContain(token);
     for (const [method, url] of [["POST", "/api/password"], ["GET", "/api/google"], ["POST", "/api/google/connect"], ["DELETE", "/api/google"], ["GET", "/api/devices"], ["DELETE", "/api/devices/1"], ["POST", "/%61pi/password"]] as const)
       expect((await call(method, url, {})).statusCode).toBe(403);
     expect((await app.inject({ url: "/api/sync" })).statusCode).toBe(401);
-    expect((await app.inject({ url: "/api/sync", headers: { authorization: "Bearer nonsense" } })).statusCode).toBe(401);
+    expect((await app.inject({ url: "/api/sync", headers: { "x-openmarks-device": "nonsense" } })).statusCode).toBe(401);
     store.setPassword(1, hash);
     expect((await call("GET", "/api/me")).statusCode).toBe(401);
   });
   test("signing out removes only this device", async () => {
     const [a, b] = [(await deviceLogin()).token, (await deviceLogin()).token];
-    await app.inject({ method: "DELETE", url: "/api/sync/device", headers: { ...headers, authorization: `Bearer ${a}` } });
-    const status = async (t: string) => (await app.inject({ url: "/api/me", headers: { authorization: `Bearer ${t}` } })).statusCode;
+    await app.inject({ method: "DELETE", url: "/api/sync/device", headers: { ...headers, "x-openmarks-device": a } });
+    const status = async (t: string) => (await app.inject({ url: "/api/me", headers: { "x-openmarks-device": t } })).statusCode;
     expect([await status(a), await status(b)]).toEqual([401, 200]);
   });
   test("being signed out keeps the marks and the changes waiting", async () => {

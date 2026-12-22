@@ -243,6 +243,24 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
 .sign-in form { width: min(360px, 100%); background: var(--surface); padding: 28px 26px 26px; border-radius: 16px; box-shadow: var(--shadow); }
 .sign-in h1 { display: flex; align-items: center; gap: 12px; font-size: 28px; font-weight: 600; }
 
+/* Only in the Android app */
+.phone, .phone .form { display: grid; gap: 12px; }
+.phone { gap: 22px; }
+.phone h3 { margin: 0; font-size: 17px; font-weight: 600; }
+.spread { justify-content: space-between; }
+.sync-state strong, .sync-state small, .block { display: block; }
+.sync-state strong { font-weight: 600; }
+.sync-state.bad strong { color: var(--danger); }
+.sync-state.ok strong { color: var(--ok); }
+.icon-btn.sync { position: relative; }
+.icon-btn.sync i { position: absolute; right: 1px; top: 1px; min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; background: var(--deep); color: #fff; font: 600 12px/18px Barlow, sans-serif; text-align: center; }
+.icon-btn.sync i:empty { min-width: 0; width: 10px; height: 10px; padding: 0; right: 6px; top: 6px; background: var(--field); }
+.icon-btn.sync.ok i:empty { background: var(--ok); }
+.icon-btn.sync.bad i { background: var(--danger); }
+.notice-row { padding: 10px 12px; border-radius: 8px; background: var(--sunk); }
+.boxed { padding: 14px; border-radius: 10px; background: var(--sunk); }
+.address { overflow-wrap: anywhere; font-weight: 500; }
+
 @media (max-width: 1240px) { .scale { display: none; } }
 @media (max-width: 1100px) {
   .app { grid-template-columns: 330px minmax(0, 1fr); }

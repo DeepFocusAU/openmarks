@@ -12,7 +12,7 @@ import { findPlaces } from "../shared/places.ts";
 import { places } from "./places.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
-import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "./exchange.ts";
+import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "../shared/exchange.ts";
 import { addSyncRoutes, deviceStore } from "./sync.ts";
 import { preparePhoto } from "./photos.ts";
 import { projection } from "./raster.ts";
@@ -105,9 +105,10 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     // A cross-site form can't add a header, which with the strict cookie rules out forged requests.
     if (req.method !== "GET" && req.headers["x-openmarks"] !== "1") throw new HttpError(403, "That request was blocked.");
     if (OPEN.has(path)) return;
-    const bearer = /^Bearer (\S+)$/.exec(req.headers.authorization ?? "")?.[1];
-    if (bearer) {
-      const found = devices.find(bearer);
+    // Its own header, because some web hosts remove the standard Authorization one on the way in.
+    const phone = req.headers["x-openmarks-device"];
+    if (typeof phone === "string") {
+      const found = devices.find(phone);
       if (!found) throw new HttpError(401, "Sign in to continue.");
       if (NOT_FOR_DEVICES.test(path)) throw new HttpError(403, "Do this on the OpenMarks website.");
       req.user = { id: found.id, username: found.username };

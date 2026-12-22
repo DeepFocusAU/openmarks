@@ -8,3 +8,9 @@ __pycache__/
 .pytest_cache/
 *.db
 *.mbtiles
+android/web/
+.gradle/
+build/
+local.properties
+*.jks
+*.apk
