@@ -95,6 +95,17 @@ CREATE TABLE IF NOT EXISTS invites (
   id INTEGER PRIMARY KEY, token_hash TEXT NOT NULL UNIQUE, note TEXT NOT NULL, created_at INTEGER NOT NULL, expires_at INTEGER NOT NULL,
   used_by INTEGER REFERENCES users(id) ON DELETE SET NULL
 );
+CREATE TABLE IF NOT EXISTS shares (
+  id INTEGER PRIMARY KEY, owner_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  mark_id INTEGER REFERENCES marks(id) ON DELETE CASCADE, collection_id INTEGER REFERENCES collections(id) ON DELETE CASCADE,
+  -- Null shares it with everyone, including people who join later.
+  user_id INTEGER REFERENCES users(id) ON DELETE CASCADE,
+  access TEXT NOT NULL DEFAULT 'view', created_at TEXT NOT NULL, CHECK ((mark_id IS NULL) != (collection_id IS NULL))
+);
+CREATE UNIQUE INDEX IF NOT EXISTS shares_mark ON shares(mark_id, coalesce(user_id, 0)) WHERE mark_id IS NOT NULL;
+CREATE UNIQUE INDEX IF NOT EXISTS shares_collection ON shares(collection_id, coalesce(user_id, 0)) WHERE collection_id IS NOT NULL;
+-- Links that show one mark to anyone, without a login. Kept readable so that the owner can copy the link again.
+CREATE TABLE IF NOT EXISTS public_links (mark_id INTEGER PRIMARY KEY REFERENCES marks(id) ON DELETE CASCADE, token TEXT NOT NULL UNIQUE, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS last_ids (kind TEXT PRIMARY KEY, id INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 SQL;
@@ -103,7 +114,7 @@ SQL;
     public function __construct(string $path)
     {
         $this->db = connect($path);
-        if (!one($this->db, "SELECT 1 FROM sqlite_master WHERE name = 'facts'") || !one($this->db, "SELECT 1 FROM facts WHERE name = 'library'") || !$this->hasColumn('admin') || !$this->hasTable('documents')) $this->prepare();
+        if (!one($this->db, "SELECT 1 FROM sqlite_master WHERE name = 'facts'") || !one($this->db, "SELECT 1 FROM facts WHERE name = 'library'") || !$this->hasColumn('admin') || !$this->hasTable('documents') || !$this->hasTable('public_links')) $this->prepare();
     }
     private function hasColumn(string $name): bool
     {
@@ -252,12 +263,31 @@ SQL;
         foreach ($ids ?: [$this->defaultCollection($user)] as $id) run($this->db, 'INSERT INTO mark_collections VALUES (?, ?)', [$mark, $id]);
     }
 
-    private function marks(int $user, ?int $id = null): array
+    /** What other people have shared with someone. Turning off a person's access also hides what they shared. */
+    private static function sharedCollections(int $user): string
     {
-        $only = $id === null ? '' : ' AND m.id = ' . $id;
-        $group = function (string $sql) use ($user, $only) {
+        return self::shared('collection_id', $user);
+    }
+    private static function sharedMarks(int $user): string
+    {
+        return self::shared('mark_id', $user) . ' UNION SELECT mark_id FROM mark_collections WHERE collection_id IN (' . self::sharedCollections($user) . ')';
+    }
+    private static function shared(string $column, int $user): string
+    {
+        return "SELECT s.$column FROM shares s JOIN users o ON o.id = s.owner_id AND o.active = 1 WHERE s.owner_id != $user AND (s.user_id IS NULL OR s.user_id = $user) AND s.$column IS NOT NULL";
+    }
+    /** For the pictures and documents of a mark m, which anyone who can see the mark can open. */
+    private static function canSee(int $user): string
+    {
+        return "(m.user_id = $user OR m.id IN (" . self::sharedMarks($user) . '))';
+    }
+
+    /** `$which` is a condition on the mark m. */
+    private function marks(string $which): array
+    {
+        $group = function (string $sql) use ($which) {
             $out = [];
-            foreach (all($this->db, "$sql WHERE m.user_id = ?$only ORDER BY 2", [$user]) as $r) {
+            foreach (all($this->db, "$sql WHERE $which ORDER BY 2") as $r) {
                 $mark = array_shift($r);
                 $out[$mark][] = count($r) === 1 ? reset($r) : $r;
             }
@@ -270,15 +300,28 @@ SQL;
             'id' => $r['id'], 'name' => $r['name'], 'type' => $r['type'], 'lat' => (float) $r['lat'], 'lng' => (float) $r['lng'], 'description' => $r['description'],
             'origin' => $r['origin'], 'confirmed' => (bool) $r['confirmed'], 'createdAt' => $r['created_at'], 'updatedAt' => $r['updated_at'],
             'collectionIds' => $cols[$r['id']] ?? [], 'photoIds' => $pics[$r['id']] ?? [], 'documents' => $docs[$r['id']] ?? [],
-        ], all($this->db, "SELECT m.* FROM marks m WHERE m.user_id = ?$only ORDER BY m.name COLLATE NOCASE", [$user]));
+        ], all($this->db, "SELECT m.* FROM marks m WHERE $which ORDER BY m.name COLLATE NOCASE"));
     }
     public function listMarks(int $user): array
     {
-        return $this->marks($user);
+        return $this->marks("m.user_id = $user");
+    }
+    /** Only names the collections that are shared too, so that private ones stay private. */
+    public function listSharedMarks(int $user): array
+    {
+        $seen = array_column(all($this->db, self::sharedCollections($user)), 'collection_id');
+        $which = 'm.id IN (' . self::sharedMarks($user) . ')';
+        $owners = array_column(all($this->db, "SELECT m.id, u.username FROM marks m JOIN users u ON u.id = m.user_id WHERE $which"), 'username', 'id');
+        return array_map(fn($m) => [...$m, 'collectionIds' => array_values(array_intersect($m['collectionIds'], $seen)), 'owner' => $owners[$m['id']] ?? ''], $this->marks($which));
+    }
+    public function listSharedCollections(int $user): array
+    {
+        return array_map(fn($c) => [...$c, 'isDefault' => false], all($this->db,
+            'SELECT c.id, c.name, c.description, u.username AS owner FROM collections c JOIN users u ON u.id = c.user_id WHERE c.id IN (' . self::sharedCollections($user) . ') ORDER BY c.name'));
     }
     public function getMark(int $user, int $id): array
     {
-        return $this->marks($user, $id)[0] ?? throw new HttpError(404, 'That mark no longer exists.');
+        return $this->marks("m.user_id = $user AND m.id = $id")[0] ?? throw new HttpError(404, 'That mark no longer exists.');
     }
     public function createMark(int $user, array $m, ?string $createdAt = null, ?string $updatedAt = null): int
     {
@@ -317,12 +360,12 @@ SQL;
     public function getPhoto(int $user, int $id, string $part = 'image'): array
     {
         $part = $part === 'thumb' ? 'thumb' : 'image';
-        return one($this->db, "SELECT p.mime, p.$part AS data FROM photos p JOIN marks m ON m.id = p.mark_id WHERE p.id = ? AND m.user_id = ?", [$id, $user])
+        return one($this->db, "SELECT p.mime, p.$part AS data FROM photos p JOIN marks m ON m.id = p.mark_id WHERE p.id = ? AND " . self::canSee($user), [$id])
             ?? throw new HttpError(404, 'That photo no longer exists.');
     }
     public function photoMime(int $user, int $id): string
     {
-        return one($this->db, 'SELECT p.mime FROM photos p JOIN marks m ON m.id = p.mark_id WHERE p.id = ? AND m.user_id = ?', [$id, $user])['mime'] ?? throw new HttpError(404, 'That photo no longer exists.');
+        return one($this->db, 'SELECT p.mime FROM photos p JOIN marks m ON m.id = p.mark_id WHERE p.id = ? AND ' . self::canSee($user), [$id])['mime'] ?? throw new HttpError(404, 'That photo no longer exists.');
     }
     private function deleteOwned(string $table, string $label, int $user, int $id): void
     {
@@ -343,7 +386,7 @@ SQL;
     }
     public function getDocument(int $user, int $id): array
     {
-        return one($this->db, 'SELECT d.name, d.mime, d.data FROM documents d JOIN marks m ON m.id = d.mark_id WHERE d.id = ? AND m.user_id = ?', [$id, $user])
+        return one($this->db, 'SELECT d.name, d.mime, d.data FROM documents d JOIN marks m ON m.id = d.mark_id WHERE d.id = ? AND ' . self::canSee($user), [$id])
             ?? throw new HttpError(404, 'That document no longer exists.');
     }
     public function deleteDocument(int $user, int $id): void
