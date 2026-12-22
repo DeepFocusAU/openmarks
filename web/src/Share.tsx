@@ -26,13 +26,22 @@ export function markSharedWith(mark: Mark, collections: Collection[], sharing: S
   })];
 }
 
+/** The box is selected first, which the older way of copying needs. Browsers only offer the newer one on https. */
+const copy = async (link: string) => {
+  try {
+    await navigator.clipboard.writeText(link);
+    return true;
+  } catch {
+    return document.execCommand("copy");
+  }
+};
 function LinkBox({ label, link }: { label: string; link: string }) {
   const [copied, setCopied] = useState(false);
   const box = useRef<HTMLInputElement>(null);
   return (
     <div className="row">
       <input ref={box} readOnly aria-label={label} value={link} onFocus={(e) => e.target.select()} />
-      <button type="button" className="btn" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => { box.current!.select(); navigator.clipboard?.writeText(link).then(() => setCopied(true), () => {}); }}>{copied ? "Copied" : "Copy"}</button>
+      <button type="button" className="btn" aria-label={`Copy ${label.toLowerCase()}`} onClick={() => { box.current!.select(); copy(link).then(setCopied, () => {}); }}>{copied ? "Copied" : "Copy"}</button>
     </div>
   );
 }
@@ -55,7 +64,7 @@ export function ShareDialog({ target, name, canShare, through, sharing, onClose,
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const link = api.link(hashOf(target)), open = target.kind === "mark" && sharing.links.find((l) => l.mark === target.id);
-  const near = isLocal(new URL(link).hostname) ? " It only opens where this address does." : "";
+  const near = link && isLocal(new URL(link).hostname) ? " It only opens where this address does." : "";
   const attempt = async (fn: () => Promise<unknown>, done?: () => void) => {
     setBusy(true);
     setProblem(null);
@@ -75,8 +84,9 @@ export function ShareDialog({ target, name, canShare, through, sharing, onClose,
         void attempt(() => api.setShare(target.kind, target.id, { everyone, users: everyone ? [] : [...users] }), onClose);
       }}>
         <div className="field"><span>{canShare ? "Link for people with a login" : "Link"}</span>
-          <LinkBox label="Link" link={link} />
-          <small>Opens this {target.kind} after signing in, for people who can see it.{near}</small>
+          {link
+            ? <><LinkBox label="Link" link={link} /><small>Opens this {target.kind} after signing in, for people who can see it.{near}</small></>
+            : <small>There's no link yet, because this {target.kind} is only on this phone. Connect to your OpenMarks website first.</small>}
         </div>
         {canShare && (
           <>
@@ -94,7 +104,7 @@ export function ShareDialog({ target, name, canShare, through, sharing, onClose,
               <section className="field public-link" aria-label="Public link"><span>Public link</span>
                 {open ? (
                   <>
-                    <LinkBox key={open.token} label="Public link" link={api.link(publicHash(open.token))} />
+                    <LinkBox key={open.token} label="Public link" link={api.link(publicHash(open.token))!} />
                     <small>Anyone with this link can see this mark's position, description, photos and documents, without a login. They can't see your other marks.{near}</small>
                     <button type="button" className="btn danger-text" disabled={busy} onClick={() => attempt(() => api.setPublic(target.id, false))}>Turn off public link</button>
                   </>
