@@ -5,7 +5,7 @@ import { HttpError, type Store } from "./db.ts";
 
 /** Who may use this copy of OpenMarks. Nobody can sign up without an invite from the admin. */
 
-const INVITE_DAYS = 7;
+export const INVITE_DAYS = 7;
 const NO_INVITE = "This invite link has been used, cancelled or has expired. Ask for a new one.";
 
 export function inviteStore(store: Store) {
@@ -46,6 +46,7 @@ interface Helpers {
   text: (v: unknown, max: number, label: string) => string;
   param: (req: FastifyRequest) => number;
   signIn: (reply: FastifyReply, userId: number) => void;
+  keepInvite: (reply: FastifyReply, token: string) => void;
 }
 
 export function adminOnly(req: FastifyRequest) {
@@ -55,8 +56,10 @@ export function adminOnly(req: FastifyRequest) {
 export function addPeopleRoutes(app: FastifyInstance, h: Helpers) {
   const { store, invites } = h;
 
-  app.post("/api/invite", async (req) => {
-    if (!invites.open((req.body as { token?: unknown } | null)?.token)) throw new HttpError(404, NO_INVITE);
+  app.post("/api/invite", async (req, reply) => {
+    const token = (req.body as { token?: unknown } | null)?.token;
+    if (typeof token !== "string" || !invites.open(token)) throw new HttpError(404, NO_INVITE);
+    h.keepInvite(reply, token);
     return { ok: true };
   });
   app.post("/api/join", async (req, reply) => {

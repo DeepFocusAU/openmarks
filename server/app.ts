@@ -13,7 +13,7 @@ import { places } from "./places.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
 import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "../shared/exchange.ts";
-import { addPeopleRoutes, adminOnly, inviteStore } from "./people.ts";
+import { addPeopleRoutes, adminOnly, INVITE_DAYS, inviteStore } from "./people.ts";
 import { addShareRoutes, PUBLIC_ROUTES } from "./shares.ts";
 import { addSyncRoutes, deviceStore } from "./sync.ts";
 import { checkDocument, DOCUMENT_BYTES, documentHeaders } from "./documents.ts";
@@ -201,6 +201,9 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   const GOOGLE_COOKIE = "openmarks_google";
   // Lax, because the browser has to send it when Google hands the person back.
   const googleCookie = { path: CALLBACK, httpOnly: true, sameSite: "lax", secure: opts.secureCookies } as const;
+  // Remembers the invite someone opened, so that signing in with Google finds it from any page or tab of that browser.
+  const INVITE_COOKIE = "openmarks_invite";
+  const inviteCookie = { ...googleCookie, path: "/api/google" };
   const toGoogle = (reply: FastifyReply, g: Google, linkTo: number | null, invite: string | null = null) => {
     const { url, browser } = g.start(linkTo, invite);
     reply.setCookie(GOOGLE_COOKIE, browser, { ...googleCookie, maxAge: 600 });
@@ -208,8 +211,9 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   };
   app.get("/api/login-options", async (req) => ({ google: !!googleHere(req) }));
   app.post("/api/google/start", async (req, reply) => {
-    const invite = (req.body as { invite?: unknown } | null)?.invite;
-    return toGoogle(reply, needGoogle(req), null, typeof invite === "string" ? invite.slice(0, 200) : null);
+    const g = needGoogle(req), body = (req.body as { invite?: unknown } | null)?.invite;
+    const sent = typeof body === "string" ? body.slice(0, 200) : null, kept = req.cookies[INVITE_COOKIE];
+    return toGoogle(reply, g, null, !invites.open(sent) && kept && invites.open(kept) ? kept : sent);
   });
   // Connecting an account gives lasting access, so like changing the password it needs the current one.
   app.post("/api/google/connect", async (req, reply) => {
@@ -225,7 +229,11 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   });
   app.get(CALLBACK, async (req, reply) => {
     const q = req.query as Record<string, string | undefined>;
-    const done = (outcome?: GoogleOutcome) => reply.clearCookie(GOOGLE_COOKIE, googleCookie).redirect(outcome ? `/?google=${outcome}` : "/");
+    const done = (outcome?: GoogleOutcome) => {
+      reply.clearCookie(GOOGLE_COOKIE, googleCookie);
+      if (!outcome) reply.clearCookie(INVITE_COOKIE, inviteCookie);
+      return reply.redirect(outcome ? `/?google=${outcome}` : "/");
+    };
     if (!google) return done("failed");
     if (q.error || !q.code || !q.state) return done(q.error === "access_denied" ? "cancelled" : "failed");
     try {
@@ -265,7 +273,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     }
   });
 
-  addPeopleRoutes(app, { store, invites, required, text, param, signIn });
+  addPeopleRoutes(app, { store, invites, required, text, param, signIn, keepInvite: (reply, token) => void reply.setCookie(INVITE_COOKIE, token, { ...inviteCookie, maxAge: INVITE_DAYS * 86400 }) });
   addShareRoutes(app, store, layers, param);
 
   app.get("/api/places", async (req) => {
