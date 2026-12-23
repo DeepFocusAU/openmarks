@@ -74,3 +74,24 @@
 .kind .eye { margin-left: 0; }
 .count { flex-wrap: wrap; column-gap: 14px; row-gap: 0; }
 .count span small { display: block; line-height: 1.2; }
+
+/* Rows out of sight aren't laid out, which keeps a list of thousands quick. */
+.mark { content-visibility: auto; contain-intrinsic-size: auto 54px; }
+
+.pair > .field { flex: 1; min-width: 0; }
+.pair select { width: 100%; }
+.filter-chips .inside { display: none; }
+.filter-chips:not(:has(> :not(.inside))) { display: none; }
+.filters .link.eye .icon { display: none; }
+/* On a phone these two choices are in the filter window instead, which leaves room for more marks. */
+@media (max-width: 560px), (max-height: 480px) {
+  .filters .selects { grid-template-columns: 1fr; }
+  .filters .roomy { display: none; }
+  .filter-chips .inside { display: inline-flex; }
+  .filter-chips:has(> .inside) { display: flex; }
+}
+.map.fetching::after { content: ""; position: absolute; z-index: 2; inset: 0 auto auto 0; width: 30%; height: 3px; background: var(--accent); opacity: 0; animation: fetching 1.2s ease-in-out .5s infinite; }
+@keyframes fetching { from { transform: translateX(-100%); opacity: 1; } to { transform: translateX(335%); opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .map.fetching::after { width: 100%; opacity: .6; } }
+/* These links already have room around them where a finger presses them. */
+@media (pointer: coarse) { .filters .count { column-gap: 2px; } }

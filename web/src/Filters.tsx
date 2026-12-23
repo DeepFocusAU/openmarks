@@ -1,8 +1,9 @@
 import { useState } from "react";
 import { formatPosition, parsePosition, type CoordFormat } from "../../shared/coords.ts";
 import type { DistanceUnit, LngLat } from "../../shared/geo.ts";
-import type { Collection, Mark } from "../../shared/types.ts";
+import { MARK_TYPES, type Collection, type Mark, type MarkType } from "../../shared/types.ts";
 import { NO_FILTER, type Filter } from "./filter.ts";
+import { typeLabel } from "./symbols.ts";
 import { Dialog, Icon, Problem, Segmented } from "./ui.tsx";
 
 const KM = { km: 1, nm: 1.852 };
@@ -32,6 +33,14 @@ export function FilterDialog({ filter, marks, left, collections, coords, unit, o
   return (
     <Dialog title="Filter marks" onClose={onClose}>
       <div className="form">
+        <div className="row pair">
+          <label className="field"><span>Type</span><select value={filter.type ?? ""} onChange={(e) => onFilter({ ...filter, type: (e.target.value || null) as MarkType | null })}>
+            <option value="">All types</option>{MARK_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
+          </select></label>
+          <label className="field"><span>Status</span><select value={filter.confirmed === null ? "" : String(filter.confirmed)} onChange={(e) => onFilter({ ...filter, confirmed: e.target.value ? e.target.value === "true" : null })}>
+            <option value="">Any status</option><option value="true">Confirmed</option><option value="false">Not confirmed</option>
+          </select></label>
+        </div>
         <fieldset className="field"><legend>Collections</legend>
           <div className="row">
             <button type="button" className="btn" onClick={() => onFilter({ ...filter, from: null, collections: null })}>Tick all</button>

@@ -2,7 +2,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
 import { circle, inside, type LngLat } from "../../shared/geo.ts";
 import { type Collection, type DepthSample, type GoogleOutcome, type Me, type LayerStatus, type Mark } from "../../shared/types.ts";
-import { utmText } from "../../shared/utm.ts";
 import { api, ApiError, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
@@ -23,6 +22,7 @@ import { DrawBar, SelectBar, type Draw } from "./Select.tsx";
 import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
 import { PublicPage } from "./Public.tsx";
 import { HiddenContext, useHidden } from "./Visibility.tsx";
+import { Readout, type Pointer } from "./Readout.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
 import { CollectionsContext, Dialog, FormatToggle, GoogleLogo, Icon, isPhone, lookOf, Problem } from "./ui.tsx";
 
@@ -68,11 +68,25 @@ export function App() {
   return viewing ? <PublicPage token={viewing} /> : <Private />;
 }
 
+const getLibrary = () => Promise.all([api.marks(), api.collections(), api.shared(), api.shares()]);
+const start = () => ({ style: loadStyle(), layers: api.layers(), library: getLibrary() });
+/**
+ * Someone who has used the map in this browser is most likely still signed in, so everything it needs is asked for along with who they are.
+ * That matters with a server far away, where each question that waits for an earlier answer adds a trip there and back.
+ */
+let early = (() => {
+  if (viewing || invited || !localStorage.getItem("openmarks.view")) return null;
+  const all = start();
+  // Without a sign-in these fail, and are asked for again after one.
+  for (const p of [all.layers, all.library]) p.catch(() => {});
+  return all;
+})();
+
 function Private() {
   const [user, setUser] = useState<Me | null | undefined>(undefined);
   const [invite, setInvite] = useState(invited);
   const [app, setApp] = useState(PHONE ? null : waitingApp);
-  const load = () => api.me().then((me) => { forgetInvite(); sessionStorage.removeItem(CLOSED); setUser(me); }, () => setUser(null));
+  const load = () => api.me().then((me) => { forgetInvite(); sessionStorage.removeItem(CLOSED); setUser(me); }, () => { early = null; setUser(null); });
   useEffect(() => {
     setSignedOutHandler(() => setUser(null));
     void load();
@@ -216,6 +230,8 @@ type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" 
 type Sheet = "low" | "half" | "full";
 
 const byName = (a: Mark, b: Mark) => a.name.localeCompare(b.name);
+/** Where this browser keeps which depth layers there were last time. */
+const LAYERS = "openmarks.layers";
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
 
 function Workspace({ username, admin, onSignedOut }: { username: string; admin: boolean; onSignedOut: () => void }) {
@@ -237,14 +253,16 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const [moved, setMoved] = useState<Mark | null>(null);
   const [moveProblem, setMoveProblem] = useState<string | null>(null);
   const [popup, setPopup] = useState<Popup | null>(null);
-  const [cursor, setCursor] = useState<LngLat | null>(null);
-  const [cursorDepth, setCursorDepth] = useState<DepthSample | null>(null);
+  /** Told where the mouse is. Kept out of the state here, because it changes many times a second. */
+  const pointer = useRef<Pointer>(() => {});
   const [layersOpen, setLayersOpen] = useState(false);
   const [panelOpen, setPanelOpen] = useState(true);
   const [sheet, setSheet] = useState<Sheet>("low");
   const [scale, setScale] = useState(() => depthScale(settings.palette, null));
+  /** Goes up after each move of the map, while the colours follow the depths on screen. */
   const [viewCount, setViewCount] = useState(0);
   const [chart, setChart] = useState<Chart | null>(null);
+  const [loaded, setLoaded] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [basemap, setBasemap] = useState(true);
   const finish = useRef<(ring: LngLat[]) => void>(() => {});
@@ -257,12 +275,13 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const follow = useRef<(t: Target, all: { marks: Mark[]; collections: Collection[] }) => void>(() => {});
   const click = useRef<(p: LngLat, id: number | null, shift: boolean) => void>(() => {});
 
-  const refresh = useCallback(async () => {
-    const [m, c, theirs, s] = await Promise.all([api.marks(), api.collections(), api.shared(), api.shares()]);
+  const refresh = useCallback(async (from = getLibrary()) => {
+    const [m, c, theirs, s] = await from;
     const all = [...m, ...theirs.marks].sort(byName);
     setMarks(all);
     setCollections([...c, ...theirs.collections]);
     setSharing(s);
+    setLoaded(true);
     return { marks: all, collections: [...c, ...theirs.collections] };
   }, []);
   const padding = useCallback((): Padding => {
@@ -272,25 +291,37 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
 
   const whereabouts = useLocation(chart, padding);
 
-  // Start the map once, with the depth sources it needs to know about.
+  const follows = useRef(false);
+  follows.current = settings.colours === "view";
+  // Start the map once. It doesn't wait for the marks, or for the depth layers if it knows which there were last time.
   useEffect(() => {
     let dead = false, made: Chart | null = null;
     void (async () => {
       try {
-        const [{ style, basemap: ok }, found] = await Promise.all([loadStyle(), api.layers(), refresh()]);
+        const first = early ?? start();
+        early = null;
+        const failed = (e: Error) => { if (!dead) setProblem(e.message); };
+        refresh(first.library).catch(failed);
+        const layers = first.layers.then((s) => {
+          store(LAYERS, s);
+          if (!dead) setStatus(s);
+          return s;
+        });
+        layers.catch(failed);
+        const known = load(LAYERS, NO_LAYERS), [{ style, basemap: ok }, found] = await Promise.all([first.style, known.version ? known : layers]);
         if (dead) return;
         setBasemap(ok);
-        setStatus(found);
+        setStatus((s) => (s.version ? s : found));
         drawn.current = found.version;
         const saved = load("openmarks.view", { lng: 151.35, lat: -33.75, zoom: 9 });
         made = new Chart(container.current!, style, { center: [saved.lng, saved.lat], zoom: saved.zoom }, found, {
-          move: setCursor,
+          move: (p) => pointer.current(p),
           click: (p, id, shift) => click.current(p, id, shift),
           box: (ring) => boxed.current(ring),
           view: () => {
             const c = made!.map.getCenter();
             store("openmarks.view", { lng: c.lng, lat: c.lat, zoom: made!.map.getZoom() });
-            setViewCount((n) => n + 1);
+            if (follows.current) setViewCount((n) => n + 1);
           },
         });
         await made.ready;
@@ -323,7 +354,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
 
   // The address always names the open mark or collection, so it can be copied or bookmarked.
   useEffect(() => {
-    if (!chart) return;
+    if (!chart || !loaded) return;
     const target = takeTarget();
     if (target) follow.current(target, { marks, collections });
     const changed = () => {
@@ -332,7 +363,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     };
     addEventListener("hashchange", changed);
     return () => removeEventListener("hashchange", changed);
-  }, [chart, refresh]);
+  }, [chart, loaded, refresh]);
   // Picks up what others have shared or withdrawn since the page was last looked at.
   useEffect(() => {
     const back = () => { if (document.visibilityState === "visible") refresh().catch(() => {}); };
@@ -342,7 +373,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   useEffect(() => { if (view.name === "mark" && !openMark) setView({ name: "marks" }); }, [view, openMark]);
   const here: Target | null = view.name === "mark" ? { kind: "mark", id: view.id } : view.name === "marks" && only !== null ? { kind: "collection", id: only } : null;
   const hash = here && hashOf(here);
-  useEffect(() => { if (chart) history.replaceState(null, "", hash ?? location.pathname); }, [chart, hash]);
+  useEffect(() => { if (chart && loaded) history.replaceState(null, "", hash ?? location.pathname); }, [chart, loaded, hash]);
 
   useEffect(() => { chart?.setMarks((openMark && !shown.includes(openMark) && !hidden.ids.has(openMark.id) ? [...visible, openMark] : visible).map((m) => ({ ...m, ...lookOf(m, collections) }))); }, [chart, shown, visible, hidden.ids, openMark, collections]);
   useEffect(() => { chart?.setPicked(chosen.filter((m) => !hidden.ids.has(m.id))); }, [chart, chosen, hidden.ids]);
@@ -393,18 +424,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   }, [chart, settings.palette, settings.colours, settings.colourRange, settings.colours === "view" && viewCount, padding, status.version]);
   useEffect(() => { chart?.setScale(scale); }, [chart, scale, status.version]);
 
-  // Depth under the pointer, asked for only once it pauses.
-  useEffect(() => {
-    if (!cursor || !sources.length) return setCursorDepth(null);
-    const abort = new AbortController();
-    const wait = setTimeout(() => api.depth([cursor], abort.signal).then(([d]) => setCursorDepth(d!), () => {}), 60);
-    return () => {
-      clearTimeout(wait);
-      abort.abort();
-    };
-  }, [cursor, sources]);
-
-  // And under the person, read again only once they've moved a little.
+  // Depth under the person, read again only once they've moved a little.
   const reading = useRef(false);
   const [below, setHere] = useState<{ at: LngLat; depth: DepthSample | null } | null>(null);
   useEffect(() => {
@@ -523,9 +543,6 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     setPopup({ at: p, depth: null });
     if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old && old.at === p ? { at: p, depth: d! } : old)), () => {});
   };
-  // A touch screen has no pointer to follow, so the bar shows the place last tapped, or where the person is.
-  const mine = !cursor && !popup && whereabouts.fix;
-  const spot = cursor ?? popup?.at ?? whereabouts.fix?.at ?? null, spotDepth = cursor ? cursorDepth : popup ? popup.depth : below?.depth;
   const list = (name: "marks" | "collections") => {
     setView(name === "marks" ? { name } : { name });
     if (isPhone() && sheet === "low") setSheet("half");
@@ -582,10 +599,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
             <button type="button" className="tool" aria-label="Chart layers" title="Chart layers" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Icon name="layers" /></button>
           </div></div>
           <div className="status">
-            <p className="readout mono">
-              {spot ? <b>{mine && <i className={whereabouts.stale ? "stale" : ""} role="img" aria-label={whereabouts.stale ? "Your last known location" : "Your location"} />}{formatPosition(spot[1], spot[0], settings.coords)}{settings.utm && <small>{utmText(spot[1], spot[0])}</small>}</b> : <span>{matchMedia("(hover: none)").matches ? "Tap the map for a position" : "Point at the map for a position"}</span>}
-              {spot && sources.length > 0 && <strong>{spotDepth ? depthText(spotDepth.elevation) : "…"}</strong>}
-            </p>
+            <Readout pointer={pointer} popup={popup} location={whereabouts} below={below?.depth ?? null} hasDepth={sources.length > 0} coords={settings.coords} utm={settings.utm} />
             <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
           </div>
           <div className="notices">
@@ -627,7 +641,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
           </header>
         )}
         {view.name === "marks" && (
-          <MarkList marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onFilters={() => setOpen({ name: "filters" })} coords={settings.coords} unit={settings.unit} picked={picked} onPicked={select} chosen={chosen} onOpen={show} onChanged={async () => { await refresh(); }}
+          <MarkList loading={!loaded && !problem} marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onFilters={() => setOpen({ name: "filters" })} coords={settings.coords} unit={settings.unit} picked={picked} onPicked={(p) => { if (p && !picked && isPhone()) setSheet("full"); select(p); }} chosen={chosen} onOpen={show} onChanged={async () => { await refresh(); }}
             onAdd={() => { const c = chart?.map.getCenter(), me = whereabouts.following && whereabouts.fix; startForm(me ? me.at : c ? [c.lng, c.lat] : [151.3, -33.8]); }}
             onImport={() => setOpen({ name: "import" })}
             onExport={(m) => setOpen({ name: "export", marks: m, title: m.length === shown.length ? collections.find((c) => c.id === only)?.name ?? "OpenMarks" : "OpenMarks selection" })} />

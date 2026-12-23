@@ -30,8 +30,8 @@ beforeEach(() => {
 async function client(username: string) {
   const r = await app.inject({ method: "POST", url: "/api/login", headers: { "x-openmarks": "1" }, payload: { username, password: PASSWORD } });
   const cookies = { openmarks_session: r.cookies[0]!.value };
-  return async (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object | Buffer) =>
-    app.inject({ method, url, cookies, headers: { "x-openmarks": "1", ...(Buffer.isBuffer(payload) && { "content-type": "application/octet-stream" }) }, payload });
+  return async (method: "GET" | "POST" | "PUT" | "DELETE", url: string, payload?: object | Buffer, headers = {}) =>
+    app.inject({ method, url, cookies, headers: { "x-openmarks": "1", ...(Buffer.isBuffer(payload) && { "content-type": "application/octet-stream" }), ...headers }, payload });
 }
 const input = { name: "The Wall", type: "dive site", lat: -33.8, lng: 151.3, description: "", origin: "GPS", confirmed: true, collectionIds: [] as number[] };
 
@@ -86,6 +86,17 @@ describe("marks and collections", () => {
     expect(after.find((m) => m.id === filed.id)!.collectionIds).toEqual([unsorted]);
     expect((await call("DELETE", `/api/collections/${unsorted}`)).statusCode).toBe(404);
     expect((await call("POST", "/api/collections", { name: "unsorted" })).statusCode).toBe(409);
+  });
+  test("marks a browser already has aren't sent again", async () => {
+    const call = await client("damo");
+    await call("POST", "/api/marks", input);
+    const first = await call("GET", "/api/marks"), tag = first.headers.etag as string;
+    const ask = () => call("GET", "/api/marks", undefined, { "if-none-match": tag });
+    expect((await ask()).statusCode).toBe(304);
+    await call("POST", "/api/marks", input);
+    const next = await ask();
+    expect(next.statusCode).toBe(200);
+    expect(next.json()).toHaveLength(2);
   });
   test("bad marks are refused", async () => {
     const call = await client("damo");

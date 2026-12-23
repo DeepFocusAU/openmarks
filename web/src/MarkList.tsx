@@ -1,4 +1,4 @@
-import { useContext, useState } from "react";
+import { memo, useCallback, useContext, useRef, useState } from "react";
 import { formatPosition, type CoordFormat } from "../../shared/coords.ts";
 import type { DistanceUnit } from "../../shared/geo.ts";
 import { MARK_TYPES, type Collection, type Mark, type MarkType } from "../../shared/types.ts";
@@ -10,6 +10,8 @@ import { EyeButton, EyeLinks, HiddenContext } from "./Visibility.tsx";
 import { Icon, MarkSymbol, Problem } from "./ui.tsx";
 
 interface Props {
+  /** The marks haven't arrived yet. */
+  loading: boolean;
   marks: Mark[];
   shown: Mark[];
   collections: Collection[];
@@ -30,7 +32,25 @@ interface Props {
   onChanged: () => Promise<void>;
 }
 
-export function MarkList({ marks, shown, collections, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onChanged }: Props) {
+/** What the filter does, how to undo that part, and "inside" when a small screen only offers it in the filter window. */
+type Chip = [string, Partial<Filter>, "inside"?];
+const kind = (m: Mark) => `${typeLabel(m.type)}${m.confirmed ? "" : ", not confirmed"}${m.owner ? `, from ${m.owner}` : ""}`;
+
+/** Drawn again only when something about it changes, because there can be thousands. */
+const Row = memo(function Row({ mark: m, away, ticked, onOpen, onToggle }: { mark: Mark; away: boolean; ticked: boolean | null; onOpen: (m: Mark) => void; onToggle: (id: number) => void }) {
+  return (
+    <li className={away ? "mark hid" : "mark"}>
+      {ticked !== null ? (
+        <label className="item"><input type="checkbox" checked={ticked} onChange={() => onToggle(m.id)} /><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></label>
+      ) : (
+        <button type="button" className="item" onClick={() => onOpen(m)}><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></button>
+      )}
+      {ticked === null && <EyeButton marks={[m]} name={m.name} />}
+    </li>
+  );
+});
+
+export function MarkList({ loading, marks, shown, collections, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onChanged }: Props) {
   const hidden = useContext(HiddenContext), away = shown.filter((m) => hidden.ids.has(m.id)).length;
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -40,13 +60,16 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onFilter
   const locked = busy || !chosen.length || chosen.some((m) => m.owner);
   const mine = collections.filter((c) => !c.owner), theirs = collections.filter((c) => c.owner);
   const named = (list: Collection[]) => list.map((c) => <option key={c.id} value={c.id}>{c.name}</option>);
-  const kind = (m: Mark) => `${typeLabel(m.type)}${m.confirmed ? "" : ", not confirmed"}${m.owner ? `, from ${m.owner}` : ""}`;
   const patch = (p: Partial<Filter>) => onFilter({ ...filter, ...p });
   const toggle = (id: number) => {
     const next = new Set(picked);
     if (!next.delete(id)) next.add(id);
     onPicked(next);
   };
+  // The rows get functions that never change, which call the latest ones.
+  const latest = useRef({ onOpen, toggle });
+  latest.current = { onOpen, toggle };
+  const openRow = useCallback((m: Mark) => latest.current.onOpen(m), []), toggleRow = useCallback((id: number) => latest.current.toggle(id), []);
   const plural = `${chosen.length} ${chosen.length === 1 ? "mark" : "marks"}`;
   async function run(work: () => Promise<unknown>, done: string) {
     setProblem(null);
@@ -68,10 +91,12 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onFilter
   }, done);
   const nameOf = (id: number) => collections.find((c) => c.id === id)?.name ?? "the collection";
   const only = oneCollection(filter), several = filter.collections && only === null;
-  const chips: [string, Partial<Filter>][] = [
-    ...(several ? [[filter.collections!.length ? `${filter.collections!.length} of ${collections.length} collections` : "No collections", { collections: null }] as [string, Partial<Filter>]] : []),
-    ...(filter.near ? [[`Within ${radiusText(filter.near.km, unit)} of ${formatPosition(filter.near.at[1], filter.near.at[0], coords)}`, { near: null }] as [string, Partial<Filter>]] : []),
-    ...(filter.area ? [["Inside the drawn area", { area: null }] as [string, Partial<Filter>]] : []),
+  const chips: Chip[] = [
+    ...(several ? [[filter.collections!.length ? `${filter.collections!.length} of ${collections.length} collections` : "No collections", { collections: null }] as Chip] : []),
+    ...(filter.type ? [[typeLabel(filter.type), { type: null }, "inside"] as Chip] : []),
+    ...(filter.confirmed !== null ? [[filter.confirmed ? "Confirmed" : "Not confirmed", { confirmed: null }, "inside"] as Chip] : []),
+    ...(filter.near ? [[`Within ${radiusText(filter.near.km, unit)} of ${formatPosition(filter.near.at[1], filter.near.at[0], coords)}`, { near: null }] as Chip] : []),
+    ...(filter.area ? [["Inside the drawn area", { area: null }] as Chip] : []),
   ];
 
   return (
@@ -85,16 +110,16 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onFilter
             {marks.some((m) => m.owner) && <><option value="mine">My marks</option><option value="shared">Shared with me</option></>}
             {theirs.length ? <><optgroup label="Mine">{named(mine)}</optgroup><optgroup label="Shared with me">{named(theirs)}</optgroup></> : named(mine)}
           </select>
-          <select aria-label="Type" value={filter.type ?? ""} onChange={(e) => patch({ type: (e.target.value || null) as MarkType | null })}>
+          <select className="roomy" aria-label="Type" value={filter.type ?? ""} onChange={(e) => patch({ type: (e.target.value || null) as MarkType | null })}>
             <option value="">All types</option>{MARK_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
           </select>
-          <select aria-label="Confirmed" value={filter.confirmed === null ? "" : String(filter.confirmed)} onChange={(e) => patch({ confirmed: e.target.value ? e.target.value === "true" : null })}>
+          <select className="roomy" aria-label="Confirmed" value={filter.confirmed === null ? "" : String(filter.confirmed)} onChange={(e) => patch({ confirmed: e.target.value ? e.target.value === "true" : null })}>
             <option value="">Any status</option><option value="true">Confirmed</option><option value="false">Not confirmed</option>
           </select>
         </div>
-        {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => patch(clear)}>{text}<Icon name="close" /></button>)}</div>}
+        {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear, where]) => <button type="button" key={text} className={where} aria-label={`Clear filter: ${text}`} onClick={() => patch(clear)}>{text}<Icon name="close" /></button>)}</div>}
         <p className="count">
-          <span>{shown.length === marks.length ? `${marks.length} marks` : `${shown.length} of ${marks.length} marks`}{away > 0 && <small>{away} hidden</small>}</span>
+          <span>{loading ? "Marks" : shown.length === marks.length ? `${marks.length} marks` : `${shown.length} of ${marks.length} marks`}{away > 0 && <small>{away} hidden</small>}</span>
           {!picked && <EyeLinks marks={shown} name="all listed marks" />}
           {marks.length > 0 && <button type="button" className="link" onClick={() => { onPicked(picked ? null : new Set()); setAsking(false); setSaid(null); setProblem(null); }}>{picked ? "Done" : "Select"}</button>}
           {!picked && shown.length > 0 && <button type="button" className="link" aria-label={shown.length < marks.length ? "Export the listed marks" : "Export all marks"} onClick={() => onExport(shown)}>Export</button>}
@@ -102,19 +127,10 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onFilter
         </p>
       </div>
       <ul className="scroll list">
-        {shown.map((m) => (
-          <li key={m.id} className={hidden.ids.has(m.id) ? "mark hid" : "mark"}>
-            {picked ? (
-              <label className="item"><input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(m.id)} /><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></label>
-            ) : (
-              <button type="button" className="item" onClick={() => onOpen(m)}><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></button>
-            )}
-            {!picked && <EyeButton marks={[m]} name={m.name} />}
-          </li>
-        ))}
+        {shown.map((m) => <Row key={m.id} mark={m} away={hidden.ids.has(m.id)} ticked={picked && picked.has(m.id)} onOpen={openRow} onToggle={toggleRow} />)}
         {!shown.length && (
           <li className="empty">
-            {marks.length ? <>{filter.collections?.length === 0 ? "No collection is ticked in the filter." : "No marks match."} <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
+            {loading ? "Loading your marks…" : marks.length ? <>{filter.collections?.length === 0 ? "No collection is ticked in the filter." : "No marks match."} <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
               : <>No marks yet. Add one on the map, or import a GPX, KML or KMZ file.</>}
           </li>
         )}

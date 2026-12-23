@@ -138,6 +138,8 @@ export class Chart {
     const map = (this.map = new maplibregl.Map({
       container, style, center: view.center, zoom: view.zoom, maxZoom: 19, attributionControl: false,
       dragRotate: false, rollEnabled: false, touchPitch: false, maxPitch: 75,
+      // Phones with three pixels to a point have over twice as many to draw as with two, for a difference hard to see.
+      ...(devicePixelRatio > 2 && { pixelRatio: 2 }),
       boxZoom: { boxZoomEnd: (_, a, b) => (a.dist(b) < 8 ? shiftClick(b) : events.box?.(this.ring(a, b))) },
     }));
     // The map keeps a click with Shift held to itself, as a box that was never dragged.
@@ -158,6 +160,9 @@ export class Chart {
     map.on("mouseout", () => events.move(null));
     map.on("click", (e) => events.click([e.lngLat.lng, e.lngLat.lat], this.markAt(e.point), false));
     map.on("moveend", () => events.view());
+    // Shows a moving line at the top while part of the chart is still on its way.
+    map.on("dataloading", () => container.classList.add("fetching"));
+    map.on("idle", () => container.classList.remove("fetching"));
 
     this.ready = new Promise((resolve) => {
       map.once("style.load", async () => {
@@ -241,14 +246,19 @@ export class Chart {
 
   private step = 5;
   private contourTiles = () => [this.dem!.contourProtocolUrl({
-    thresholds: this.density === "custom" ? ownSpacing(this.step) : SPACING[this.density === "off" ? "normal" : this.density], contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 0,
+    thresholds: this.density === "custom" ? ownSpacing(this.step) : SPACING[this.density === "off" ? "normal" : this.density], contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 1,
   })];
 
   private addDepth(status: LayerStatus, above: string | undefined) {
     const { map } = this;
     const { maxzoom } = status, url = `${location.origin}/tiles/depth/{z}/{x}/{y}.webp?v=${status.version}`;
     this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, worker: true, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
-    this.dem.setupMaplibre(maplibregl as never);
+    const { contourProtocolV4, contourProtocolId } = this.dem;
+    maplibregl.addProtocol(contourProtocolId, (request, abort) => {
+      // Up close the lines use every sample, so small rocks keep theirs. Further out, half as many look the same and need far fewer tiles.
+      const close = request.url.startsWith(`${contourProtocolId}://14/`);
+      return contourProtocolV4(close ? { ...request, url: request.url.replace("overzoom=1", "overzoom=0") } : request, abort);
+    });
     const source: RasterDEMSourceSpecification = { type: "raster-dem", encoding: "terrarium", tileSize: 512, maxzoom, tiles: [url] };
     // Colours, shading and 3D sample tiles differently, so each needs its own copy of the source.
     for (const id of ["depth", "relief", "terrain"]) map.addSource(id, source);
