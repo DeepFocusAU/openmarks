@@ -3,6 +3,7 @@ import { formatPosition } from "../../shared/coords.ts";
 import { circle, inside, type LngLat } from "../../shared/geo.ts";
 import { type Collection, type DepthSample, type GoogleOutcome, type Me, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { api, ApiError, setSignedOutHandler } from "./api.ts";
+import { leaving } from "./back.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
 import { Collections } from "./Collections.tsx";
@@ -41,7 +42,7 @@ const OUTCOMES: Record<GoogleOutcome, string> = {
 /** Set when the page was opened by coming back from Google, until the person has been told. */
 let returned = (() => {
   const code = new URLSearchParams(location.search).get("google");
-  if (code === null) return null;
+  if (code === null || leaving) return null;
   history.replaceState(null, "", location.pathname);
   return code in OUTCOMES ? (code as GoogleOutcome) : null;
 })();
@@ -76,7 +77,7 @@ const start = () => ({ style: loadStyle(), layers: api.layers(), library: getLib
  The app has its marks on the phone, and opens them first.
  */
 let early = (() => {
-  if (PHONE || viewing || invited || !localStorage.getItem("openmarks.view")) return null;
+  if (PHONE || leaving || viewing || invited || !localStorage.getItem("openmarks.view")) return null;
   const all = start();
   // Without a sign-in these fail, and are asked for again after one.
   for (const p of [all.layers, all.library]) p.catch(() => {});
@@ -135,7 +136,7 @@ function SignInApp({ challenge, username, onOther, onClose }: { challenge: strin
 }
 
 function SignIn({ onDone, forApp = false }: { onDone: () => void; forApp?: boolean }) {
-  const [server, setServer] = useState(import.meta.env.VITE_SITE ?? "");
+  const [server, setServer] = useState(IPHONE ? location.origin : import.meta.env.VITE_SITE ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | null>(!returned ? null : returned === "unconnected" && sessionStorage.getItem(CLOSED)
@@ -162,7 +163,7 @@ function SignIn({ onDone, forApp = false }: { onDone: () => void; forApp?: boole
       }}>
         <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
         {forApp && <p>Sign in to OpenMarks here, and the app will be signed in too.</p>}
-        {PHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="marks.example.com" required /><small>If OpenMarks runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as 192.168.1.20:8080. You only sign in once.</small></label>}
+        {PHONE && !IPHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="marks.example.com" required /><small>If OpenMarks runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as 192.168.1.20:8080. You only sign in once.</small></label>}
         <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus={!PHONE} /></label>
         <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         <Problem text={problem} />

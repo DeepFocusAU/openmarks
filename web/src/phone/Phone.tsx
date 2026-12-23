@@ -71,7 +71,7 @@ export function UpdateNotice({ onOpen }: { onOpen: () => void }) {
   if (!updates.next || updates.putOff) return null;
   return (
     <div className="notice update" role="status">
-      <p>Version {updates.next.version} is ready</p>
+      <p>{IPHONE ? "A new version is" : `Version ${updates.next.version} is`} ready</p>
       <div className="row"><button type="button" className="btn primary" onClick={() => { onOpen(); updates.install(); }}>Update</button><button type="button" className="btn" onClick={updates.later}>Later</button></div>
     </div>
   );
@@ -91,7 +91,7 @@ function Version() {
   const busy = state === "downloading" || state === "installing";
   return (
     <section className="form" aria-label="App version">
-      <h3>Version {next.version} is ready</h3>
+      <h3>{IPHONE ? "A new version is" : `Version ${next.version} is`} ready</h3>
       {state === "asking" ? (
         <>
           <p>Android needs your permission first. Turn on “Allow from this source”, then come back here. You only do this once.</p>
@@ -99,9 +99,9 @@ function Version() {
         </>
       ) : (
         <>
-          <p>You have version {current}. OpenMarks closes to update, so open it again after a moment. Everything on this phone stays, including changes that haven't been sent.</p>
+          <p>{IPHONE ? "It takes a second." : `You have version ${current}. OpenMarks closes to update, so open it again after a moment.`} Everything on this phone stays, including changes that haven't been sent.</p>
           {state === "downloading" && <progress value={progress} max={1} aria-label="Downloading the new version" />}
-          <div className="row"><button type="button" className="btn primary" disabled={busy} onClick={updates.install}>{state === "downloading" ? "Downloading…" : state === "installing" ? "Installing…" : `Update now (${(next.size / 1e6).toFixed(1)} MB)`}</button></div>
+          <div className="row"><button type="button" className="btn primary" disabled={busy} onClick={updates.install}>{state === "downloading" ? "Downloading…" : state === "installing" ? "Installing…" : IPHONE ? "Update now" : `Update now (${(next.size / 1e6).toFixed(1)} MB)`}</button></div>
         </>
       )}
       <Problem text={problem} />
@@ -131,7 +131,7 @@ function Maps({ status, view, onShow }: { status: LayerStatus; view: () => Chart
   return (
     <section className="form" aria-label="Offline maps">
       <h3>Offline maps</h3>
-      <p className="hint">Your marks, photos and documents are always on this phone. Download the chart for the places you go, and it works there without a connection.</p>
+      <p className="hint">Your marks, photos and documents are always on this phone. Download the chart for the places you go, and it works there without a connection.{IPHONE && " Keep OpenMarks on the screen while it downloads. If you leave, it carries on when you come back."}</p>
       {maps.areas.length > 0 && <ul className="sources">{maps.areas.map((a) => <AreaRow key={a.id} area={a} onShow={() => onShow(a.bounds)} />)}</ul>}
       {adding ? <AddArea status={status} view={view} onDone={() => setAdding(false)} /> : <button type="button" className="btn" onClick={() => setAdding(true)}><Icon name="download" />Download an area</button>}
     </section>
@@ -214,7 +214,7 @@ function Account({ pending, onSignedOut }: { pending: number; onSignedOut: () =>
           <p className="ask">This removes your marks and offline maps from this phone. They stay on the website.{pending > 0 && ` ${count(pending, "change")} made here ${pending === 1 ? "hasn't" : "haven't"} been sent yet and will be lost.`}</p>
           <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Stay signed in</button><button type="button" className="btn danger" onClick={() => api.logout().then(onSignedOut, (e: Error) => setProblem(e.message))}>Sign out</button></div>
         </>
-      ) : !moving && <div className="row"><button type="button" className="btn" onClick={() => setMoving(true)}>Change address</button><button type="button" className="btn" onClick={() => setAsking(true)}>Sign out</button></div>}
+      ) : !moving && <div className="row">{!IPHONE && <button type="button" className="btn" onClick={() => setMoving(true)}>Change address</button>}<button type="button" className="btn" onClick={() => setAsking(true)}>Sign out</button></div>}
     </section>
   );
 }

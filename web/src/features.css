@@ -95,3 +95,17 @@
 @media (prefers-reduced-motion: reduce) { .map.fetching::after { width: 100%; opacity: .6; } }
 /* These links already have room around them where a finger presses them. */
 @media (pointer: coarse) { .filters .count { column-gap: 2px; } }
+
+/* The iPhone app draws under the clock and the rounded corners, so it keeps clear of them itself. */
+[data-device=iphone] { -webkit-text-size-adjust: 100%; }
+[data-device=iphone] body { background: var(--deep); }
+[data-device=iphone] #root { padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left); }
+[data-device=iphone] .app { height: calc(100dvh - env(safe-area-inset-top)); }
+[data-device=iphone] .sign-in { min-height: calc(100dvh - env(safe-area-inset-top)); }
+[data-device=iphone] dialog { top: env(safe-area-inset-top); bottom: env(safe-area-inset-bottom); max-height: calc(100dvh - 24px - env(safe-area-inset-top) - env(safe-area-inset-bottom)); }
+.steps { list-style: decimal; padding-left: 1.4em; display: grid; gap: 10px; }
+.icon.inline { display: inline; width: 1.2em; height: 1.2em; vertical-align: -.2em; }
+@media (max-width: 560px) { [data-device=iphone] .sheet-full .panel { height: calc(100dvh - 40px - env(safe-area-inset-top)); } }
+/* Safari zooms the page in on any box with smaller words than this. */
+[data-device=iphone] :is(input, select, textarea) { font-size: max(1rem, 16px); }
+@media (max-width: 560px) { [data-device=iphone] .sheet-low .panel .view { visibility: hidden; } }

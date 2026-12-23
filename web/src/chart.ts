@@ -5,9 +5,11 @@ import type * as GeoJSON from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as MlMap, RasterDEMSourceSpecification, RasterSourceSpecification, StyleSpecification } from "maplibre-gl";
 import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type LayerStatus, type Mark } from "../../shared/types.ts";
+import { contourManager, landStyle, serveTiles, throughPhone } from "./iphone/host.ts";
 import { isLight, symbolUrl } from "./symbols.ts";
 
 maplibregl.setWorkerUrl(workerUrl);
+if (IPHONE) serveTiles();
 
 const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 const LAND = "#efe6cf";
@@ -110,9 +112,12 @@ export interface ChartEvents {
 
 export async function loadStyle(): Promise<{ style: StyleSpecification; basemap: boolean }> {
   try {
-    const res = await fetch(STYLE_URL, { signal: AbortSignal.timeout(8000) });
-    if (!res.ok) throw new Error(String(res.status));
-    const style = (await res.json()) as StyleSpecification;
+    const get = async () => {
+      const res = await fetch(STYLE_URL, { signal: AbortSignal.timeout(8000) });
+      if (!res.ok) throw new Error(String(res.status));
+      return res.json() as Promise<unknown>;
+    };
+    const style = (await (IPHONE ? landStyle(STYLE_URL) : get())) as StyleSpecification;
     for (const l of style.layers) {
       if (l.type === "background") l.paint = { "background-color": LAND };
       // Water without depth data is grey, so it can't be mistaken for shallows.
@@ -140,6 +145,7 @@ export class Chart {
       dragRotate: false, rollEnabled: false, touchPitch: false, maxPitch: 75,
       // Phones with three pixels to a point have over twice as many to draw as with two, for a difference hard to see.
       ...(devicePixelRatio > 2 && { pixelRatio: 2 }),
+      ...(IPHONE && { transformRequest: throughPhone }),
       boxZoom: { boxZoomEnd: (_, a, b) => (a.dist(b) < 8 ? shiftClick(b) : events.box?.(this.ring(a, b))) },
     }));
     // The map keeps a click with Shift held to itself, as a box that was never dragged.
@@ -253,7 +259,8 @@ export class Chart {
     const { map } = this;
     const { maxzoom } = status, url = `${location.origin}/tiles/depth/{z}/{x}/{y}.webp?v=${status.version}`;
     // Each tile's lines also need the tiles around it. On a phone without a connection those may be outside the downloaded area, so it does without.
-    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, sparse: PHONE, worker: true, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
+    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, sparse: PHONE, worker: !IPHONE, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
+    if (IPHONE) this.dem.manager = contourManager;
     const { contourProtocolV4, contourProtocolId } = this.dem;
     maplibregl.addProtocol(contourProtocolId, (request, abort) => {
       // Up close the lines use every sample, so small rocks keep theirs. Further out, half as many look the same and need far fewer tiles.

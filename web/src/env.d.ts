@@ -5,5 +5,7 @@ interface ImportMetaEnv {
   readonly VITE_SITE?: string;
 }
 
-/** True in the build that goes inside the Android app. */
+/** True in the builds that keep everything on the phone: the Android app and the iPhone one. */
 declare const PHONE: boolean;
+/** True in the one that goes on an iPhone's Home Screen. */
+declare const IPHONE: boolean;

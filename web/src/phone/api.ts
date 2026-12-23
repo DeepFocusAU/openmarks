@@ -85,7 +85,7 @@ interface SignInReply { status: number; error: string | null; account: Account |
 export const signIn = async (server: string, username: string, password: string) => accept(await native<SignInReply>("signIn", { server, username, password }), server);
 async function accept(r: SignInReply, server: string): Promise<Account> {
   if (!r.account) {
-    if (r.status === 0) throw new ApiError(0, `Can't reach OpenMarks at ${server}. Check the address, that OpenMarks is running, and that this phone is on the same Wi-Fi.`);
+    if (r.status === 0) throw new ApiError(0, `Can't reach OpenMarks at ${server}. ${IPHONE ? "Check your connection and try again." : "Check the address, that OpenMarks is running, and that this phone is on the same Wi-Fi."}`);
     throw new ApiError(r.status, r.error ?? (r.status === 401 ? "That username and password don't match." : "That address isn't an OpenMarks website, or it needs an update first."));
   }
   account = r.account;
@@ -122,7 +122,7 @@ export async function changeServer(server: string) {
 
 let places: Promise<PlaceList> | undefined;
 const loadPlaces = () =>
-  (places ??= fetch("/places.bin").then((r) => new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).text()).then(readPlaces));
+  (places ??= fetch(`${import.meta.env.BASE_URL}places.bin`).then((r) => new Response(r.body!.pipeThrough(new DecompressionStream("gzip"))).text()).then(readPlaces));
 
 const status = (): LayerStatus => ({
   layers: library.layers, jobs: [], version,

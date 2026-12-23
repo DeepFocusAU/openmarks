@@ -1,4 +1,6 @@
-/** The other side of this is Bridge.kt. */
+import * as iphone from "../iphone/host.ts";
+
+/** The other side of this is Bridge.kt on Android, and iphone/host.ts on an iPhone. */
 declare global {
   interface Window {
     OpenMarksNative?: { call(id: number, method: string, args: string): void; textScale?(): number; settingsBeforeUpdate?(): string | null };
@@ -22,7 +24,7 @@ window.openmarksEvent = (name, value) => listeners.get(name)?.(value as never);
 export const onNative = <T>(name: string, fn: (value: T) => void) => void listeners.set(name, fn as (v: never) => void);
 
 export const native = <T = null>(method: string, args: object = {}) =>
-  new Promise<T>((ok, fail) => {
+  IPHONE ? iphone.call(method, args) as Promise<T> : new Promise<T>((ok, fail) => {
     const id = ++count;
     waiting.set(id, { ok, fail });
     window.OpenMarksNative!.call(id, method, JSON.stringify(args));
@@ -30,6 +32,10 @@ export const native = <T = null>(method: string, args: object = {}) =>
 
 /** Hands a file to the app in pieces, because the bridge only carries text. Returns the name it's kept under. */
 export async function handOver(file: Blob, name: string): Promise<string> {
+  if (IPHONE) {
+    await iphone.keepFile(name, file);
+    return name;
+  }
   const step = 3 << 18;
   for (let at = 0; at === 0 || at < file.size; at += step) {
     const bytes = new Uint8Array(await file.slice(at, at + step).arrayBuffer());

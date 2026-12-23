@@ -196,6 +196,21 @@ function AndroidApp({ username, hasPassword }: { username: string; hasPassword: 
   );
 }
 
+/** Offered only where the website has it: see "The iPhone app" in the README. */
+function IPhoneApp() {
+  const [there, setThere] = useState(false);
+  useEffect(() => { fetch("/app/manifest.webmanifest").then((r) => setThere(r.ok), () => {}); }, []);
+  if (!there) return null;
+  return (
+    <section className="form people" aria-label="iPhone and iPad app">
+      <h3>iPhone and iPad</h3>
+      <small>Goes on the Home Screen from Safari, with no App Store. Keeps your marks and downloaded maps, so they work without a connection. Needs iOS 16.4 or newer.</small>
+      <a className="btn" href="/app/">Set it up on an iPhone</a>
+      <small>Open this page on the iPhone in Safari: {location.host}/app/</small>
+    </section>
+  );
+}
+
 export function AccountDialog({ username, admin, note, onClose, onSignedOut }: { username: string; admin: boolean; note?: string; onClose: () => void; onSignedOut: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -208,6 +223,7 @@ export function AccountDialog({ username, admin, note, onClose, onSignedOut }: {
       <GoogleAccount note={note} />
       <Phones />
       {!PHONE && <AndroidApp username={username} hasPassword={hasPassword} />}
+      {!PHONE && <IPhoneApp />}
       {admin && <People />}
       <form className="form" onSubmit={async (e) => {
         e.preventDefault();
