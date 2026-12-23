@@ -802,9 +802,17 @@ final class App
         $tag = base64url(hash('sha256', $body, true));
         header("etag: \"$tag\"");
         header('cache-control: no-cache');
+        header('vary: accept-encoding');
         // A web server that compresses replies may add an ending to the tag, or mark it as weak.
         if (preg_match('~^(W/)?"' . preg_quote($tag, '~') . '(-gzip|-br|;gzip|;br)?"$~D', $_SERVER['HTTP_IF_NONE_MATCH'] ?? '')) http_response_code(304);
-        else $this->send('application/json; charset=utf-8', $body, 'no-cache');
+        else {
+            // Compressed here, because some web hosts take the tag off a reply that they compress themselves.
+            if (preg_match('/\bgzip\b(?!\s*;\s*q=0(\.0*)?\s*(,|$))/i', $_SERVER['HTTP_ACCEPT_ENCODING'] ?? '')) {
+                $body = gzencode($body, 6);
+                header('content-encoding: gzip');
+            }
+            $this->send('application/json; charset=utf-8', $body, 'no-cache');
+        }
         return null;
     }
     private function syncCollection(): array
