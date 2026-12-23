@@ -252,7 +252,8 @@ export class Chart {
   private addDepth(status: LayerStatus, above: string | undefined) {
     const { map } = this;
     const { maxzoom } = status, url = `${location.origin}/tiles/depth/{z}/{x}/{y}.webp?v=${status.version}`;
-    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, worker: true, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
+    // Each tile's lines also need the tiles around it. On a phone without a connection those may be outside the downloaded area, so it does without.
+    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, sparse: PHONE, worker: true, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
     const { contourProtocolV4, contourProtocolId } = this.dem;
     maplibregl.addProtocol(contourProtocolId, (request, abort) => {
       // Up close the lines use every sample, so small rocks keep theirs. Further out, half as many look the same and need far fewer tiles.

@@ -73,9 +73,10 @@ const start = () => ({ style: loadStyle(), layers: api.layers(), library: getLib
 /**
  * Someone who has used the map in this browser is most likely still signed in, so everything it needs is asked for along with who they are.
  * That matters with a server far away, where each question that waits for an earlier answer adds a trip there and back.
+ The app has its marks on the phone, and opens them first.
  */
 let early = (() => {
-  if (viewing || invited || !localStorage.getItem("openmarks.view")) return null;
+  if (PHONE || viewing || invited || !localStorage.getItem("openmarks.view")) return null;
   const all = start();
   // Without a sign-in these fail, and are asked for again after one.
   for (const p of [all.layers, all.library]) p.catch(() => {});
@@ -308,7 +309,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
           return s;
         });
         layers.catch(failed);
-        const known = load(LAYERS, NO_LAYERS), [{ style, basemap: ok }, found] = await Promise.all([first.style, known.version ? known : layers]);
+        // The app always knows them, and numbers them afresh each time it opens.
+        const known = PHONE ? NO_LAYERS : load(LAYERS, NO_LAYERS), [{ style, basemap: ok }, found] = await Promise.all([first.style, known.version ? known : layers]);
         if (dead) return;
         setBasemap(ok);
         setStatus((s) => (s.version ? s : found));
