@@ -78,9 +78,11 @@ const webApi = {
   login: (username: string, password: string, _server?: string) => json<{ username: string }>("POST", "/api/login", { username, password }),
   places: (q: string, near: [number, number] | null, signal: AbortSignal) =>
     json<Place[]>("GET", `/api/places?${new URLSearchParams({ q, ...(near && { lng: String(near[0]), lat: String(near[1]) }) })}`, undefined, signal),
+  /** A code that signs the Android app in as this person. */
+  deviceCode: (challenge: string) => json<{ code: string }>("POST", "/api/device-code", { challenge }),
   loginOptions: () => json<{ google: boolean }>("GET", "/api/login-options"),
   /** Leaves the page for Google. */
-  googleSignIn: async (invite?: string) => location.assign((await json<{ url: string }>("POST", "/api/google/start", { invite })).url),
+  googleSignIn: async (invite?: string, _server?: string) => location.assign((await json<{ url: string }>("POST", "/api/google/start", { invite })).url),
   checkInvite: (token: string) => json("POST", "/api/invite", { token }),
   join: (token: string, username: string, password: string) => json<{ username: string }>("POST", "/api/join", { token, username, password }),
   people: () => json<{ people: Person[]; invites: PendingInvite[] }>("GET", "/api/people"),

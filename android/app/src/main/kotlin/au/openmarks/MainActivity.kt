@@ -63,7 +63,20 @@ class MainActivity : Activity() {
         web.addJavascriptInterface(bridge, "OpenMarksNative")
         app.bridge = bridge
         if (Build.VERSION.SDK_INT >= 33) onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT, ::back)
+        signInCode(intent)
         web.loadUrl("https://$HOST/")
+    }
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        if (signInCode(intent)) bridge.event("signInReturned", true)
+    }
+    /** The website sends the person back here after signing in: see web/src/links.ts. */
+    private fun signInCode(from: Intent?): Boolean {
+        val link = from?.data?.takeIf { it.scheme == "openmarks" && it.host == "signed-in" } ?: return false
+        app.site.browserCode = link.getQueryParameter("code")
+        // Used once, even if Android starts this screen again.
+        setIntent(Intent(this, javaClass))
+        return true
     }
 
     private fun back() = web.evaluateJavascript("!!(window.openmarksBack && window.openmarksBack())") { if (it != "true") moveTaskToBack(true) }

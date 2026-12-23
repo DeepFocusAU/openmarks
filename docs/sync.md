@@ -16,9 +16,14 @@ What any OpenMarks server has to do for the Android app. `server/sync.ts` is the
 |---|---|
 | `GET /api/health` | `{"ok": true}`, without signing in. The app checks this before it sends a password. A redirect from http to https on the same host is followed. |
 | `POST /api/device-login` `{username, password, device}` | `{username, token}`. The same slowdown after wrong passwords as the website. Store only a hash of the token. It never expires. |
+| `POST /api/device-code` `{challenge}` | For the website, not a phone: `{code}`, tied to whoever is signed in there. Works once, within 5 minutes. 400 unless the challenge is 43 characters of base64url. |
+| `POST /api/device-login` `{code, secret, device}` | The same reply as with a password. 401 if the code is unknown, used or old, or if `challenge` isn't the base64url SHA-256 of `secret`. A wrong secret uses the code up too. |
+| `GET /api/login-options` | `{google, app}`. `app: true` says the two routes above are there. |
 | `DELETE /api/sync/device` | Forgets the phone that asks. |
 
-Tokens are removed when the password changes, the person's access is turned off, or the phone is signed out from the account menu. A phone gets 403 for `/api/password`, `/api/google*`, `/api/devices*`, `/api/people*`, `/api/invites*` and `/api/logout`.
+Tokens are removed when the password changes, the person's access is turned off, or the phone is signed out from the account menu. A phone gets 403 for `/api/password`, `/api/google*`, `/api/devices*`, `/api/device-code`, `/api/people*`, `/api/invites*` and `/api/logout`.
+
+**Signing in with Google.** Google refuses to work inside an app, so the app does it through the phone's browser. It makes a random secret, and opens `<website>/#app=<challenge>`. The person signs in there in any way the website offers, and is asked whether to sign the app in. The website then gets a code and opens `openmarks://signed-in?code=<code>`, addressed to the app by its package name. The app swaps the code and its secret for a token. Nothing that passes through the browser is enough to sign in with.
 
 ## Fetching
 

@@ -163,7 +163,7 @@ function AndroidApp({ username, hasPassword }: { username: string; hasPassword: 
       <h3>Android app</h3>
       <small>Keeps your marks and downloaded maps on your phone, so they work without a connection. Needs Android 8 or newer.</small>
       <a className="btn" href={`/android/${app.file}`} download={app.file}>Download for Android ({(app.size / 1e6).toFixed(1)} MB)</a>
-      <small>{hasPassword ? "" : "The app can't use Google sign-in, so set a password below first. "}Open the file on your phone, and allow the install if Android asks. Then sign in as <b>{username}</b> with your OpenMarks password.</small>
+      <small>Open the file on your phone, and allow the install if Android asks. Then sign in with Google{hasPassword && <>, or as <b>{username}</b> with your OpenMarks password</>}.</small>
     </section>
   );
 }

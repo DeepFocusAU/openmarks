@@ -3,6 +3,7 @@ package au.openmarks
 import android.content.ActivityNotFoundException
 import android.content.ClipData
 import android.content.Intent
+import android.os.Bundle
 import android.util.AtomicFile
 import android.util.Base64
 import android.util.Log
@@ -45,6 +46,17 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
     private fun run(method: String, a: JSONObject): Any? = when (method) {
         "account" -> app.site.account()
         "signIn" -> app.site.signIn(a.getString("server"), a.getString("username"), a.getString("password"))
+        "browserSignIn" -> {
+            // Shown as a browser tab over the app where the browser can do that, and as an ordinary page where it can't.
+            val page = Intent(Intent.ACTION_VIEW, app.site.browserPage(a.getString("server"))).putExtras(Bundle().apply { putBinder("android.support.customtabs.extra.SESSION", null) })
+            try {
+                activity.startActivity(page)
+            } catch (_: ActivityNotFoundException) {
+                throw IllegalStateException("This phone has no browser to sign in with. Use your username and password.")
+            }
+        }
+        "browserSignIn.back" -> app.site.browserReturned()
+        "browserSignIn.finish" -> app.site.finishBrowser()
         "server" -> app.site.move(a.getString("server"))
         "signOut" -> {
             app.site.signOut()

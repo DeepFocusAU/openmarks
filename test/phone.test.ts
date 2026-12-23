@@ -1,8 +1,9 @@
+import { createHash } from "node:crypto";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
-import { beforeEach, describe, expect, test } from "vitest";
+import { beforeEach, describe, expect, test, vi } from "vitest";
 import { buildApp } from "../server/app.ts";
 import { hashPassword } from "../server/auth.ts";
 import { openStore, type Store } from "../server/db.ts";
@@ -324,5 +325,39 @@ describe("sharing", () => {
     net.online = false;
     const m = await lib.saveMark(input);
     await expect(lib.share("mark", m.id, async () => {})).rejects.toThrow("before it can be shared");
+  });
+});
+
+describe("signing the app in from the browser", () => {
+  const secret = "s".repeat(43), challenge = createHash("sha256").update(secret).digest("base64url");
+  const post = (url: string, payload: object, more: object = {}) => app.inject({ method: "POST", url, payload, headers: { ...headers, ...more } });
+  const website = async () => ({ cookie: `openmarks_session=${(await post("/api/login", { username: "damo", password: PASSWORD })).cookies[0]!.value}` });
+  const code = async () => (await post("/api/device-code", { challenge }, await website())).json().code as string;
+
+  test("a code and the app's secret give a working token, once", async () => {
+    const c = await code();
+    const r = await post("/api/device-login", { code: c, secret, device: "Pixel" });
+    expect(r.json()).toEqual({ username: "damo", token: expect.any(String) });
+    expect((await app.inject({ url: "/api/sync", headers: { "x-openmarks-device": r.json().token } })).statusCode).toBe(200);
+    expect((await post("/api/device-login", { code: c, secret })).statusCode).toBe(401);
+  });
+  test("a code is no use without the secret, and a wrong guess uses it up", async () => {
+    const c = await code();
+    expect((await post("/api/device-login", { code: c, secret: "x".repeat(43) })).statusCode).toBe(401);
+    expect((await post("/api/device-login", { code: c, secret })).statusCode).toBe(401);
+    for (const bad of [{ code: null }, { code: {}, secret: [] }, { code: "", secret }]) expect((await post("/api/device-login", bad)).statusCode).toBe(401);
+  });
+  test("a code runs out, and stops when the person's access does", async () => {
+    const late = await code();
+    vi.useFakeTimers({ toFake: ["Date"], now: Date.now() + 6 * 60_000 });
+    try { expect((await post("/api/device-login", { code: late, secret })).statusCode).toBe(401); } finally { vi.useRealTimers(); }
+    const c = await code();
+    store.db.prepare("UPDATE users SET active = 0").run();
+    expect((await post("/api/device-login", { code: c, secret })).statusCode).toBe(403);
+  });
+  test("only the website can ask for a code", async () => {
+    expect((await post("/api/device-code", { challenge })).statusCode).toBe(401);
+    expect((await post("/api/device-code", { challenge }, { "x-openmarks-device": (await deviceLogin()).token })).statusCode).toBe(403);
+    expect((await post("/api/device-code", { challenge: "short" }, await website())).statusCode).toBe(400);
   });
 });

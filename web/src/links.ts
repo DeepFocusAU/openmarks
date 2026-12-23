@@ -14,6 +14,19 @@ export function targetOf(hash: string): Target | null {
 export const publicHash = (token: string) => `#view=${token}`;
 export const publicToken = (hash: string) => /^#view=([\w-]{43})/.exec(hash)?.[1] ?? null;
 
+/** Set when the Android app opened this page to be signed in: the hash of the secret it's keeping. Kept for the tab, as Google loses it too. */
+const APP_KEY = "openmarks.app";
+export const appChallenge = (hash: string) => /^#app=([\w-]{43})(?![\w-])/.exec(hash)?.[1] ?? null;
+const asked = appChallenge(location.hash);
+if (asked) sessionStorage.setItem(APP_KEY, asked);
+export const waitingApp = () => sessionStorage.getItem(APP_KEY);
+export function forgetApp() {
+  sessionStorage.removeItem(APP_KEY);
+  if (appChallenge(location.hash)) history.replaceState(null, "", location.pathname);
+}
+/** Names the app itself, so that Android can't hand the code to another one. */
+export const appLink = (code: string) => `intent://signed-in?code=${code}#Intent;scheme=openmarks;package=au.openmarks;end`;
+
 /** Kept for the tab, because signing in with Google leaves the page and comes back without the address. */
 const KEY = "openmarks.target";
 const first = targetOf(location.hash);

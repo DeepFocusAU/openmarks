@@ -5,7 +5,7 @@ import type { DepthSample, ImportResult, LayerStatus, Mark } from "../../../shar
 import { ApiError, fileName, importQuery, type Api } from "../api.ts";
 import { Library, type Reply } from "./library.ts";
 import { maps, onAreaDone } from "./maps.ts";
-import { handOver, native } from "./native.ts";
+import { handOver, native, onNative } from "./native.ts";
 import { shrink } from "./pictures.ts";
 
 export interface Account { server: string; username: string }
@@ -81,8 +81,9 @@ async function online(method: string, path: string, send?: object): Promise<Repl
   return r;
 }
 
-export async function signIn(server: string, username: string, password: string): Promise<Account> {
-  const r = await native<{ status: number; error: string | null; account: Account | null }>("signIn", { server, username, password });
+interface SignInReply { status: number; error: string | null; account: Account | null }
+export const signIn = async (server: string, username: string, password: string) => accept(await native<SignInReply>("signIn", { server, username, password }), server);
+async function accept(r: SignInReply, server: string): Promise<Account> {
   if (!r.account) {
     if (r.status === 0) throw new ApiError(0, `Can't reach OpenMarks at ${server}. Check the address, that OpenMarks is running, and that this phone is on the same Wi-Fi.`);
     throw new ApiError(r.status, r.error ?? (r.status === 401 ? "That username and password don't match." : "That address isn't an OpenMarks website, or it needs an update first."));
@@ -90,6 +91,28 @@ export async function signIn(server: string, username: string, password: string)
   account = r.account;
   await library.sync();
   return account;
+}
+/** Google refuses to work inside an app, so its sign-in happens on the website, in the phone's browser. */
+export const browserSignIn = (server: string) => native("browserSignIn", { server });
+const finishBrowser = async () => accept(await native<SignInReply>("browserSignIn.finish"), "the website");
+/** Calls back when the person returns from the browser, also if Android closed the app in the meantime. Returns a way to stop. */
+export function watchBrowserSignIn(on: { start: () => void; done: () => void; fail: (text: string) => void }): () => void {
+  let live = true;
+  const check = async () => {
+    if (!live || !(await native<boolean>("browserSignIn.back"))) return;
+    on.start();
+    try {
+      if (!account) await library.open();
+      await finishBrowser();
+      if (!library.status.syncedAt) throw new ApiError(0, library.status.message ?? "Signed in, but your marks couldn't be copied yet. Try again.");
+      on.done();
+    } catch (e) {
+      on.fail((e as Error).message);
+    }
+  };
+  onNative("signInReturned", () => void check());
+  void check();
+  return () => { live = false; };
 }
 /** Points the app at a new address for the same website. The sign-in moves with it. */
 export async function changeServer(server: string) {
@@ -116,6 +139,8 @@ export const phoneApi: Api = {
     layersKey = JSON.stringify(library.layers);
     await native("layers", { layers: library.layers });
     await maps.load();
+    // Back from signing in again, after Android closed the app in the meantime.
+    if (await native<boolean>("browserSignIn.back")) await finishBrowser().catch((e: Error) => console.warn(e.message));
     keepInStep();
     syncSoon(0);
     return { username: account.username, admin: false };
@@ -134,9 +159,10 @@ export const phoneApi: Api = {
     account = null;
     localStorage.removeItem("openmarks.view");
   },
-  loginOptions: async () => ({ google: false }),
+  loginOptions: async () => ({ google: true }),
+  googleSignIn: async (_invite, server = "") => { await browserSignIn(server); },
   google: async () => ({ available: false, email: null, password: true }),
-  googleSignIn: websiteOnly, googleConnect: websiteOnly, googleDisconnect: websiteOnly, changePassword: websiteOnly, addLayer: websiteOnly,
+  deviceCode: websiteOnly, googleConnect: websiteOnly, googleDisconnect: websiteOnly, changePassword: websiteOnly, addLayer: websiteOnly,
   devices: async () => [], removeDevice: websiteOnly,
   checkInvite: websiteOnly, join: websiteOnly, people: websiteOnly, setActive: websiteOnly, invite: websiteOnly, cancelInvite: websiteOnly,
 

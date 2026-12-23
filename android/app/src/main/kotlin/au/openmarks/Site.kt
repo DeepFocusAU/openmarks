@@ -1,13 +1,17 @@
 package au.openmarks
 
 import android.content.Context
+import android.net.Uri
 import android.os.Build
+import android.util.Base64
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.security.MessageDigest
+import java.security.SecureRandom
 
 class Reply(val status: Int, val body: ByteArray, val etag: String? = null, val location: String? = null, val type: String? = null) {
     val text get() = String(body)
@@ -59,6 +63,8 @@ fun siteAddress(typed: String): String? {
     val port = if (uri.port != -1) ":${uri.port}" else if (home && scheme == null) ":8080" else ""
     return "${scheme?.groupValues?.get(1)?.lowercase() ?: if (home) "http" else "https"}://${host.lowercase()}$port"
 }
+
+private const val UNREADABLE = "That address can't be read. Try marks.example.com or 192.168.1.20:8080."
 
 /** The website this phone belongs to. The sign-in stays in the app's private storage and never reaches the web page. */
 class Site(context: Context) {
@@ -112,22 +118,62 @@ class Site(context: Context) {
         return null
     }
 
+    /** From the link that comes back from the browser. */
+    @Volatile var browserCode: String? = null
+    fun browserReturned() = browserCode != null && prefs.contains("secret")
+
+    /** The website's sign-in page, for the phone's browser. It is given the hash of a secret kept here, so only this app can use what it sends back. */
+    fun browserPage(typed: String): Uri {
+        val address = siteAddress(typed) ?: throw IllegalArgumentException(UNREADABLE)
+        val base = find(address) ?: throw IllegalArgumentException("Can't reach OpenMarks at $address. Check the address and your connection.")
+        val options = (try { request("$base/api/login-options").json() } catch (_: IOException) { null }) ?: throw IllegalArgumentException("Can't reach OpenMarks at $address. Try again.")
+        if (!options.optBoolean("google")) throw IllegalArgumentException("Google sign-in isn't available at this address. Use your username and password.")
+        if (!options.optBoolean("app")) throw IllegalArgumentException("The website needs an update before Google can sign this app in. Use your username and password.")
+        val secret = base64(ByteArray(32).also(SecureRandom()::nextBytes))
+        browserCode = null
+        // Android may close the app while the browser is open, so these are written down.
+        prefs.edit().putString("secret", secret).putString("secretFor", base).commit()
+        return Uri.parse("$base/#app=${base64(MessageDigest.getInstance("SHA-256").digest(secret.toByteArray()))}")
+    }
+    private fun base64(b: ByteArray) = Base64.encodeToString(b, Base64.URL_SAFE or Base64.NO_PADDING or Base64.NO_WRAP)
+
+    fun finishBrowser(): JSONObject {
+        val code = browserCode
+        val secret = prefs.getString("secret", null)
+        val base = prefs.getString("secretFor", null)
+        browserCode = null
+        prefs.edit().remove("secret").remove("secretFor").commit()
+        if (code == null || secret == null || base == null) return failed(401, "That sign-in took too long. Try again.")
+        return enter(base, JSONObject().put("code", code).put("secret", secret))
+    }
+
+    private fun failed(status: Int, error: String?) = JSONObject().put("status", status).put("error", error ?: JSONObject.NULL).put("account", JSONObject.NULL)
+
     fun signIn(typed: String, username: String, password: String): JSONObject {
-        fun failed(status: Int, error: String?) = JSONObject().put("status", status).put("error", error ?: JSONObject.NULL).put("account", JSONObject.NULL)
-        val address = siteAddress(typed) ?: return failed(400, "That address can't be read. Try marks.example.com or 192.168.1.20:8080.")
+        val address = siteAddress(typed) ?: return failed(400, UNREADABLE)
         val base = find(address) ?: return failed(0, null)
+        return enter(base, JSONObject().put("username", username).put("password", password))
+    }
+    private fun enter(base: String, proof: JSONObject): JSONObject {
         val device = (if (Build.MODEL.startsWith(Build.MANUFACTURER, true)) Build.MODEL else "${Build.MANUFACTURER} ${Build.MODEL}").replaceFirstChar(Char::uppercase)
-        val body = JSONObject().put("username", username).put("password", password).put("device", device.take(100)).toString()
+        val body = proof.put("device", device.take(100)).toString()
         val r = try { request("$base/api/device-login", "POST", mapOf("x-openmarks" to "1"), body) } catch (_: IOException) { return failed(0, null) }
         val j = r.json()
         if (r.status != 200 || j == null || !j.has("token")) return failed(r.status, j?.optString("error")?.ifEmpty { null })
+        // The marks here, and changes not sent yet, belong to one person. They can't be handed to another by signing in again.
+        val mine = prefs.getString("username", null)
+        val name = j.getString("username")
+        if (mine != null && !mine.equals(name, ignoreCase = true)) {
+            try { request("$base/api/sync/device", "DELETE", mapOf("x-openmarks" to "1", "x-openmarks-device" to j.getString("token"))) } catch (_: IOException) { /* it stays in their list of phones */ }
+            return failed(403, "That signed in as $name, but this phone holds $mine's marks. Sign in as $mine, or sign out below first.")
+        }
         prefs.edit().putString("server", base).putString("username", j.getString("username")).putString("token", j.getString("token")).commit()
         awayUntil = 0
         return JSONObject().put("status", 200).put("error", JSONObject.NULL).put("account", account())
     }
 
     fun move(typed: String): JSONObject {
-        val address = siteAddress(typed) ?: throw IllegalArgumentException("That address can't be read. Try marks.example.com or 192.168.1.20:8080.")
+        val address = siteAddress(typed) ?: throw IllegalArgumentException(UNREADABLE)
         val base = find(address) ?: throw IllegalArgumentException("Can't reach OpenMarks at $address, so the address wasn't changed.")
         prefs.edit().putString("server", base).commit()
         awayUntil = 0
