@@ -45,6 +45,8 @@ export function buildApp(o: { store: Store; layers: Layers; secureCookies: boole
     google = o.google ?? null;
     const body = payload === undefined ? undefined : Buffer.isBuffer(payload) ? payload : Buffer.from(JSON.stringify(payload));
     const h: Record<string, string> = { "x-test-data": data, "x-test-google": `http://127.0.0.1:${(fake.address() as AddressInfo).port}/`, connection: "close" };
+    const ahead = Math.round(Date.now() - performance.timeOrigin - performance.now());
+    if (ahead > 60_000) h["x-test-ahead"] = String(ahead);
     if (body) Object.assign(h, { "content-length": String(body.length), ...(!Buffer.isBuffer(payload) && { "content-type": "application/json" }) });
     for (const [k, v] of Object.entries(headers)) if (v !== undefined) h[k] = v;
     const jar = Object.entries(cookies).map(([k, v]) => `${k}=${encodeURIComponent(v)}`).join("; ");

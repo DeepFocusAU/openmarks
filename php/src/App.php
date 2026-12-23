@@ -14,7 +14,7 @@ final class App
     private const PUBLIC = ['/api/public/:token', '/api/public/:token/photos/:id', '/api/public/:token/documents/:id'];
     private const OPEN = ['/api/login', '/api/health', '/api/login-options', '/api/google/start', '/api/device-login', '/api/invite', '/api/join', Google::CALLBACK, ...self::PUBLIC];
     /** A phone app stays signed in for good, so it can't change who gets in: that takes a sign-in on the website. */
-    private const NOT_FOR_DEVICES = '~^/api/(password|google|devices|logout|people|invites)(/|$)~';
+    private const NOT_FOR_DEVICES = '~^/api/(password|google|devices|device-code|logout|people|invites)(/|$)~';
     private const KEEP = 'private, max-age=31536000, immutable';
     private const PACK_BYTES = 4 << 20;
 
@@ -76,9 +76,9 @@ final class App
     {
         $routes = [
             'GET /api/health' => fn() => ['ok' => true],
-            'POST /api/login' => $this->login(...), 'POST /api/device-login' => $this->deviceLogin(...), 'POST /api/logout' => $this->logout(...),
+            'POST /api/login' => $this->login(...), 'POST /api/device-login' => $this->deviceLogin(...), 'POST /api/device-code' => $this->deviceCode(...), 'POST /api/logout' => $this->logout(...),
             'GET /api/me' => fn() => ['username' => $this->user['username'], 'admin' => $this->user['admin']], 'POST /api/password' => $this->password(...),
-            'GET /api/login-options' => fn() => ['google' => $this->googleHere() !== null],
+            'GET /api/login-options' => fn() => ['google' => $this->googleHere() !== null, 'app' => true],
             'POST /api/google/start' => $this->googleStart(...), 'POST /api/google/connect' => $this->googleConnect(...), 'GET ' . Google::CALLBACK => $this->googleBack(...),
             'GET /api/google' => fn() => ['available' => $this->googleHere() !== null, 'email' => $this->store->googleEmail($this->id()), 'password' => $this->hasPassword()],
             'DELETE /api/google' => $this->googleDisconnect(...),
@@ -240,8 +240,31 @@ final class App
     private function deviceLogin(): array
     {
         $b = $this->body();
-        $user = $this->checkLogin($b);
+        $user = array_key_exists('code', $b) ? $this->checkCode($b['code'], $b['secret'] ?? null) : $this->checkLogin($b);
         return ['username' => $user['username'], 'token' => $this->store->addDevice($user['id'], text($b['device'] ?? null, 100, 'Device name') ?: 'Phone')];
+    }
+    /**
+     * The app can also sign in through the phone's browser, where every way of signing in to the website works, Google included.
+     * It keeps a secret and opens the website with that secret's hash. The code the website hands back is no use without the secret.
+     */
+    private function deviceCode(): array
+    {
+        $challenge = $this->body()['challenge'] ?? null;
+        if (!is_string($challenge) || !preg_match('/^[A-Za-z0-9_-]{43}$/D', $challenge)) throw new HttpError(400, 'Start again from the app.');
+        $code = newToken();
+        // The prefix keeps these apart from Google sign-ins, which are remembered in the same place.
+        $this->scratch->remember("app:$code", ['user' => $this->user['username'], 'challenge' => $challenge], 300_000);
+        $this->note('app code', []);
+        return ['code' => $code];
+    }
+    private function checkCode(mixed $code, mixed $secret): array
+    {
+        $found = is_string($code) ? $this->scratch->take("app:$code") : null;
+        $user = $found && is_string($secret) && hash_equals($found['challenge'], base64url(hash('sha256', $secret, true))) ? $this->store->findUser($found['user']) : null;
+        $this->note('app sign-in', ['known' => $found !== null, 'ok' => (bool) $user]);
+        if (!$user) throw new HttpError(401, 'That sign-in took too long. Try again.');
+        if (!$user['active']) throw new HttpError(403, 'Your access has been turned off. Ask whoever invited you.');
+        return $user;
     }
     private function logout(): array
     {
