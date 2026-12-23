@@ -18,7 +18,7 @@ import { FilterDialog } from "./Filters.tsx";
 import { MarkList } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
 import { watchBrowserSignIn } from "./phone/api.ts";
-import { PhoneDialog, SyncButton } from "./phone/Phone.tsx";
+import { PhoneDialog, SyncButton, UpdateNotice } from "./phone/Phone.tsx";
 import { DrawBar, SelectBar, type Draw } from "./Select.tsx";
 import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
 import { PublicPage } from "./Public.tsx";
@@ -589,6 +589,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
             <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
           </div>
           <div className="notices">
+            {PHONE && <UpdateNotice onOpen={() => setOpen({ name: "phone" })} />}
             {!chart && !problem && <p className="notice">Loading the chart…</p>}
             {(problem || !basemap) && <div className="notice"><Problem text={problem ?? "The land map couldn't load, so only depth and marks are shown."} /></div>}
             {whereabouts.problem && <p className="notice" role="status">{whereabouts.problem}</p>}

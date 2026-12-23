@@ -35,7 +35,7 @@ export function Collections({ collections, marks, onShow, onExport, onShare, sha
   const theirs = collections.filter((c) => c.owner);
   return (
     <section className="view" aria-label="Collections">
-      <div className="filters"><p className="count"><span>{collections.length} collections{count(marks) > 0 && <small>{count(marks)} marks hidden</small>}</span><EyeLinks marks={marks} name="all marks" /></p></div>
+      <div className="filters"><p className="count"><span>{collections.length} {collections.length === 1 ? "collection" : "collections"}{count(marks) > 0 && <small>{count(marks)} marks hidden</small>}</span><EyeLinks marks={marks} name="all marks" /></p></div>
       <ul className="scroll list">
         {collections.filter((c) => !c.owner).map(row)}
         {theirs.length > 0 && <li className="group"><h3>Shared with me</h3></li>}

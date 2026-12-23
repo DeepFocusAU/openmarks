@@ -5,6 +5,7 @@ import { Dialog, GoogleLogo, Icon, Problem } from "../ui.tsx";
 import { browserSignIn, changeServer, currentAccount, library, signIn, watchBrowserSignIn, watchSync } from "./api.ts";
 import type { SyncStatus } from "./library.ts";
 import { maps, megabytes, type Area, type AreaSize } from "./maps.ts";
+import { updates, watchForUpdates } from "./updates.ts";
 
 const useRedraw = (watch: (fn: () => void) => () => void) => {
   const [, again] = useReducer((n: number) => n + 1, 0);
@@ -43,10 +44,12 @@ export function PhoneDialog({ status, view, onShow, onClose, onSignedOut }: {
   status: LayerStatus; view: () => ChartLayer["bounds"] | null; onShow: (b: ChartLayer["bounds"]) => void; onClose: () => void; onSignedOut: () => void;
 }) {
   useRedraw(watchSync);
+  useRedraw(updates.watch);
   const s = library.status, d = describe(s);
   return (
     <Dialog title="This phone" onClose={onClose}>
       <div className="phone">
+        {updates.next && <Version />}
         <section className="form" aria-label="Syncing">
           <div className="row spread"><p className={`sync-state ${d.tone}`} role="status"><strong>{d.title}</strong><small>{d.detail}</small></p>
             <button type="button" className="btn" disabled={s.phase === "syncing"} onClick={() => library.sync()}>Sync now</button></div>
@@ -55,8 +58,54 @@ export function PhoneDialog({ status, view, onShow, onClose, onSignedOut }: {
         </section>
         <Maps status={status} view={view} onShow={(b) => { onClose(); onShow(b); }} />
         <Account pending={s.pending} onSignedOut={onSignedOut} />
+        {!updates.next && <Version />}
       </div>
     </Dialog>
+  );
+}
+
+/** Offers a newer version over the chart, once for each version. */
+export function UpdateNotice({ onOpen }: { onOpen: () => void }) {
+  useRedraw(updates.watch);
+  useEffect(watchForUpdates, []);
+  if (!updates.next || updates.putOff) return null;
+  return (
+    <div className="notice update" role="status">
+      <p>Version {updates.next.version} is ready</p>
+      <div className="row"><button type="button" className="btn primary" onClick={() => { onOpen(); updates.install(); }}>Update</button><button type="button" className="btn" onClick={updates.later}>Later</button></div>
+    </div>
+  );
+}
+
+function Version() {
+  useRedraw(updates.watch);
+  const { next, state, progress, problem, current } = updates;
+  if (!next) return (
+    <section className="form" aria-label="App version">
+      <h3>App</h3>
+      <p role="status">Version {current}{state === "newest" && ". This is the newest."}</p>
+      <div className="row"><button type="button" className="btn" disabled={state === "checking"} onClick={() => updates.check(true)}>{state === "checking" ? "Checking…" : "Check for updates"}</button></div>
+      <Problem text={problem} />
+    </section>
+  );
+  const busy = state === "downloading" || state === "installing";
+  return (
+    <section className="form" aria-label="App version">
+      <h3>Version {next.version} is ready</h3>
+      {state === "asking" ? (
+        <>
+          <p>Android needs your permission first. Turn on “Allow from this source”, then come back here. You only do this once.</p>
+          <div className="row"><button type="button" className="btn primary" onClick={updates.allow}>Open the setting</button><button type="button" className="btn" onClick={updates.stopAsking}>Not now</button></div>
+        </>
+      ) : (
+        <>
+          <p>You have version {current}. OpenMarks closes to update, so open it again after a moment. Everything on this phone stays, including changes that haven't been sent.</p>
+          {state === "downloading" && <progress value={progress} max={1} aria-label="Downloading the new version" />}
+          <div className="row"><button type="button" className="btn primary" disabled={busy} onClick={updates.install}>{state === "downloading" ? "Downloading…" : state === "installing" ? "Installing…" : `Update now (${(next.size / 1e6).toFixed(1)} MB)`}</button></div>
+        </>
+      )}
+      <Problem text={problem} />
+    </section>
   );
 }
 

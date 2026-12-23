@@ -8,6 +8,8 @@ The arrow button shows where you are. It uses the phone's own receiver, so it wo
 
 You sign in once, with a username and password or with Google. Google sign-in opens the website in the phone's browser, because Google refuses to work inside apps. The phone stays signed in until you sign out on it, sign it out from the website's account menu, or change your password.
 
+The app looks for a newer version on the website it's signed in to, and offers to install it. It checks the download first, and Android only accepts one signed with the same key. Marks, unsent changes and downloaded maps stay on the phone. The first time, Android asks for permission for OpenMarks to install apps.
+
 ## Build it
 
 Needs the Android SDK (platform 36), JDK 21 and Gradle 9.4 or newer.
@@ -24,4 +26,5 @@ For a version to give out, make a folder with a key called `openmarks.jks` (alia
 - `web/src/phone/` is the part of the interface only the app has. `library.ts` holds the marks and does the syncing.
 - `Bridge.kt` is what that page can ask of the phone, and `MainActivity.kt` answers its requests for tiles and photos.
 - `Depth.kt` combines depth surveys as `server/layers.ts` does. Its test compares the two, with numbers written by `node test/phone-depths.ts`.
+- `Updates.kt` gets new versions from the website's `android/latest.json`, described in the main README.
 - `Downloads.kt` copies areas onto the phone. The land map comes from [OpenFreeMap](https://openfreemap.org).

@@ -14,8 +14,8 @@ android {
         applicationId = "au.openmarks"
         minSdk = 26
         targetSdk = 36
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
     buildFeatures { buildConfig = true }
     sourceSets["main"].assets.srcDir(web)
@@ -40,4 +40,6 @@ tasks.named("preBuild") { dependsOn(webBuilt) }
 dependencies {
     implementation("androidx.core:core:1.17.0")
     testImplementation("junit:junit:4.13.2")
+    // Android's own is left out of tests that run on a computer.
+    testImplementation("org.json:json:20250517")
 }
