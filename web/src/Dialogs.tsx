@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type Collection, type Device, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
-import { api } from "./api.ts";
+import { androidApp, api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
 import { People } from "./People.tsx";
 import { Dialog, GoogleLogo, Problem, Segmented, Toggle } from "./ui.tsx";
@@ -154,6 +154,20 @@ function Phones() {
   );
 }
 
+function AndroidApp({ username, hasPassword }: { username: string; hasPassword: boolean }) {
+  const [app, setApp] = useState<Awaited<ReturnType<typeof androidApp>>>(null);
+  useEffect(() => { androidApp().then(setApp, () => {}); }, []);
+  if (!app) return null;
+  return (
+    <section className="form people" aria-label="Android app">
+      <h3>Android app</h3>
+      <small>Keeps your marks and downloaded maps on your phone, so they work without a connection. Needs Android 8 or newer.</small>
+      <a className="btn" href={`/android/${app.file}`} download={app.file}>Download for Android ({(app.size / 1e6).toFixed(1)} MB)</a>
+      <small>{hasPassword ? "" : "The app can't use Google sign-in, so set a password below first. "}Open the file on your phone, and allow the install if Android asks. Then sign in as <b>{username}</b> with your OpenMarks password.</small>
+    </section>
+  );
+}
+
 export function AccountDialog({ username, admin, note, onClose, onSignedOut }: { username: string; admin: boolean; note?: string; onClose: () => void; onSignedOut: () => void }) {
   const [current, setCurrent] = useState("");
   const [next, setNext] = useState("");
@@ -165,6 +179,7 @@ export function AccountDialog({ username, admin, note, onClose, onSignedOut }: {
     <Dialog title={username} onClose={onClose}>
       <GoogleAccount note={note} />
       <Phones />
+      {!PHONE && <AndroidApp username={username} hasPassword={hasPassword} />}
       {admin && <People />}
       <form className="form" onSubmit={async (e) => {
         e.preventDefault();
