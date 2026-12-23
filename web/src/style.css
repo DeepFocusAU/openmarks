@@ -215,9 +215,8 @@ details .form { padding-top: 10px; }
 .profile.loading { padding: 14px 0; text-align: center; color: var(--muted); }
 
 /* The width is fixed, so the bar holds still while the numbers in it change. */
-.status { grid-area: 1 / 2; align-self: start; width: 33.4rem; max-width: 100%; min-height: 44px; display: grid; grid-template-columns: 1fr auto auto; align-items: stretch; pointer-events: none; font-size: .938rem; background: color-mix(in srgb, var(--surface) 92%, transparent); border-radius: 8px; box-shadow: 0 1px 3px rgb(11 34 51 / .25); overflow: hidden; white-space: nowrap; }
+.status { grid-area: 1 / 2; align-self: start; width: 24.5rem; max-width: 100%; min-height: 44px; display: grid; grid-template-columns: 1fr auto; align-items: stretch; pointer-events: none; font-size: .938rem; background: color-mix(in srgb, var(--surface) 92%, transparent); border-radius: 8px; box-shadow: 0 1px 3px rgb(11 34 51 / .25); overflow: hidden; white-space: nowrap; }
 .status > p { padding: 6px 12px; align-self: center; }
-.status > * + * { border-left: 1px solid var(--line); }
 .readout b { font-weight: inherit; }
 .readout i { display: inline-block; width: 10px; height: 10px; margin-right: 6px; border-radius: 50%; background: #1a73e8; }
 .readout i.stale { background: var(--off); }
@@ -231,7 +230,6 @@ details .form { padding-top: 10px; }
 .status .format:hover { background: var(--sunk); }
 .status .format:focus-visible { outline-offset: -3px; }
 .with-format { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
-.warning { color: var(--muted); }
 .notice { background: var(--surface); padding: 10px 16px; border-radius: 8px; box-shadow: var(--shadow); }
 .maplibregl-ctrl-bottom-left { display: flex; bottom: 0; left: 2px; }
 .maplibregl-ctrl-scale { background: color-mix(in srgb, var(--surface) 75%, transparent); border-color: var(--ink); color: var(--ink); font-family: inherit; }
@@ -323,17 +321,13 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
 
 /* The bar over the map depends on the room the map has, not the whole window, because the panel can be shut. */
 @container chart (max-width: 680px) {
-  .status { width: 20.6rem; min-height: 60px; grid-template: minmax(30px, auto) minmax(30px, auto) / auto 1fr; font-size: .906rem; }
-  .status > p { padding: 3px 12px; }
-  .status .readout { grid-column: 1 / -1; align-self: stretch; align-items: center; }
-  .status .format { min-height: 0; border-width: 1px 1px 0 0; }
-  .status .warning { border: 0; border-top: 1px solid var(--line); align-self: stretch; display: grid; align-items: center; }
+  .status { font-size: .906rem; }
 }
 @container chart (max-width: 480px) {
   /* A narrow map gives the bar the whole width, and the buttons go below it. */
   .status { grid-area: 1 / 1 / auto / -1; justify-self: center; width: 100%; max-width: 26rem; }
   .status > p { padding: 3px 10px; }
-  .readout { gap: 6px; }
+  .readout { gap: 0 6px; }
   .panel-toggle { grid-row: 2; align-self: start; }
   .tools-area { grid-row: 2; }
   .popup { padding: 12px 14px; }
@@ -346,7 +340,15 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
   .measure .total { flex: 1 0 100%; }
   .measure .segmented { margin-right: auto; }
 }
-@container chart (max-width: 340px) { .status { font-size: .844rem; } }
+/* In rem, so large text on the phone counts as a narrow map too. */
+@container chart (max-width: 21.25rem) {
+  .status { font-size: .844rem; }
+  .status > p { padding: 3px 8px; }
+  .status .format { padding: 0 8px; }
+  .status .format .icon { display: none; }
+  .readout { flex-wrap: wrap; gap: 0 4px; }
+  .readout i { width: 8px; height: 8px; margin-right: 4px; }
+}
 @container chart (max-height: 420px) {
   .overlay { padding: 8px 8px 30px; gap: 6px; }
   .layers { top: 8px; max-height: calc(100% - 16px); z-index: 4; }
