@@ -60,3 +60,17 @@
 .readout small { display: block; line-height: 1.2; }
 .shown-range { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
 .shown-range i { flex: 1; height: 10px; border-radius: 5px; }
+
+/* Marks kept off the map stay in the lists, with the eye crossed out. */
+.mark { display: flex; align-items: center; }
+.mark .item { min-width: 0; }
+.mark > .eye { margin-right: 8px; }
+.collection .icon-btn { width: 40px; }
+.eye { color: var(--muted); }
+.eye.off { color: var(--accent); }
+.link.eye { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); }
+.link.eye .icon { width: 1.2rem; height: 1.2rem; }
+.hid .item > :is(.symbol, .swatch, .name) { opacity: .55; }
+.kind .eye { margin-left: 0; }
+.count { flex-wrap: wrap; column-gap: 14px; row-gap: 0; }
+.count span small { display: block; line-height: 1.2; }

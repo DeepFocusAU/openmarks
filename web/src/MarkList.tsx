@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { formatPosition, type CoordFormat } from "../../shared/coords.ts";
 import type { DistanceUnit } from "../../shared/geo.ts";
 import { MARK_TYPES, type Collection, type Mark, type MarkType } from "../../shared/types.ts";
@@ -6,6 +6,7 @@ import { api, type BulkChange } from "./api.ts";
 import { radiusText } from "./Filters.tsx";
 import { NO_FILTER, oneCollection, type Filter } from "./filter.ts";
 import { typeLabel } from "./symbols.ts";
+import { EyeButton, EyeLinks, HiddenContext } from "./Visibility.tsx";
 import { Icon, MarkSymbol, Problem } from "./ui.tsx";
 
 interface Props {
@@ -30,6 +31,7 @@ interface Props {
 }
 
 export function MarkList({ marks, shown, collections, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onChanged }: Props) {
+  const hidden = useContext(HiddenContext), away = shown.filter((m) => hidden.ids.has(m.id)).length;
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [said, setSaid] = useState<string | null>(null);
@@ -67,7 +69,7 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onFilter
   const nameOf = (id: number) => collections.find((c) => c.id === id)?.name ?? "the collection";
   const only = oneCollection(filter), several = filter.collections && only === null;
   const chips: [string, Partial<Filter>][] = [
-    ...(several ? [[filter.collections!.length ? `${filter.collections!.length} of ${collections.length} collections` : "All collections hidden", { collections: null }] as [string, Partial<Filter>]] : []),
+    ...(several ? [[filter.collections!.length ? `${filter.collections!.length} of ${collections.length} collections` : "No collections", { collections: null }] as [string, Partial<Filter>]] : []),
     ...(filter.near ? [[`Within ${radiusText(filter.near.km, unit)} of ${formatPosition(filter.near.at[1], filter.near.at[0], coords)}`, { near: null }] as [string, Partial<Filter>]] : []),
     ...(filter.area ? [["Inside the drawn area", { area: null }] as [string, Partial<Filter>]] : []),
   ];
@@ -92,25 +94,27 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onFilter
         </div>
         {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => patch(clear)}>{text}<Icon name="close" /></button>)}</div>}
         <p className="count">
-          <span>{shown.length === marks.length ? `${marks.length} marks` : `${shown.length} of ${marks.length} marks`}</span>
+          <span>{shown.length === marks.length ? `${marks.length} marks` : `${shown.length} of ${marks.length} marks`}{away > 0 && <small>{away} hidden</small>}</span>
+          {!picked && <EyeLinks marks={shown} name="all listed marks" />}
           {marks.length > 0 && <button type="button" className="link" onClick={() => { onPicked(picked ? null : new Set()); setAsking(false); setSaid(null); setProblem(null); }}>{picked ? "Done" : "Select"}</button>}
-          {!picked && shown.length > 0 && <button type="button" className="link" onClick={() => onExport(shown)}>Export{shown.length < marks.length ? " these" : " all"}</button>}
+          {!picked && shown.length > 0 && <button type="button" className="link" aria-label={shown.length < marks.length ? "Export the listed marks" : "Export all marks"} onClick={() => onExport(shown)}>Export</button>}
           {picked && <button type="button" className="link" onClick={() => onPicked(new Set(chosen.length === shown.length ? [] : shown.map((m) => m.id)))}>{chosen.length === shown.length && shown.length ? "Clear" : "Select all"}</button>}
         </p>
       </div>
       <ul className="scroll list">
         {shown.map((m) => (
-          <li key={m.id}>
+          <li key={m.id} className={hidden.ids.has(m.id) ? "mark hid" : "mark"}>
             {picked ? (
               <label className="item"><input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(m.id)} /><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></label>
             ) : (
               <button type="button" className="item" onClick={() => onOpen(m)}><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></button>
             )}
+            {!picked && <EyeButton marks={[m]} name={m.name} />}
           </li>
         ))}
         {!shown.length && (
           <li className="empty">
-            {marks.length ? <>{filter.collections?.length === 0 ? "Every collection is hidden." : "No marks match."} <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
+            {marks.length ? <>{filter.collections?.length === 0 ? "No collection is ticked in the filter." : "No marks match."} <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
               : <>No marks yet. Add one on the map, or import a GPX, KML or KMZ file.</>}
           </li>
         )}
@@ -142,6 +146,8 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onFilter
             </div>
             <div className="row">
               <button type="button" className="btn" disabled={!chosen.length} onClick={() => onExport(chosen)}><Icon name="download" />Export</button>
+              <button type="button" className="icon-btn" aria-label="Hide selected marks on the map" title="Hide on the map" disabled={!chosen.some((m) => !hidden.ids.has(m.id))} onClick={() => hidden.set(chosen, true)}><Icon name="eyeOff" /></button>
+              <button type="button" className="icon-btn" aria-label="Show selected marks on the map" title="Show on the map" disabled={!chosen.some((m) => hidden.ids.has(m.id))} onClick={() => hidden.set(chosen, false)}><Icon name="eye" /></button>
               {mine.some((c) => c.id === only && !c.isDefault) && <button type="button" className="btn" disabled={locked} onClick={() => change({ removeCollection: only! }, `Took ${plural} out of ${nameOf(only!)}.`)}>Take out</button>}
               <button type="button" className="icon-btn" aria-label="Delete selected marks" disabled={locked} onClick={() => setAsking(true)}><Icon name="trash" /></button>
             </div>

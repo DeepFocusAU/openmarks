@@ -8,6 +8,7 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 
 - **Marks:** name, type, position, description, origin, confirmed or not, depth, notes, web links, any extra details, photos, created and modified dates. A mark can be in several collections.
 - **Many at once:** select marks by Shift and click, a tap, a box or a drawn shape. Then move, copy, delete, export or change them together, or drag them to a new position.
+- **Show and hide:** an eye on every mark and collection keeps it off the map without deleting it, one at a time, for a selection, or all at once.
 - **Finding marks:** filter by any set of collections, type, words, distance from a place, or an area drawn on the map. Each collection can have its own colours.
 - **Documents:** attach PDFs, Office files, text, pictures, GPX, KML, KMZ or ZIP files to a mark, up to 25 MB each. They are kept in the library and its backups, but not in exports.
 - **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees, and UTM can be typed too.

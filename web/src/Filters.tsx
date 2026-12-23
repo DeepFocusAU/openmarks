@@ -34,8 +34,8 @@ export function FilterDialog({ filter, marks, left, collections, coords, unit, o
       <div className="form">
         <fieldset className="field"><legend>Collections</legend>
           <div className="row">
-            <button type="button" className="btn" onClick={() => onFilter({ ...filter, from: null, collections: null })}>Show all</button>
-            <button type="button" className="btn" onClick={() => onFilter({ ...filter, from: null, collections: [] })}>Hide all</button>
+            <button type="button" className="btn" onClick={() => onFilter({ ...filter, from: null, collections: null })}>Tick all</button>
+            <button type="button" className="btn" onClick={() => onFilter({ ...filter, from: null, collections: [] })}>Untick all</button>
           </div>
           <div className="checks">
             {collections.map((c) => (

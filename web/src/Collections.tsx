@@ -1,8 +1,9 @@
-import { useState, type FormEvent } from "react";
+import { useContext, useState, type FormEvent } from "react";
 import type { Collection, Mark, Sharing } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { collectionSharedWith } from "./Share.tsx";
 import { isLight, symbolUrl } from "./symbols.ts";
+import { EyeButton, EyeLinks, HiddenContext } from "./Visibility.tsx";
 import { Dialog, Icon, Problem } from "./ui.tsx";
 
 interface Props {
@@ -16,21 +17,25 @@ interface Props {
 }
 export function Collections({ collections, marks, onShow, onExport, onShare, sharing, onChanged }: Props) {
   const [editing, setEditing] = useState<Collection | "new" | null>(null);
+  const hidden = useContext(HiddenContext), count = (list: Mark[]) => list.filter((m) => hidden.ids.has(m.id)).length;
   const row = (c: Collection) => {
     const inside = marks.filter((m) => m.collectionIds.includes(c.id));
+    const away = count(inside);
     const who = c.owner ? null : collectionSharedWith(c.id, sharing);
     return (
-      <li key={c.id} className="collection">
-        <button type="button" className="item" onClick={() => onShow(c)}>{c.color && <i className="swatch" style={{ background: c.color }} />}<span className="name">{c.name}<small>{inside.length} {inside.length === 1 ? "mark" : "marks"}{c.owner && `, from ${c.owner}`}{c.description && `, ${c.description}`}</small>{who && <small>Shared with {who === "Everyone" ? "everyone" : who}</small>}</span></button>
+      <li key={c.id} className={away && away === inside.length ? "collection hid" : "collection"}>
+        <button type="button" className="item" onClick={() => onShow(c)}>{c.color && <i className="swatch" style={{ background: c.color }} />}<span className="name">{c.name}<small>{inside.length} {inside.length === 1 ? "mark" : "marks"}{away > 0 && (away === inside.length ? ", hidden" : `, ${away} hidden`)}{c.owner && `, from ${c.owner}`}{c.description && `, ${c.description}`}</small>{who && <small>Shared with {who === "Everyone" ? "everyone" : who}</small>}</span></button>
         <button type="button" className="icon-btn" aria-label={c.owner || c.isDefault ? `Link to ${c.name}` : `Share ${c.name}`} onClick={() => onShare(c)}><Icon name="share" /></button>
         {inside.length > 0 && <button type="button" className="icon-btn" aria-label={`Export ${c.name}`} onClick={() => onExport(c, inside)}><Icon name="download" /></button>}
         {!c.isDefault && !c.owner && <button type="button" className="icon-btn" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}><Icon name="edit" /></button>}
+        <EyeButton marks={inside} name={c.name} />
       </li>
     );
   };
   const theirs = collections.filter((c) => c.owner);
   return (
     <section className="view" aria-label="Collections">
+      <div className="filters"><p className="count"><span>{collections.length} collections{count(marks) > 0 && <small>{count(marks)} marks hidden</small>}</span><EyeLinks marks={marks} name="all marks" /></p></div>
       <ul className="scroll list">
         {collections.filter((c) => !c.owner).map(row)}
         {theirs.length > 0 && <li className="group"><h3>Shared with me</h3></li>}

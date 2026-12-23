@@ -22,6 +22,7 @@ import { PhoneDialog, SyncButton } from "./phone/Phone.tsx";
 import { DrawBar, SelectBar, type Draw } from "./Select.tsx";
 import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
 import { PublicPage } from "./Public.tsx";
+import { HiddenContext, useHidden } from "./Visibility.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
 import { CollectionsContext, Dialog, FormatToggle, GoogleLogo, Icon, isPhone, lookOf, Problem } from "./ui.tsx";
 
@@ -310,6 +311,9 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   }), [refresh]);
 
   const shown = useMemo(() => applyFilter(marks, filter), [marks, filter]);
+  const hidden = useHidden(username, marks);
+  /** The listed marks that are on the map. */
+  const visible = useMemo(() => shown.filter((m) => !hidden.ids.has(m.id)), [shown, hidden.ids]);
   const chosen = useMemo(() => (picked ? shown.filter((m) => picked.has(m.id)) : []), [shown, picked]);
   const only = oneCollection(filter);
   const own = useMemo(() => collections.filter((c) => !c.owner), [collections]);
@@ -340,8 +344,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const hash = here && hashOf(here);
   useEffect(() => { if (chart) history.replaceState(null, "", hash ?? location.pathname); }, [chart, hash]);
 
-  useEffect(() => { chart?.setMarks((openMark && !shown.includes(openMark) ? [...shown, openMark] : shown).map((m) => ({ ...m, ...lookOf(m, collections) }))); }, [chart, shown, openMark, collections]);
-  useEffect(() => { chart?.setPicked(chosen); }, [chart, chosen]);
+  useEffect(() => { chart?.setMarks((openMark && !shown.includes(openMark) && !hidden.ids.has(openMark.id) ? [...visible, openMark] : visible).map((m) => ({ ...m, ...lookOf(m, collections) }))); }, [chart, shown, visible, hidden.ids, openMark, collections]);
+  useEffect(() => { chart?.setPicked(chosen.filter((m) => !hidden.ids.has(m.id))); }, [chart, chosen, hidden.ids]);
   useEffect(() => {
     chart?.setZones([...(filter.near ? [circle(filter.near.at, filter.near.km * 1000)] : []), ...(filter.area ? [filter.area] : []), ...(draw && draw.path.length > 2 ? [draw.path] : [])]);
   }, [chart, filter.near, filter.area, draw]);
@@ -444,7 +448,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   };
   finish.current = (ring) => {
     if (draw?.for === "filter") setFilter({ ...filter, area: ring });
-    else select(new Set([...(picked ?? []), ...shown.filter((m) => inside([m.lng, m.lat], ring)).map((m) => m.id)]));
+    else select(new Set([...(picked ?? []), ...visible.filter((m) => inside([m.lng, m.lat], ring)).map((m) => m.id)]));
     setDraw(null);
   };
   boxed.current = (ring) => { if (!draw && !measure && view.name !== "form") finish.current(ring); };
@@ -559,6 +563,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
 
   return (
     <CollectionsContext value={collections}>
+    <HiddenContext value={hidden}>
     <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
       <main className="chart" aria-label="Chart">
         <div ref={container} className="map" />
@@ -569,7 +574,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
             <button type="button" className="tool zoom" aria-label="Zoom in" onClick={() => chart?.map.zoomIn()}><Icon name="zoomIn" /></button>
             <button type="button" className="tool zoom" aria-label="Zoom out" onClick={() => chart?.map.zoomOut()}><Icon name="zoomOut" /></button>
             <LocationButton location={whereabouts} />
-            <button type="button" className="tool extra" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(shown, padding())}><Icon name="fit" /></button>
+            <button type="button" className="tool extra" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(visible, padding())}><Icon name="fit" /></button>
             <button type="button" className="tool extra" aria-label="Go to position" title="Go to position" onClick={() => setOpen({ name: "goto" })}><Icon name="target" /></button>
             <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
             <button type="button" className="tool extra" aria-label="Select marks" title="Select marks" aria-pressed={!!picked} onClick={() => { setLayersOpen(false); select(picked ? null : new Set()); }}><Icon name="select" /></button>
@@ -661,6 +666,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
         through={sharedItem.mark ? markSharedWith({ ...sharedItem.mark, id: 0 }, collections, sharing) : []} onClose={() => setOpen(null)} onChanged={refresh} />}
       {open?.name === "missing" && <Dialog title={`That ${open.kind} isn't available`} onClose={() => setOpen(null)}><p>It was deleted, or it hasn't been shared with you. You're signed in as {username}.</p></Dialog>}
     </div>
+    </HiddenContext>
     </CollectionsContext>
   );
 }

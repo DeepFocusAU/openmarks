@@ -5,6 +5,7 @@ import type { Collection, DepthSample, ChartLayer, Mark } from "../../shared/typ
 import { api } from "./api.ts";
 import { depthText } from "./settings.ts";
 import { typeLabel } from "./symbols.ts";
+import { EyeButton } from "./Visibility.tsx";
 import { FormatToggle, Icon, MarkSymbol, Problem } from "./ui.tsx";
 
 interface Props {
@@ -90,7 +91,7 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
         {!mark.owner && <button type="button" className="icon-btn" aria-label="Edit mark" onClick={onEdit}><Icon name="edit" /></button>}
       </header>
       <div className="scroll detail">
-        <p className="kind"><MarkSymbol mark={mark} />{typeLabel(mark.type)}<span className={mark.confirmed ? "tag yes" : "tag"}>{mark.confirmed ? "Confirmed" : "Not confirmed"}</span></p>
+        <p className="kind"><MarkSymbol mark={mark} />{typeLabel(mark.type)}<span className={mark.confirmed ? "tag yes" : "tag"}>{mark.confirmed ? "Confirmed" : "Not confirmed"}</span><EyeButton marks={[mark]} name={mark.name} /></p>
         <div className="position-row">
           <button type="button" className="position mono" aria-label={`Copy position ${position}`} onClick={() => navigator.clipboard?.writeText(position).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
             {position}<small>{copied ? "Copied" : "Copy"}</small>
