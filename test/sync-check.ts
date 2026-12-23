@@ -88,9 +88,10 @@ await step("the app's own sync works, even when replies go missing", async () =>
   const files: Record<string, Buffer> = { photo: jpg, doc: Buffer.from("hello") };
   const host: Host = {
     load: async () => saved, save: async (j) => { saved = j; },
+    // Every fourth: a sync with nothing to do makes three requests, so losing every third would fail them all.
     http: async (method, path, send = {}) => {
       const r = await call(method, path, send.file ? files[send.file] : (send.json as object | undefined), send.etag ? { "if-none-match": send.etag } : {});
-      return n++ % 3 === 2 ? { status: 0, body: "" } : { status: r.status, body: r.bytes.toString(), etag: r.headers.get("etag") ?? undefined };
+      return n++ % 4 === 2 ? { status: 0, body: "" } : { status: r.status, body: r.bytes.toString(), etag: r.headers.get("etag") ?? undefined };
     },
   };
   const lib = new Library(host);
