@@ -85,6 +85,7 @@ input[type=checkbox], input[type=radio] { width: 20px; height: 20px; accent-colo
 }
 .count { display: flex; align-items: center; gap: 16px; color: var(--muted); min-height: 32px; }
 .count span { margin-right: auto; }
+.count strong { white-space: nowrap; }
 .list li + li { border-top: 1px solid var(--hair); }
 .item { display: flex; align-items: center; gap: 11px; width: 100%; min-height: 54px; padding: 7px 16px; border: 0; background: none; text-align: left; cursor: pointer; }
 .item:hover { background: var(--sunk); }
@@ -387,7 +388,9 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
   .sheet-full .overlay { visibility: hidden; }
   .sheet-half .tool.extra { display: none; }
   .panel, .panel-shut .panel { display: flex; position: absolute; inset: auto 0 0; z-index: 2; border: 0; border-radius: 16px 16px 0 0; box-shadow: 0 -4px 22px rgb(11 34 51 / .22); transition: height .25s ease; }
-  .sheet-low .panel { height: var(--low); overflow: hidden; }
+  /* Clipped at every height: without that, Chromium leaves a blank strip at the top of the map, as tall as the footer that sticks to the bottom. */
+  .panel { overflow: hidden; }
+  .sheet-low .panel { height: var(--low); }
   .sheet-low .view-foot { display: none; }
   .sheet-half .panel { height: 52dvh; }
   .sheet-full .panel { height: calc(100dvh - 40px); }
