@@ -161,13 +161,15 @@ class MainActivity : Activity() {
             recreate()
             return true
         }
-        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse {
+        override fun shouldInterceptRequest(view: WebView, request: WebResourceRequest): WebResourceResponse? {
             val url = request.url
             val path = url.path ?: "/"
             return when {
                 url.host == Charts.LAND_HOST -> later(if (path.endsWith(".png")) "image/png" else if (path.endsWith(".pbf")) "application/x-protobuf" else "application/json") {
                     app.charts.land(url.toString())
                 }
+                // Satellite and ocean pictures come straight from their websites, and aren't kept.
+                url.scheme == "https" && url.host in BACKDROP_HOSTS -> null
                 url.host != HOST -> none()
                 path.startsWith("/tiles/depth/") -> tile(path.removePrefix("/tiles/depth/")).let { (z, x, y) -> later("image/png") { app.charts.depthTile(z, x, y) } }
                 path.startsWith("/tiles/image/") -> path.removePrefix("/tiles/image/").split("/", limit = 2).let { (id, rest) -> tile(rest).let { (z, x, y) -> later("image/webp") { app.charts.imageTile(id, z, x, y) } } }
@@ -201,7 +203,10 @@ class MainActivity : Activity() {
     }
 
     private companion object {
-        const val CSP = "default-src 'self'; img-src 'self' data: blob: https://${Charts.LAND_HOST}; connect-src 'self' blob: https://${Charts.LAND_HOST}; " +
+        /** The hosts of BACKDROPS in web/src/chart.ts. */
+        val BACKDROP_HOSTS = listOf("tiles.maps.eox.at", "maps.six.nsw.gov.au", "wms.gebco.net")
+        val MAP_HOSTS = (BACKDROP_HOSTS + Charts.LAND_HOST).joinToString(" ") { "https://$it" }
+        val CSP = "default-src 'self'; img-src 'self' data: blob: $MAP_HOSTS; connect-src 'self' blob: $MAP_HOSTS; " +
             "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-src 'none'"
     }
 }
