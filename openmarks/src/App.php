@@ -87,7 +87,7 @@ final class App
             'GET /api/places' => $this->places(...),
             'GET /api/collections' => fn() => $this->store->listCollections($this->id()), 'POST /api/collections' => $this->addCollection(...),
             'PUT /api/collections/:id' => $this->editCollection(...), 'DELETE /api/collections/:id' => $this->deleteCollection(...),
-            'GET /api/marks' => fn() => $this->store->listMarks($this->id()), 'POST /api/marks' => $this->addMark(...), 'POST /api/marks/bulk' => $this->bulk(...), 'POST /api/marks/copy' => $this->copyMarks(...),
+            'GET /api/marks' => fn() => $this->sendIfChanged($this->store->listMarks($this->id())), 'POST /api/marks' => $this->addMark(...), 'POST /api/marks/bulk' => $this->bulk(...), 'POST /api/marks/copy' => $this->copyMarks(...),
             'PUT /api/marks/:id' => $this->editMark(...), 'DELETE /api/marks/:id' => $this->deleteMark(...),
             'POST /api/marks/:id/photos' => $this->addPhoto(...), 'GET /api/photos/:id' => $this->photo(...), 'DELETE /api/photos/:id' => $this->deletePhoto(...),
             'POST /api/marks/:id/documents' => $this->addDocument(...), 'GET /api/documents/:id' => $this->document(...), 'DELETE /api/documents/:id' => $this->deleteDocument(...),
