@@ -60,6 +60,8 @@ Caddy gets the HTTPS certificate. Everything you create is in `data/`. A copy of
 
 To let people download the Android app from their account window, make a folder called `android` beside the website's `index.html`. Put your signed `.apk` in it, with a `latest.json` such as `{"version": "1.0", "file": "OpenMarks-1.0.apk", "size": 3440355}`. Anyone who knows the address can download the file, but the app shows nothing without a login. Without the folder, nothing is offered.
 
+On a PHP web host, `/download` is a page anyone can open to get the app. It reads the same `latest.json`, so it always offers the newest version.
+
 ## Who can use it
 
 There is no open sign-up. The first login made is the admin's. The admin creates invite links from the account menu, each letting in one person within 7 days, and can turn anyone's access off again. Everyone keeps their own marks, and nobody else sees them unless they are shared. Chart layers are shared, and only the admin can change them.
