@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import Database from "better-sqlite3";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
@@ -119,17 +119,28 @@ test("imports and exports are the same", async () => {
     const [n, p] = await Promise.all(ask.map((get) => get({ method: "POST", url: "/api/marks", payload: { name: "Link", type: "wreck", lat: -36, lng: 150, links: [link] } })));
     expect([link, p!.statusCode, JSON.parse(p!.body).error]).toEqual([link, n!.statusCode, JSON.parse(n!.body).error]);
   }
+  // Marks in coloured collections, one with only digits for a name, at places where UTM and minutes round or change zone.
+  const spots = [[-33.8568, 151.2153], [60.5, 5.3], [78.2, 15.6], [84.5, 10], [-80.5, 0], [0, 0], [-0.0000001, 179.9999999], [12.99999999, -180], [-33.99999, 149.999995], [83.9, 41.9]];
+  for (const get of ask) {
+    const at: number[] = [];
+    for (const c of [{ name: "2003", color: "#ff8800" }, { name: "Blue <&>", color: "#0000ff", labelColor: "#112233" }, { name: "Label", labelColor: "#abcdef" }, { name: "Plain" }])
+      at.push((JSON.parse((await get({ method: "POST", url: "/api/collections", payload: { description: "", ...c } })).body) as { id: number }).id);
+    for (const [i, [lat, lng]] of spots.entries())
+      expect((await get({ method: "POST", url: "/api/marks", payload: { name: `Spot ${i}`, type: i % 2 ? "reef" : "spear", lat, lng, collectionIds: [at[i % 4], at[(i + 1) % 4]], notes: "See www.a.example/x, or\u00a0https://b.example\u00a0now  \n\n\n\nend  ",
+        description: "HTTPS://c.example\ntext \r\nxhttps://d.example (http://e.example/a_(b)) 'www.f.example' \u2028", origin: "www.g.example", links: ["https://h.example"], extra: [{ name: "Site", value: "http://i.example é" }] } })).statusCode).toBe(200);
+  }
   const marks = await Promise.all(ask.map(async (get) => (JSON.parse((await get({ url: "/api/marks" })).body) as { id: number; createdAt: string; updatedAt: string; name: string }[])));
   // Marks without a date get the time they were imported, which differs between the two.
   const steady = (s: string) => s.replace(/20[2-9]\d-\d\d-\d\dT[\d:.]+Z/g, (d) => (d.startsWith("2020") ? d : "now"));
   expect(steady(JSON.stringify(marks[1]))).toBe(steady(JSON.stringify(marks[0]).replace(/"lat":(-?\d+),"lng"/g, '"lat":$1,"lng"')));
   const markIds = marks[0]!.map((m) => m.id);
-  for (const format of ["gpx", "kml", "kmz"]) {
-    const [n, p] = await Promise.all(ask.map((get) => get({ method: "POST", url: "/api/export", payload: { format, title: "A & B", markIds } })));
+  for (const [format, withoutLinks] of [["gpx"], ["kml"], ["kmz"], ["gpx", true], ["kml", true]] as const) {
+    const [n, p] = await Promise.all(ask.map((get) => get({ method: "POST", url: "/api/export", payload: { format, title: "A & B", markIds, withoutLinks } })));
     if (format !== "kmz") expect(steady(p!.body)).toBe(steady(n!.body));
     else {
       const [a, b] = [n!, p!].map((r) => unzipSync(r.rawPayload)) as [Record<string, Uint8Array>, Record<string, Uint8Array>];
       expect(Object.keys(b)).toEqual(Object.keys(a));
+      expect(steady(Buffer.from(b["doc.kml"]!).toString())).toBe(steady(Buffer.from(a["doc.kml"]!).toString()));
       expect(Buffer.from(b["files/photo-1.jpg"]!).equals(jpg)).toBe(true);
     }
     // And the PHP server's file can be read back in.
@@ -155,6 +166,11 @@ test("large and turned photos are made fit for a browser", async () => {
     const r = await get({ method: "POST", url: `/api/marks/${mark.id}/photos`, payload: await sharp({ create: { width: 20, height: 9, channels: 3, background: "red" } })[f]().toBuffer() });
     expect(r.statusCode, f).toBe(200);
   }
+});
+
+test("pages may load from the same places", async () => {
+  const [, policy] = /Content-Security-Policy "(.*)"/.exec(readFileSync(new URL("../public/.htaccess", import.meta.url), "utf8"))!;
+  expect(policy).toBe((await ask[0]!({ url: "/api/health" })).headers["content-security-policy"]);
 });
 
 test("the return from Google drops the web address that firewalls refuse", async () => {

@@ -5,7 +5,7 @@ namespace OpenMarks;
 // A warning printed into a reply would break it, so they only go to the log.
 ini_set('display_errors', '0');
 error_reporting(E_ALL);
-foreach (['Util', 'Store', 'Shares', 'Auth', 'Google', 'Files', 'Places', 'Exchange', 'Layers', 'App'] as $f) require_once __DIR__ . "/src/$f.php";
+foreach (['Util', 'Store', 'Shares', 'Auth', 'Google', 'Files', 'Places', 'Positions', 'Exchange', 'Layers', 'App'] as $f) require_once __DIR__ . "/src/$f.php";
 
 /** Settings come from settings.json in the data folder: publicUrl, and adminEmail for the owner's Google address. */
 function config(string $dataDir): array

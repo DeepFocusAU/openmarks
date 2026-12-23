@@ -42,7 +42,7 @@ Header always set Strict-Transport-Security "max-age=31536000"
   Header set X-Content-Type-Options nosniff
   Header set X-Frame-Options DENY
   Header set Referrer-Policy strict-origin-when-cross-origin
-  Header set Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' blob: https://tiles.openfreemap.org; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  Header set Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org https://tiles.maps.eox.at https://maps.six.nsw.gov.au https://wms.gebco.net; connect-src 'self' blob: https://tiles.openfreemap.org https://tiles.maps.eox.at https://maps.six.nsw.gov.au https://wms.gebco.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   Header set Cache-Control no-cache
 </FilesMatch>
 <If "%{REQUEST_URI} =~ m#^/assets/#">

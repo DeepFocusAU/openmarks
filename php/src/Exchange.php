@@ -64,39 +64,74 @@ final class Exchange
     {
         return "files/photo-$id." . (self::EXTENSION[$mime] ?? 'jpg');
     }
-    /** `$collections` gives the collection names for a mark, so that importing the file again can restore them. `$mime` is given for a KMZ, whose photos are inside. */
+    /** A copy to pass on without photos or web addresses, including any inside its text. */
+    public static function withoutLinks(array $m): array
+    {
+        $plain = fn(string $s) => trimmed(preg_replace(['~\b(?:https?://|www\.)[^\s\x{A0}\x{FEFF}\p{Z}<>"\']+~iu', '/[ \t]+(?=[\n\r\x{2028}\x{2029}]|\z)/u', '/\n{3,}/'], ['', '', "\n\n"], $s));
+        return [...$m, 'description' => $plain($m['description']), 'notes' => $plain($m['notes']), 'origin' => $plain($m['origin']), 'links' => [], 'photoIds' => [],
+            'extra' => array_map(fn($d) => ['name' => $d['name'], 'value' => $plain($d['value'])], $m['extra'])];
+    }
+
+    /** KML writes colours as alpha, blue, green, red. */
+    private static function kmlColor(string $hex): string
+    {
+        return 'ff' . substr($hex, 5, 2) . substr($hex, 3, 2) . substr($hex, 1, 2);
+    }
+    /** The card Google Earth opens for a mark. Styles are inline, because it ignores style sheets. */
+    private static function card(array $m, array $photos): string
+    {
+        $lines = fn(string $s) => str_replace("\n", '<br/>', self::esc($s));
+        $row = fn(string $name, string $value) => '<tr><td style="color:#9fb6c6;padding:2px 12px 2px 0;vertical-align:top">' . self::esc($name) . '</td><td style="padding:2px 0">' . $value . '</td></tr>';
+        $utm = Positions::utm($m['lat'], $m['lng']);
+        $rows = [
+            $row('Position', self::esc(Positions::ddm($m['lat'], $m['lng']))), $utm !== '' ? $row('UTM', $utm) : '',
+            $m['depth'] === null ? '' : $row('Depth', self::plain($m['depth']) . ' m'), $row('Type', self::esc($m['type'])), $row('Confirmed', $m['confirmed'] ? 'Yes' : 'No'),
+            $m['origin'] !== '' ? $row('Origin', self::esc($m['origin'])) : '', ...array_map(fn($d) => $row($d['name'], $lines($d['value'])), $m['extra']),
+            ...array_map(fn($l) => $row('Link', '<a style="color:#8fd0ff" href="' . self::esc($l) . '">' . self::esc($l) . '</a>'), $m['links']),
+        ];
+        return '<div style="width:360px;background:#0e2a3f;color:#fff;font-family:Arial,sans-serif;font-size:14px;line-height:1.45;padding:14px">'
+            . implode('', array_map(fn($src) => '<img src="' . $src . '" width="360" style="margin-bottom:10px"/>', $photos))
+            . ($m['description'] !== '' ? '<p style="margin:0 0 10px">' . $lines($m['description']) . '</p>' : '')
+            . ($m['notes'] !== '' ? '<p style="margin:0 0 10px;padding:8px 10px;background:#1d4562"><b>Notes</b><br/>' . $lines($m['notes']) . '</p>' : '')
+            . '<table style="color:#fff;font-size:14px">' . implode('', $rows) . '</table></div>';
+    }
+
+    /** `$collections` gives the collections a mark is in, so that importing the file again can restore them. The first is the folder it goes in. `$mime` is given for a KMZ, whose photos are inside. */
     public static function kml(string $title, array $marks, callable $collections, ?callable $mime = null): string
     {
-        $id = fn(string $t) => str_replace(' ', '-', $t);
-        $data = fn(string $name, string $value) => "<Data name=\"$name\"><value>" . self::esc($value) . '</value></Data>';
-        $styles = $places = [];
-        foreach (MARK_TYPES as $t) $styles[] = "    <Style id=\"{$id($t)}\">
-      <IconStyle><color>" . self::KML_COLOR[$t] . '</color><scale>1.1</scale><Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon><hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle>
-    </Style>';
+        $data = fn(string $name, string $value) => "          <Data name=\"$name\"><value>" . self::esc($value) . "</value></Data>\n";
+        $styles = $folders = [];
         foreach ($marks as $m) {
-            // Google Earth reads the description as HTML.
-            $balloon = [];
-            if ($mime) foreach ($m['photoIds'] as $p) $balloon[] = '<img src="' . self::photoPath($p, $mime($p)) . '" width="400"/>';
-            $balloon[] = str_replace("\n", '<br/>', self::esc(self::fullDescription($m)));
-            $places[] = '    <Placemark>
-      <name>' . self::esc($m['name']) . '</name>
-      <description>' . self::esc(implode('<br/>', $balloon)) . '</description>
-      <TimeStamp><when>' . self::esc($m['createdAt']) . '</when></TimeStamp>
-      <styleUrl>#' . $id($m['type']) . '</styleUrl>
-      <ExtendedData>
-        ' . implode("\n        ", [
-                $data('om:type', $m['type']), $data('om:description', $m['description']), $data('om:origin', $m['origin']), $data('om:confirmed', $m['confirmed'] ? 'true' : 'false'),
-                $data('om:depth', $m['depth'] === null ? '' : self::plain($m['depth'])), $data('om:notes', $m['notes']), $data('om:links', json($m['links'])), $data('om:extra', json($m['extra'])),
-                $data('om:modified', $m['updatedAt']), $data('om:collections', json($collections($m))),
-            ]) . '
-      </ExtendedData>
-      <Point><coordinates>' . self::fixed($m['lng']) . ',' . self::fixed($m['lat']) . '</coordinates></Point>
-    </Placemark>';
+            $inside = $collections($m);
+            $first = fn(string $field) => array_values(array_filter(array_column($inside, $field)))[0] ?? null;
+            [$pin, $label] = [$first('color'), $first('labelColor')];
+            $color = $pin ? self::kmlColor($pin) : self::KML_COLOR[$m['type']];
+            $style = "pin-$color" . ($label ? '-' . self::kmlColor($label) : '');
+            $styles[$style] = "    <Style id=\"$style\">
+      <IconStyle><color>$color</color><scale>1.1</scale><Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon><hotSpot x=\"0.5\" y=\"0\" xunits=\"fraction\" yunits=\"fraction\"/></IconStyle>" . ($label ? '
+      <LabelStyle><color>' . self::kmlColor($label) . '</color></LabelStyle>' : '') . '
+      <BalloonStyle><bgColor>ff3f2a0e</bgColor><textColor>ffffffff</textColor><text><![CDATA[<h2 style="color:#fff;font-family:Arial,sans-serif;margin:14px 14px 0">$[name]</h2>$[description]]]></text></BalloonStyle>
+    </Style>';
+            $photos = $mime ? array_map(fn($p) => self::photoPath($p, $mime($p)), $m['photoIds']) : [];
+            $folders[$inside[0]['name'] ?? 'Unsorted'][] = '      <Placemark>
+        <name>' . self::esc($m['name']) . '</name>
+        <description>' . self::esc(self::card($m, $photos)) . '</description>
+        <TimeStamp><when>' . self::esc($m['createdAt']) . "</when></TimeStamp>
+        <styleUrl>#$style</styleUrl>
+        <ExtendedData>
+" . $data('om:type', $m['type']) . $data('om:description', $m['description']) . $data('om:origin', $m['origin']) . $data('om:confirmed', $m['confirmed'] ? 'true' : 'false')
+                . $data('om:depth', $m['depth'] === null ? '' : self::plain($m['depth'])) . $data('om:notes', $m['notes']) . $data('om:links', json($m['links'])) . $data('om:extra', json($m['extra']))
+                . $data('om:modified', $m['updatedAt']) . $data('om:collections', json(array_column($inside, 'name'))) . '        </ExtendedData>
+        <Point><coordinates>' . self::fixed($m['lng']) . ',' . self::fixed($m['lat']) . '</coordinates></Point>
+      </Placemark>';
         }
+        // A folder named with digits alone comes back from the array as a number.
+        $written = array_map(fn($name, $places) => '    <Folder>
+      <name>' . self::esc((string) $name) . "</name>\n" . implode("\n", $places) . "\n    </Folder>", array_keys($folders), $folders);
         return '<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
-    <name>' . self::esc($title) . "</name>\n" . implode("\n", $styles) . "\n" . implode("\n", $places) . "\n  </Document>\n</kml>\n";
+    <name>' . self::esc($title) . "</name>\n" . implode("\n", $styles) . "\n" . implode("\n", $written) . "\n  </Document>\n</kml>\n";
     }
     /** Like KML, with each mark's photos packed inside the file. Returns the path of a temporary file. */
     public static function kmz(string $title, array $marks, callable $collections, callable $mime, callable $photo): string
