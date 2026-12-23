@@ -334,19 +334,25 @@ final class Layers
     /**
      * Draws the tiles that people wait for most, which are those where a fine survey meets a coarser one, down to `$deepest`.
      * Every drawn tile is also kept as lossless WebP, half the size of the PNG it's first sent as. Stops after about `$seconds`,
-     * and carries on from there the next time. It rests for twice as long as it works, since shared hosts stop whatever keeps the processor busy.
+     * and carries on from there the next time. HostGator restricts an account, with all its sites, that uses more than 25% of the
+     * processor for 90 seconds, and ends any program after 120 seconds of processor time. So this rests for nine times as long as
+     * it works, and stops by itself before that.
      * @return array{drawn: int, packed: int, done: bool}
      */
     public function prepare(int $deepest, int $seconds): array
     {
         $until = microtime(true) + $seconds;
-        $rest = function (float $since) { usleep((int) ((microtime(true) - $since) * 2e6)); };
+        $rest = function (float $since) { usleep((int) ((microtime(true) - $since) * 9e6)); };
+        $over = function () use ($until): bool {
+            $u = getrusage();
+            return microtime(true) > $until || $u['ru_utime.tv_sec'] + $u['ru_stime.tv_sec'] >= 90;
+        };
         $count = ['drawn' => 0, 'packed' => 0, 'done' => false];
         $root = "$this->cache/depth/$this->version";
         // Nearly all marks are where a survey is finer than the one for the whole sea.
         foreach (array_slice($this->depths(), 0, -1) as $s) {
             foreach ($s->within(['bounds' => [-180, -85, 180, 85], 'maxzoom' => $deepest]) as ['z' => $z, 'x' => $x, 'y' => $y]) {
-                if (microtime(true) > $until) return $count;
+                if ($over()) return $count;
                 if (is_file("$root/$z/$x/$y")) continue;
                 $since = microtime(true);
                 $this->depthTile($z, $x, $y);
@@ -356,7 +362,7 @@ final class Layers
         }
         if (!is_dir($root)) return ['done' => true] + $count;
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $f) {
-            if (microtime(true) > $until) return $count;
+            if ($over()) return $count;
             $file = $f->getPathname();
             if (!preg_match('~/\d+$~D', $file) || @file_get_contents($file, false, null, 0, 4) !== "\x89PNG") continue;
             $since = microtime(true);
