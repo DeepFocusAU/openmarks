@@ -6,13 +6,15 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 
 ## What it does
 
-- **Marks:** name, type, position, description, origin, confirmed or not, photos, created and modified dates. A mark can be in several collections.
+- **Marks:** name, type, position, description, origin, confirmed or not, depth, notes, web links, any extra details, photos, created and modified dates. A mark can be in several collections.
+- **Many at once:** select marks by Shift and click, a tap, a box or a drawn shape. Then move, copy, delete, export or change them together, or drag them to a new position.
+- **Finding marks:** filter by any set of collections, type, words, distance from a place, or an area drawn on the map. Each collection can have its own colours.
 - **Documents:** attach PDFs, Office files, text, pictures, GPX, KML, KMZ or ZIP files to a mark, up to 25 MB each. They are kept in the library and its backups, but not in exports.
-- **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees.
+- **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees, and UTM can be typed too.
 - **Chart:** depth colours in three palettes, over all depths, those on screen, or a range you choose. Contours at three densities, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode.
 - **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
 - **Your own surveys:** load GeoTIFF depth grids, or images such as aerial photos and scanned charts, singly or in a ZIP. Where surveys overlap, the finest wins.
-- **Import and export:** GPX, KML and KMZ, with photos in KMZ.
+- **Import and export:** GPX, KML and KMZ, with photos in KMZ. Several files can be imported together, each into its own collection.
 - **Android app:** works offline with downloaded charts and syncs with the website. See [android](android/README.md).
 
 ## Try it on Windows

@@ -10,8 +10,16 @@ export interface MarkInput {
   origin: string;
   confirmed: boolean;
   collectionIds: number[];
+  /** In metres, as recorded by a person. Any of these left out of a change stay as they are. */
+  depth?: number | null;
+  notes?: string;
+  /** Web addresses. */
+  links?: string[];
+  extra?: Detail[];
 }
-export interface Mark extends MarkInput {
+/** Anything else worth keeping about a mark, such as a name of "Bottom" with a value of "Sand". */
+export interface Detail { name: string; value: string }
+export interface Mark extends Required<MarkInput> {
   id: number;
   photoIds: number[];
   documents: MarkDocument[];
@@ -24,6 +32,9 @@ export interface Collection {
   id: number;
   name: string;
   description: string;
+  /** For the symbols and names of its marks on the chart, such as #ff8800. Null uses the usual colours. */
+  color: string | null;
+  labelColor: string | null;
   /** The "Unsorted" collection, which catches marks that belong nowhere else. */
   isDefault: boolean;
   /** Who shared it. Only set on a collection that belongs to someone else. */
@@ -41,6 +52,8 @@ export interface PublicLink { mark: number; token: string }
 export interface PublicMark extends Pick<Mark, "name" | "type" | "lat" | "lng" | "description" | "confirmed" | "photoIds" | "documents"> {
   depth: { elevation: number | null; source: string | null };
 }
+/** Colours left out of a change stay as they are. */
+export interface CollectionInput { name: string; description: string; color?: string | null; labelColor?: string | null }
 export const EXPORT_FORMATS = ["gpx", "kml", "kmz"] as const;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
@@ -98,3 +111,5 @@ export interface Person { id: number; username: string; email: string | null; ad
 export interface PendingInvite { id: number; note: string; expiresAt: number; token: string | null }
 /** A file attached to a mark. */
 export interface MarkDocument { id: number; name: string; mime: string; size: number }
+
+export const copyName = (name: string) => `${name.slice(0, 195)}-copy`;

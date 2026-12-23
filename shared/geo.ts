@@ -56,3 +56,21 @@ export function formatDistance(m: number, unit: DistanceUnit): string {
 }
 
 export const formatBearing = (deg: number) => `${String(Math.round(deg) % 360).padStart(3, "0")}°T`;
+
+/** Whether a point is inside a drawn shape, by counting the edges crossed on the way out. */
+export function inside([x, y]: LngLat, ring: LngLat[]): boolean {
+  let within = false;
+  for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) {
+    const [xi, yi] = ring[i]!, [xj, yj] = ring[j]!;
+    if (yi > y !== yj > y && x < ((xj - xi) * (y - yi)) / (yj - yi) + xi) within = !within;
+  }
+  return within;
+}
+/** The outline of everywhere within so many metres of a point. */
+export function circle([lng, lat]: LngLat, metres: number, corners = 72): LngLat[] {
+  const d = metres / R, p = lat * rad;
+  return Array.from({ length: corners }, (_, i) => {
+    const b = (i / corners) * 2 * Math.PI, p2 = Math.asin(Math.sin(p) * Math.cos(d) + Math.cos(p) * Math.sin(d) * Math.cos(b));
+    return [lng + Math.atan2(Math.sin(b) * Math.sin(d) * Math.cos(p), Math.cos(d) - Math.sin(p) * Math.sin(p2)) / rad, p2 / rad];
+  });
+}

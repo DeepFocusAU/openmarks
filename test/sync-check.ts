@@ -96,7 +96,7 @@ await step("the app's own sync works, even when replies go missing", async () =>
   const lib = new Library(host);
   await lib.open();
   await lib.sync();
-  const col = await lib.saveCollection("Sync check", "x");
+  const col = await lib.saveCollection({ name: "Sync check", description: "x" });
   const m = await lib.saveMark({ ...mark, type: "reef", collectionIds: [col] });
   await lib.addPhoto(m.id, async () => "photo");
   await lib.addDocument(m.id, { name: "a.txt", mime: "text/plain", size: 5 }, async () => "doc");

@@ -4,7 +4,7 @@ import type { LngLat } from "../../shared/geo.ts";
 import type { Mark, Place } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
-import { Dialog, FormatToggle, Icon, Problem, Symbol } from "./ui.tsx";
+import { Dialog, FormatToggle, Icon, MarkSymbol, Problem } from "./ui.tsx";
 
 interface Props {
   marks: Mark[];
@@ -45,7 +45,7 @@ export function GoToDialog({ marks, coords, onCoords, centre, onGo, onMark, onCl
     const words = q.toLowerCase().split(/\s+/);
     const starts = (m: Mark) => (m.name.toLowerCase().startsWith(q.toLowerCase()) ? 0 : 1);
     for (const m of marks.filter((m) => words.every((w) => m.name.toLowerCase().includes(w))).sort((a, b) => starts(a) - starts(b)).slice(0, 5))
-      results.push({ key: `m${m.id}`, icon: <Symbol type={m.type} confirmed={m.confirmed} />, title: m.name, detail: `Your mark, ${typeLabel(m.type).toLowerCase()}`, go: () => { onMark(m); onClose(); } });
+      results.push({ key: `m${m.id}`, icon: <MarkSymbol mark={m} />, title: m.name, detail: `Your mark, ${typeLabel(m.type).toLowerCase()}`, go: () => { onMark(m); onClose(); } });
     if (q.length > 1) for (const p of places?.found ?? []) results.push({ key: `p${p.lat},${p.lng},${p.kind}`, icon: <Icon name="place" />, title: p.name, detail: p.near ? `${p.kind} near ${p.near}` : p.kind, go: () => go([p.lng, p.lat]) });
   }
   const settled = at || q.length < 2 || places?.q === q;
@@ -60,7 +60,7 @@ export function GoToDialog({ marks, coords, onCoords, centre, onGo, onMark, onCl
           </ul>
         )}
         {!at && places && places.found.length > 0 && q.length > 1 && <small className="credit">Place names © OpenStreetMap contributors, Overture Maps Foundation</small>}
-        {q && settled && !results.length && <Problem text={places?.problem ?? "Nothing matches. Check the spelling, or enter a position such as 33 24.9 S 151 21 E or -33.415, 151.35."} />}
+        {q && settled && !results.length && <Problem text={places?.problem ?? "Nothing matches. Check the spelling, or enter a position such as 33 24.9 S 151 21 E or -33.415, 151.35. UTM works too, such as 56H 334873 6252266."} />}
       </form>
       <PositionFields coords={coords} onCoords={onCoords} centre={centre} onGo={go} />
     </Dialog>

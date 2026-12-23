@@ -40,41 +40,65 @@ export function ExportDialog({ title, marks, onClose }: { title: string; marks: 
   );
 }
 
+/** Told apart on the chart, by day and night, and given out in turn. */
+const COLOURS = ["#0a66c2", "#d1495b", "#2a9d8f", "#e08e00", "#7b4bb7", "#4f772d", "#b0127b", "#00838f"];
+const stemOf = (f: File) => f.name.replace(/\.\w+$/, "").replace(/_/g, " ").slice(0, 100);
+
 export function ImportDialog({ collections, onClose, onDone }: { collections: Collection[]; onClose: () => void; onDone: () => Promise<void> }) {
-  const [file, setFile] = useState<File | null>(null);
+  const [files, setFiles] = useState<File[]>([]);
   const [where, setWhere] = useState("new");
   const [name, setName] = useState("");
   const [type, setType] = useState<MarkType>("other");
   const [origin, setOrigin] = useState("");
   const [confirmed, setConfirmed] = useState(false);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<string | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
-  const [result, setResult] = useState<ImportResult | null>(null);
+  const [result, setResult] = useState<(ImportResult & { failed: string[] }) | null>(null);
+  const many = files.length > 1;
 
-  function choose(f: File | undefined) {
-    if (!f) return;
-    setFile(f);
+  function choose(list: File[]) {
+    if (!list.length) return;
+    setFiles(list);
     setProblem(null);
-    const stem = f.name.replace(/\.\w+$/, "").replace(/_/g, " ").slice(0, 100);
+    const stem = stemOf(list[0]!);
     setName(stem);
-    setOrigin(stem);
-    if (/wreck/i.test(stem)) setType("wreck");
+    setOrigin(list.length > 1 ? "" : stem);
+    setWhere((w) => (list.length > 1 ? (w === "new" ? "each" : w) : w === "each" ? "new" : w));
+    if (list.every((f) => /wreck/i.test(f.name))) setType("wreck");
   }
   async function go(e: FormEvent) {
     e.preventDefault();
-    if (!file) return setProblem("Choose a file first.");
-    setBusy(true);
+    if (!files.length) return setProblem("Choose a file first.");
     setProblem(null);
+    const total = { added: 0, skipped: 0, ignored: 0, photos: 0, failed: [] as string[] };
+    for (const [i, file] of files.entries()) {
+      setBusy(many ? `Importing ${i + 1} of ${files.length}…` : "Importing…");
+      try {
+        const r = await api.import(file, {
+          type, confirmed, origin: origin || (many ? stemOf(file) : ""),
+          ...(where === "new" ? { newCollection: name } : where === "each" ? { newCollection: stemOf(file) } : where === "file" ? {} : { collection: Number(where) }),
+        });
+        total.added += r.added, total.skipped += r.skipped, total.ignored += r.ignored, total.photos += r.photos;
+      } catch (err) {
+        if (!many) {
+          setBusy(null);
+          return setProblem((err as Error).message);
+        }
+        total.failed.push(`${file.name}: ${(err as Error).message}`);
+      }
+    }
     try {
-      setResult(await api.import(file, {
-        type, origin, confirmed,
-        ...(where === "new" ? { newCollection: name } : where === "file" ? {} : { collection: Number(where) }),
-      }));
+      if (where === "each") {
+        const had = new Set(collections.map((c) => c.id)), all = (await api.collections()).filter((c) => !c.owner);
+        let next = all.filter((c) => had.has(c.id) && c.color).length;
+        for (const c of all.filter((c) => !had.has(c.id) && !c.color)) await api.saveCollection({ name: c.name, description: c.description, color: COLOURS[next++ % COLOURS.length]! }, c.id);
+      }
       await onDone();
     } catch (err) {
-      setProblem((err as Error).message);
+      total.failed.push((err as Error).message);
     }
-    setBusy(false);
+    setBusy(null);
+    setResult(total);
   }
   if (result)
     return (
@@ -83,6 +107,7 @@ export function ImportDialog({ collections, onClose, onDone }: { collections: Co
           <p>Added {result.added} {result.added === 1 ? "mark" : "marks"}{result.photos ? ` and ${result.photos} ${result.photos === 1 ? "photo" : "photos"}` : ""}.</p>
           {result.skipped > 0 && <p>{result.skipped} {result.skipped === 1 ? "was" : "were"} already here with the same name and position, so nothing was copied twice.{where !== "file" && " They are now in this collection too."}</p>}
           {result.ignored > 0 && <p>Left out {result.ignored} tracks, routes or shapes, because only points can be marks.</p>}
+          {result.failed.map((f) => <Problem key={f} text={f} />)}
           <button type="button" className="btn primary" onClick={onClose}>Done</button>
         </div>
       </Dialog>
@@ -90,23 +115,24 @@ export function ImportDialog({ collections, onClose, onDone }: { collections: Co
   return (
     <Dialog title="Import marks" onClose={onClose}>
       <form className="form" onSubmit={go}>
-        <label className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); choose(e.dataTransfer.files[0]); }}>
-          <input type="file" accept=".gpx,.kml,.kmz" onChange={(e) => choose(e.target.files?.[0])} />
-          {file ? file.name : "Choose a GPX, KML or KMZ file"}
+        <label className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); choose([...e.dataTransfer.files]); }}>
+          <input type="file" multiple accept=".gpx,.kml,.kmz" onChange={(e) => choose([...e.target.files!])} />
+          {!files.length ? "Choose GPX, KML or KMZ files" : many ? <ul className="files">{files.map((f, i) => <li key={i}>{f.name}</li>)}</ul> : files[0]!.name}
         </label>
         <label className="field"><span>Put marks in</span>
           <select value={where} onChange={(e) => setWhere(e.target.value)}>
-            <option value="new">A new collection</option><option value="file">The collections named in the file</option>
+            {many && <option value="each">A collection for each file, named after it</option>}
+            <option value="new">{many ? "One new collection" : "A new collection"}</option><option value="file">The collections named in the {many ? "files" : "file"}</option>
             {collections.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
           </select>
         </label>
         {where === "new" && <label className="field"><span>Collection name</span><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>}
-        <p className="hint">Where the file doesn't say, use:</p>
+        <p className="hint">Where {many ? "a" : "the"} file doesn't say, use:</p>
         <label className="field"><span>Type</span><select value={type} onChange={(e) => setType(e.target.value as MarkType)}>{MARK_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}</select></label>
-        <label className="field"><span>Origin</span><input value={origin} onChange={(e) => setOrigin(e.target.value)} maxLength={500} /></label>
+        <label className="field"><span>Origin</span><input value={origin} onChange={(e) => setOrigin(e.target.value)} maxLength={500} placeholder={many ? "The name of each file" : undefined} /></label>
         <Toggle label="Confirmed" checked={confirmed} onChange={setConfirmed} />
         <Problem text={problem} />
-        <button className="btn primary" disabled={busy}>{busy ? "Importing…" : "Import marks"}</button>
+        <button className="btn primary" disabled={!!busy}>{busy ?? "Import marks"}</button>
       </form>
     </Dialog>
   );

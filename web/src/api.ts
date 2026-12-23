@@ -1,4 +1,4 @@
-import type { Collection, DepthSample, Device, ExportFormat, ImportResult, ItemKind, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place, SharedItems, Sharing } from "../../shared/types.ts";
+import type { Collection, CollectionInput, DepthSample, Device, ExportFormat, ImportResult, ItemKind, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place, SharedItems, Sharing } from "../../shared/types.ts";
 
 import { phoneApi } from "./phone/api.ts";
 
@@ -36,6 +36,8 @@ export interface BulkChange {
   ids: number[];
   addCollection?: number;
   removeCollection?: number;
+  /** Takes the marks out of every other collection. */
+  moveTo?: number;
   type?: MarkType;
   confirmed?: boolean;
   delete?: boolean;
@@ -100,9 +102,10 @@ const webApi = {
   saveMark: (m: MarkInput, id?: number) => json<Mark>(id ? "PUT" : "POST", id ? `/api/marks/${id}` : "/api/marks", m),
   deleteMark: (id: number) => json("DELETE", `/api/marks/${id}`),
   bulk: (change: BulkChange) => json("POST", "/api/marks/bulk", change),
+  /** Makes a second mark like each one, with its photos and documents. Without a collection, each joins the ones the first is in. */
+  copyMarks: (ids: number[], collection?: number) => json<{ ids: number[] }>("POST", "/api/marks/copy", { ids, collection }),
   collections: () => json<Collection[]>("GET", "/api/collections"),
-  saveCollection: (name: string, description: string, id?: number) =>
-    json<{ id?: number }>(id ? "PUT" : "POST", id ? `/api/collections/${id}` : "/api/collections", { name, description }),
+  saveCollection: (c: CollectionInput, id?: number) => json<{ id?: number }>(id ? "PUT" : "POST", id ? `/api/collections/${id}` : "/api/collections", c),
   deleteCollection: (id: number) => json("DELETE", `/api/collections/${id}`),
   shared: () => json<SharedItems>("GET", "/api/shared"),
   shares: () => json<Sharing>("GET", "/api/shares"),

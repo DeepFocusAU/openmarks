@@ -33,13 +33,35 @@ Tokens are removed when the password changes, the person's access is turned off,
 
 **Numbers are never reused.** SQLite and MySQL can give a deleted last row's number to the next one. A phone that was away would take the two for the same thing. `nextId` in `server/db.ts` prevents it for marks, photos, documents and collections. The high-water marks in `last_ids` have to move with the data too.
 
+## Marks and collections
+
+These rules hold for the website's own routes as well as the ones below.
+
+A mark is `name`, `type`, `lat`, `lng`, `description`, `origin`, `confirmed` and `collectionIds`, and since version 1.2 of the app also:
+
+| Field | Values |
+|---|---|
+| `depth` | Metres below the surface, as a person recorded it, from -9000 to 12000, or null. |
+| `notes` | Text, up to 10,000 characters. |
+| `links` | Up to 50 web addresses. Only `http` and `https`, because anything else could run in the reader's browser. |
+| `extra` | Up to 100 of `{name, value}`. The name is required, up to 100 characters, and the value up to 2,000. |
+
+A collection is `name` and `description`, and since 1.2 also `color` and `labelColor`: `#rrggbb` in small letters, or null for the usual colours.
+
+**Any of the newer fields left out of a change stay as they are.** Earlier versions of the app don't know about them, and would otherwise wipe them with every edit. When something is made, a field left out is null, or empty. Replies always have them all. A public link's reply has none of them, but someone a mark is shared with through a login sees them.
+
+| Route | Behaviour |
+|---|---|
+| `POST /api/marks/bulk` `{ids, moveTo}` | Takes the marks out of every collection they're in, and puts them in that one. |
+| `POST /api/marks/copy` `{ids, collection?}` | `{ids}` of the copies, in the same order. Each has "-copy" after its name, and its own copies of the photos and documents. They go in `collection`, or else the same ones as the originals. Only for the person's own marks: 404 if any isn't, and then none are copied. |
+
 ## Sending
 
 A phone sends its changes one at a time, in order. When a reply goes missing it sends the same request again, so each of these takes a `key`. The first request with a key makes the thing and remembers its number in the same transaction. Any later one with that key returns that number, and makes nothing.
 
 | Route | Behaviour |
 |---|---|
-| `POST /api/sync/collections` `{key, name, description}` | `{id}`. If a collection with that name exists, ignoring case, returns that one. |
+| `POST /api/sync/collections` `{key, ...collection}` | `{id}`. If a collection with that name exists, ignoring case, returns that one. |
 | `POST /api/sync/marks` `{key, createdAt, ...mark}` | The mark. `createdAt` is the phone's time, capped at now. 404 if it was made and has since been deleted. |
 | `PUT /api/sync/marks/:id` `{unchangedSince, ...mark}` | The mark. 409 unless `unchangedSince` equals the mark's `updatedAt`, checked in the same transaction as the change. |
 | `DELETE /api/sync/marks/:id?unchangedSince=` | The same check. |

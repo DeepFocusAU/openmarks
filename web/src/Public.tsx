@@ -5,7 +5,7 @@ import { Chart, loadStyle } from "./chart.ts";
 import { fileSize } from "./MarkDetail.tsx";
 import { depthText, useSettings } from "./settings.ts";
 import { typeLabel } from "./symbols.ts";
-import { FormatToggle, Icon, Problem, Symbol } from "./ui.tsx";
+import { FormatToggle, Icon, Problem, Symbol, isPhone } from "./ui.tsx";
 
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
 
@@ -34,8 +34,8 @@ export function PublicPage({ token }: { token: string }) {
       if (dead) return;
       chart = new Chart(container.current!, style, { center: [mark.lng, mark.lat], zoom: 11 }, NO_LAYERS, { move() {}, click() {}, view() {} });
       await chart.ready;
-      const shown = { ...mark, id: 1, origin: "", collectionIds: [], createdAt: "", updatedAt: "" };
-      if (!dead) chart.setMarks([shown]), chart.setSelected(shown), chart.goTo([mark.lng, mark.lat], 12, { top: 0, left: 0, right: 0, bottom: matchMedia("(max-width: 700px)").matches ? panel.current!.offsetHeight : 0 });
+      const shown = { ...mark, id: 1, origin: "", notes: "", links: [], extra: [], depth: null, collectionIds: [], createdAt: "", updatedAt: "" };
+      if (!dead) chart.setMarks([shown]), chart.setSelected(shown), chart.goTo([mark.lng, mark.lat], 12, { top: 0, left: 0, right: 0, bottom: isPhone() ? panel.current!.offsetHeight : 0 });
     });
     return () => {
       dead = true;

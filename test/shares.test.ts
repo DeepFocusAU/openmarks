@@ -101,7 +101,7 @@ describe("sharing", () => {
     const later = await newMark({ name: "Later", collectionIds: [open] });
     for (const who of [friend, stranger]) {
       const s = await seen(who);
-      expect(s.collections).toEqual([{ id: open, name: "Wrecks", description: "", isDefault: false, owner: "damo" }]);
+      expect(s.collections).toEqual([{ id: open, name: "Wrecks", description: "", color: null, labelColor: null, isDefault: false, owner: "damo" }]);
       expect(s.marks.map((m) => [m.id, m.collectionIds]).sort()).toEqual([[mark.id, [open]], [later.id, [open]]].sort());
       expect(JSON.stringify(s)).not.toContain("Lobster");
       expect((await who("GET", `/api/documents/${document}`)).statusCode).toBe(200);

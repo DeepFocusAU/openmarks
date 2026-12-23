@@ -1,30 +1,12 @@
-import { useMemo, useState } from "react";
+import { useState } from "react";
+import { formatPosition, type CoordFormat } from "../../shared/coords.ts";
+import type { DistanceUnit } from "../../shared/geo.ts";
 import { MARK_TYPES, type Collection, type Mark, type MarkType } from "../../shared/types.ts";
 import { api, type BulkChange } from "./api.ts";
+import { radiusText } from "./Filters.tsx";
+import { NO_FILTER, oneCollection, type Filter } from "./filter.ts";
 import { typeLabel } from "./symbols.ts";
-import { Icon, Problem, Symbol } from "./ui.tsx";
-
-export interface Filter {
-  text: string;
-  /** Only my own marks, or only the ones other people shared with me. */
-  from: "mine" | "shared" | null;
-  collection: number | null;
-  type: MarkType | null;
-  confirmed: boolean | null;
-}
-export const NO_FILTER: Filter = { text: "", from: null, collection: null, type: null, confirmed: null };
-
-export function applyFilter(marks: Mark[], f: Filter): Mark[] {
-  const words = f.text.toLowerCase().split(/\s+/).filter(Boolean);
-  return marks.filter((m) => {
-    if (f.from !== null && (f.from === "shared") !== !!m.owner) return false;
-    if (f.collection !== null && !m.collectionIds.includes(f.collection)) return false;
-    if (f.type !== null && m.type !== f.type) return false;
-    if (f.confirmed !== null && m.confirmed !== f.confirmed) return false;
-    const text = `${m.name} ${m.description} ${m.origin}`.toLowerCase();
-    return words.every((w) => text.includes(w));
-  });
-}
+import { Icon, MarkSymbol, Problem } from "./ui.tsx";
 
 interface Props {
   marks: Mark[];
@@ -33,47 +15,71 @@ interface Props {
   filter: Filter;
   onFilter: (f: Filter) => void;
   onOpen: (m: Mark) => void;
+  onFilters: () => void;
+  coords: CoordFormat;
+  unit: DistanceUnit;
+  /** The marks ticked for changing together. Null when not selecting. */
+  picked: Set<number> | null;
+  onPicked: (p: Set<number> | null) => void;
+  /** The ticked marks that are listed. */
+  chosen: Mark[];
   onAdd: () => void;
   onImport: () => void;
   onExport: (marks: Mark[]) => void;
   onChanged: () => Promise<void>;
 }
 
-export function MarkList({ marks, shown, collections, filter, onFilter, onOpen, onAdd, onImport, onExport, onChanged }: Props) {
-  const [picked, setPicked] = useState<Set<number> | null>(null);
+export function MarkList({ marks, shown, collections, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onChanged }: Props) {
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const chosen = useMemo(() => shown.filter((m) => picked?.has(m.id)), [shown, picked]);
+  const [said, setSaid] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
   // Marks that other people shared can be picked for export, but not changed.
-  const locked = !chosen.length || chosen.some((m) => m.owner);
+  const locked = busy || !chosen.length || chosen.some((m) => m.owner);
   const mine = collections.filter((c) => !c.owner), theirs = collections.filter((c) => c.owner);
   const named = (list: Collection[]) => list.map((c) => <option key={c.id} value={c.id}>{c.name}</option>);
   const kind = (m: Mark) => `${typeLabel(m.type)}${m.confirmed ? "" : ", not confirmed"}${m.owner ? `, from ${m.owner}` : ""}`;
   const patch = (p: Partial<Filter>) => onFilter({ ...filter, ...p });
-  const toggle = (id: number) => setPicked((old) => {
-    const next = new Set(old);
+  const toggle = (id: number) => {
+    const next = new Set(picked);
     if (!next.delete(id)) next.add(id);
-    return next;
-  });
-  async function change(c: Omit<BulkChange, "ids">) {
+    onPicked(next);
+  };
+  const plural = `${chosen.length} ${chosen.length === 1 ? "mark" : "marks"}`;
+  async function run(work: () => Promise<unknown>, done: string) {
     setProblem(null);
+    setSaid(null);
+    setBusy(true);
     try {
-      await api.bulk({ ids: chosen.map((m) => m.id), ...c });
-      if (c.delete) setPicked(new Set());
+      await work();
       setAsking(false);
       await onChanged();
+      setSaid(done);
     } catch (e) {
       setProblem((e as Error).message);
     }
+    setBusy(false);
   }
+  const change = (c: Omit<BulkChange, "ids">, done: string) => run(async () => {
+    await api.bulk({ ids: chosen.map((m) => m.id), ...c });
+    if (c.delete) onPicked(new Set());
+  }, done);
+  const nameOf = (id: number) => collections.find((c) => c.id === id)?.name ?? "the collection";
+  const only = oneCollection(filter), several = filter.collections && only === null;
+  const chips: [string, Partial<Filter>][] = [
+    ...(several ? [[filter.collections!.length ? `${filter.collections!.length} of ${collections.length} collections` : "All collections hidden", { collections: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.near ? [[`Within ${radiusText(filter.near.km, unit)} of ${formatPosition(filter.near.at[1], filter.near.at[0], coords)}`, { near: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.area ? [["Inside the drawn area", { area: null }] as [string, Partial<Filter>]] : []),
+  ];
 
   return (
     <section className="view" aria-label="Marks">
       <div className="filters">
-        <label className="search"><Icon name="search" /><input type="search" placeholder="Search marks" aria-label="Search marks" value={filter.text} onChange={(e) => patch({ text: e.target.value })} /></label>
+        <div className="search-row"><label className="search"><Icon name="search" /><input type="search" placeholder="Search marks" aria-label="Search marks" value={filter.text} onChange={(e) => patch({ text: e.target.value })} /></label>
+          <button type="button" className="btn" aria-pressed={chips.length > 0} onClick={onFilters}><Icon name="filter" />Filter</button></div>
         <div className="selects">
-          <select aria-label="Collection" value={filter.collection ?? filter.from ?? ""} onChange={(e) => { const v = e.target.value; patch(v === "mine" || v === "shared" ? { from: v, collection: null } : { from: null, collection: v ? Number(v) : null }); }}>
-            <option value="">All collections</option>
+          <select aria-label="Collection" value={several ? "several" : only ?? filter.from ?? ""} onChange={(e) => { const v = e.target.value; patch(v === "mine" || v === "shared" ? { from: v, collections: null } : { from: null, collections: v ? [Number(v)] : null }); }}>
+            <option value="">All collections</option>{several && <option value="several" disabled>{filter.collections!.length} collections</option>}
             {marks.some((m) => m.owner) && <><option value="mine">My marks</option><option value="shared">Shared with me</option></>}
             {theirs.length ? <><optgroup label="Mine">{named(mine)}</optgroup><optgroup label="Shared with me">{named(theirs)}</optgroup></> : named(mine)}
           </select>
@@ -84,25 +90,27 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onOpen, 
             <option value="">Any status</option><option value="true">Confirmed</option><option value="false">Not confirmed</option>
           </select>
         </div>
+        {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => patch(clear)}>{text}<Icon name="close" /></button>)}</div>}
         <p className="count">
           <span>{shown.length === marks.length ? `${marks.length} marks` : `${shown.length} of ${marks.length} marks`}</span>
-          {marks.length > 0 && <button type="button" className="link" onClick={() => { setPicked(picked ? null : new Set()); setAsking(false); }}>{picked ? "Done" : "Select"}</button>}
-          {picked && <button type="button" className="link" onClick={() => setPicked(new Set(chosen.length === shown.length ? [] : shown.map((m) => m.id)))}>{chosen.length === shown.length && shown.length ? "Clear" : "Select all"}</button>}
+          {marks.length > 0 && <button type="button" className="link" onClick={() => { onPicked(picked ? null : new Set()); setAsking(false); setSaid(null); setProblem(null); }}>{picked ? "Done" : "Select"}</button>}
+          {!picked && shown.length > 0 && <button type="button" className="link" onClick={() => onExport(shown)}>Export{shown.length < marks.length ? " these" : " all"}</button>}
+          {picked && <button type="button" className="link" onClick={() => onPicked(new Set(chosen.length === shown.length ? [] : shown.map((m) => m.id)))}>{chosen.length === shown.length && shown.length ? "Clear" : "Select all"}</button>}
         </p>
       </div>
       <ul className="scroll list">
         {shown.map((m) => (
           <li key={m.id}>
             {picked ? (
-              <label className="item"><input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(m.id)} /><Symbol type={m.type} confirmed={m.confirmed} /><span className="name">{m.name}<small>{kind(m)}</small></span></label>
+              <label className="item"><input type="checkbox" checked={picked.has(m.id)} onChange={() => toggle(m.id)} /><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></label>
             ) : (
-              <button type="button" className="item" onClick={() => onOpen(m)}><Symbol type={m.type} confirmed={m.confirmed} /><span className="name">{m.name}<small>{kind(m)}</small></span></button>
+              <button type="button" className="item" onClick={() => onOpen(m)}><MarkSymbol mark={m} /><span className="name">{m.name}<small>{kind(m)}</small></span></button>
             )}
           </li>
         ))}
         {!shown.length && (
           <li className="empty">
-            {marks.length ? <>No marks match. <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
+            {marks.length ? <>{filter.collections?.length === 0 ? "Every collection is hidden." : "No marks match."} <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
               : <>No marks yet. Add one on the map, or import a GPX, KML or KMZ file.</>}
           </li>
         )}
@@ -113,29 +121,39 @@ export function MarkList({ marks, shown, collections, filter, onFilter, onOpen, 
           <>
             <p className="count"><strong>{chosen.length} selected</strong>{chosen.some((m) => m.owner) && <span>Shared marks can only be exported</span>}</p>
             <div className="selects">
-              <select aria-label="Add to collection" value="" disabled={locked} onChange={(e) => change({ addCollection: Number(e.target.value) })}>
-                <option value="">Add to…</option>{named(mine.filter((c) => !c.isDefault))}
+              <select aria-label="Move to collection" value="" disabled={locked} onChange={(e) => { const c = Number(e.target.value); void change({ moveTo: c }, `Moved ${plural} to ${nameOf(c)}.`); }}>
+                <option value="">Move to…</option>{named(mine)}
               </select>
-              <select aria-label="Set type" value="" disabled={locked} onChange={(e) => change({ type: e.target.value as MarkType })}>
+              <select aria-label="Copy to collection" value="" disabled={locked} onChange={(e) => {
+                const c = Number(e.target.value) || undefined;
+                void run(() => api.copyMarks(chosen.map((m) => m.id), c), `Copied ${plural}${c ? ` to ${nameOf(c)}` : ""}.`);
+              }}>
+                <option value="">Copy to…</option><option value="same">Same collections</option>{named(mine)}
+              </select>
+              <select aria-label="Add to collection" value="" disabled={locked} onChange={(e) => { const c = Number(e.target.value); void change({ addCollection: c }, `Added ${plural} to ${nameOf(c)}.`); }}>
+                <option value="">Also add to…</option>{named(mine.filter((c) => !c.isDefault))}
+              </select>
+              <select aria-label="Set type" value="" disabled={locked} onChange={(e) => change({ type: e.target.value as MarkType }, `Changed ${plural}.`)}>
                 <option value="">Set type…</option>{MARK_TYPES.map((t) => <option key={t} value={t}>{typeLabel(t)}</option>)}
               </select>
-              <select aria-label="Set confirmed" value="" disabled={locked} onChange={(e) => change({ confirmed: e.target.value === "true" })}>
+              <select aria-label="Set confirmed" value="" disabled={locked} onChange={(e) => change({ confirmed: e.target.value === "true" }, `Changed ${plural}.`)}>
                 <option value="">Set status…</option><option value="true">Confirmed</option><option value="false">Not confirmed</option>
               </select>
             </div>
             <div className="row">
               <button type="button" className="btn" disabled={!chosen.length} onClick={() => onExport(chosen)}><Icon name="download" />Export</button>
-              {mine.some((c) => c.id === filter.collection && !c.isDefault) && <button type="button" className="btn" disabled={locked} onClick={() => change({ removeCollection: filter.collection! })}>Take out of collection</button>}
+              {mine.some((c) => c.id === only && !c.isDefault) && <button type="button" className="btn" disabled={locked} onClick={() => change({ removeCollection: only! }, `Took ${plural} out of ${nameOf(only!)}.`)}>Take out</button>}
               <button type="button" className="icon-btn" aria-label="Delete selected marks" disabled={locked} onClick={() => setAsking(true)}><Icon name="trash" /></button>
             </div>
           </>
         )}
         {picked && asking && (
           <>
-            <p className="ask">Delete {chosen.length} {chosen.length === 1 ? "mark" : "marks"} and their photos? This can't be undone.</p>
-            <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Keep them</button><button type="button" className="btn danger" onClick={() => change({ delete: true })}>Delete {chosen.length} {chosen.length === 1 ? "mark" : "marks"}</button></div>
+            <p className="ask">Delete {plural} and their photos and documents? This can't be undone.</p>
+            <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Keep them</button><button type="button" className="btn danger" disabled={busy} onClick={() => change({ delete: true }, `Deleted ${plural}.`)}>Delete {plural}</button></div>
           </>
         )}
+        {picked && (busy || said) && <p role="status" className="hint">{busy ? "Working…" : said}</p>}
         <Problem text={problem} />
       </footer>
     </section>

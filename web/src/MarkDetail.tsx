@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState } from "react";
+import { Fragment, useEffect, useRef, useState } from "react";
 import { formatPosition, type CoordFormat } from "../../shared/coords.ts";
+import { formatUtm, toUtm } from "../../shared/utm.ts";
 import type { Collection, DepthSample, ChartLayer, Mark } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { depthText } from "./settings.ts";
 import { typeLabel } from "./symbols.ts";
-import { FormatToggle, Icon, Problem, Symbol } from "./ui.tsx";
+import { FormatToggle, Icon, MarkSymbol, Problem } from "./ui.tsx";
 
 interface Props {
   mark: Mark;
@@ -16,6 +17,7 @@ interface Props {
   onEdit: () => void;
   onExport: () => void;
   onShare: () => void;
+  onCopied: (id: number) => Promise<void>;
   /** Who else can see it, when it's mine. */
   sharedWith: string[];
   onChanged: () => Promise<void>;
@@ -25,7 +27,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "n
 
 export const fileSize = (n: number) => (n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
 
-export function MarkDetail({ mark, collections, sources, coords, onCoords, onBack, onEdit, onExport, onShare, sharedWith, onChanged, onDeleted }: Props) {
+export function MarkDetail({ mark, collections, sources, coords, onCoords, onBack, onEdit, onExport, onShare, onCopied, sharedWith, onChanged, onDeleted }: Props) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -35,7 +37,7 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
   const [dropping, setDropping] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const viewer = useRef<HTMLDialogElement>(null);
-  const position = formatPosition(mark.lat, mark.lng, coords);
+  const position = formatPosition(mark.lat, mark.lng, coords), utm = toUtm(mark.lat, mark.lng);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -88,13 +90,15 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
         {!mark.owner && <button type="button" className="icon-btn" aria-label="Edit mark" onClick={onEdit}><Icon name="edit" /></button>}
       </header>
       <div className="scroll detail">
-        <p className="kind"><Symbol type={mark.type} confirmed={mark.confirmed} />{typeLabel(mark.type)}<span className={mark.confirmed ? "tag yes" : "tag"}>{mark.confirmed ? "Confirmed" : "Not confirmed"}</span></p>
+        <p className="kind"><MarkSymbol mark={mark} />{typeLabel(mark.type)}<span className={mark.confirmed ? "tag yes" : "tag"}>{mark.confirmed ? "Confirmed" : "Not confirmed"}</span></p>
         <div className="position-row">
           <button type="button" className="position mono" aria-label={`Copy position ${position}`} onClick={() => navigator.clipboard?.writeText(position).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
             {position}<small>{copied ? "Copied" : "Copy"}</small>
           </button>
           <FormatToggle coords={coords} onChange={onCoords} />
         </div>
+        {utm && <p className="mono hint">UTM {formatUtm(utm)}</p>}
+        {mark.depth !== null && <p className="depth-line"><strong>{mark.depth} m</strong><small>Recorded depth</small></p>}
         {sources.length > 0 && <p className="depth-line"><strong>{depth ? depthText(depth.elevation) : "…"}</strong>{source && <small>{source.name}</small>}</p>}
         {mark.photoIds.length > 0 && (
           <div className="photos">
@@ -118,7 +122,10 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
           {!mark.owner && <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Attach document"}<input type="file" multiple disabled={!!busy} accept=".pdf,.txt,.md,.log,.csv,.rtf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.odt,.ods,.odp,.jpg,.jpeg,.png,.webp,.gif,.heic,.tif,.tiff,.gpx,.kml,.kmz,.zip" onChange={(e) => { void attach([...e.target.files!]); e.target.value = ""; }} /></label>}
         </section>}
         {mark.description && <p className="description">{mark.description}</p>}
+        {mark.notes && <section aria-label="Notes"><h3>Notes</h3><p className="description">{mark.notes}</p></section>}
+        {mark.links.length > 0 && <section className="links" aria-label="Web links"><h3>Web links</h3>{mark.links.map((l) => <a key={l} href={l} target="_blank" rel="noopener noreferrer">{l}</a>)}</section>}
         <dl>
+          {mark.extra.map((d, i) => <Fragment key={i}><dt>{d.name}</dt><dd>{d.value}</dd></Fragment>)}
           <dt>Origin</dt><dd>{mark.origin || "Not recorded"}</dd>
           {mark.owner && <><dt>Shared by</dt><dd>{mark.owner}</dd></>}
           {mark.collectionIds.length > 0 && <><dt>Collections</dt><dd>{collections.filter((c) => mark.collectionIds.includes(c.id)).map((c) => c.name).join(", ")}</dd></>}
@@ -139,6 +146,7 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
           <>
             {!mark.owner && <label className={busy ? "btn busy" : "btn"}><Icon name="plus" />{busy ?? "Photos"}<input type="file" accept="image/*" multiple disabled={!!busy} onChange={(e) => { void upload([...e.target.files!]); e.target.value = ""; }} /></label>}
             <button type="button" className="btn" onClick={onExport}><Icon name="download" />Export</button>
+            {!mark.owner && <button type="button" className="icon-btn" aria-label="Make a copy of this mark" title="Make a copy" disabled={!!busy} onClick={() => attempt("Copying…", async () => { const [id] = (await api.copyMarks([mark.id])).ids; await onCopied(id!); })}><Icon name="copy" /></button>}
             {!mark.owner && <button type="button" className="icon-btn" aria-label="Delete mark" onClick={() => setAsking(true)}><Icon name="trash" /></button>}
           </>
         )}

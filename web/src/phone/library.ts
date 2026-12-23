@@ -1,4 +1,4 @@
-import type { ChartLayer, Collection, ItemKind, Mark, MarkDocument, MarkInput, SharedItems, Sharing, SyncState } from "../../../shared/types.ts";
+import { copyName, type ChartLayer, type Collection, type CollectionInput, type ItemKind, type Mark, type MarkDocument, type MarkInput, type SharedItems, type Sharing, type SyncState } from "../../../shared/types.ts";
 
 /**
  * The phone's copy of the marks. It holds the website's version as last seen, plus the changes made here
@@ -18,16 +18,17 @@ export interface Host {
 }
 
 type Kind = "m" | "p" | "d" | "c";
-type Fields = Omit<MarkInput, "collectionIds">;
-const FIELDS = ["name", "type", "lat", "lng", "description", "origin", "confirmed"] as const satisfies (keyof Fields)[];
-const LABELS: Record<string, string> = { name: "name", type: "type", lat: "position", description: "description", origin: "origin", confirmed: "confirmed" };
+type Fields = Required<Omit<MarkInput, "collectionIds">>;
+const FIELDS = ["name", "type", "lat", "lng", "description", "origin", "confirmed", "depth", "notes", "links", "extra"] as const satisfies (keyof Fields)[];
+const LABELS: Record<string, string> = { name: "name", type: "type", lat: "position", description: "description", origin: "origin", confirmed: "confirmed", depth: "depth", notes: "notes", links: "web links", extra: "extra details" };
+const LOOKS = ["name", "description", "color", "labelColor"] as const satisfies (keyof CollectionInput)[];
 
 type Op = { n: number; at: string } & (
   | { op: "addMark"; id: number; key: string; input: MarkInput }
   | { op: "editMark"; id: number; set: Partial<Fields>; was: Partial<Fields>; add: number[]; remove: number[] }
   | { op: "deleteMark"; id: number; was: Fields }
-  | { op: "addCollection"; id: number; key: string; name: string; description: string }
-  | { op: "editCollection"; id: number; name: string; description: string; was: { name: string; description: string } }
+  | ({ op: "addCollection"; id: number; key: string } & CollectionInput)
+  | ({ op: "editCollection"; id: number; was: CollectionInput } & CollectionInput)
   | { op: "deleteCollection"; id: number }
   | { op: "addPhoto"; id: number; mark: number; key: string; file: string }
   | { op: "deletePhoto"; id: number }
@@ -69,10 +70,18 @@ class Stop extends Error {
   }
 }
 
-const fieldsOf = (m: Fields): Fields => ({ name: m.name, type: m.type, lat: m.lat, lng: m.lng, description: m.description, origin: m.origin, confirmed: m.confirmed });
-const differ = (a: Partial<Fields>, b: Partial<Fields>, keys: readonly (keyof Fields)[] = FIELDS) => keys.filter((k) => a[k] !== b[k]);
+// Blanks stand in for what an older app or website left out.
+const fieldsOf = (m: Omit<MarkInput, "collectionIds">): Fields => ({
+  name: m.name, type: m.type, lat: m.lat, lng: m.lng, description: m.description, origin: m.origin, confirmed: m.confirmed,
+  depth: m.depth ?? null, notes: m.notes ?? "", links: m.links ?? [], extra: m.extra ?? [],
+});
+const looksOf = (c: CollectionInput) => ({ name: c.name, description: c.description, color: c.color ?? null, labelColor: c.labelColor ?? null });
+const same = (a: unknown, b: unknown) => a === b || JSON.stringify(a) === JSON.stringify(b);
+const differ = (a: Partial<Fields>, b: Partial<Fields>, keys: readonly (keyof Fields)[] = FIELDS) => keys.filter((k) => !same(a[k], b[k]));
 const show = (m: Partial<Fields>, k: keyof Fields) =>
-  k === "lat" ? `position ${m.lat!.toFixed(5)}, ${m.lng!.toFixed(5)}` : k === "confirmed" ? (m.confirmed ? "confirmed" : "not confirmed") : `${LABELS[k]} “${String(m[k]) || "blank"}”`;
+  k === "lat" ? `position ${m.lat!.toFixed(5)}, ${m.lng!.toFixed(5)}` : k === "confirmed" ? (m.confirmed ? "confirmed" : "not confirmed")
+    : k === "depth" ? (m.depth === null ? "no depth" : `depth ${m.depth} m`) : k === "links" ? `web links ${m.links!.join(" ") || "blank"}`
+    : k === "extra" ? `extra details ${m.extra!.map((d) => `${d.name}: ${d.value}`).join(", ") || "blank"}` : `${LABELS[k]} “${String(m[k]) || "blank"}”`;
 const list = (parts: string[]) => (parts.length < 2 ? parts.join("") : `${parts.slice(0, -1).join(", ")} and ${parts.at(-1)}`);
 
 export class Library {
@@ -159,11 +168,11 @@ export class Library {
     const settle = (ids: number[]) => (ids.length || home === undefined ? ids : [home]);
     for (const o of this.s.ops) {
       const m = "id" in o ? marks.get("mark" in o ? o.mark : o.id) : undefined;
-      if (o.op === "addMark") marks.set(o.id, { ...o.input, collectionIds: settle(o.input.collectionIds), id: o.id, photoIds: [], documents: [], createdAt: o.at, updatedAt: o.at });
+      if (o.op === "addMark") marks.set(o.id, { ...fieldsOf(o.input), collectionIds: settle(o.input.collectionIds), id: o.id, photoIds: [], documents: [], createdAt: o.at, updatedAt: o.at });
       else if (o.op === "editMark" && m) marks.set(o.id, { ...m, ...o.set, collectionIds: settle(this.moved(m.collectionIds, o)), updatedAt: o.at });
       else if (o.op === "deleteMark") marks.delete(o.id);
-      else if (o.op === "addCollection") collections = [...collections, { id: o.id, name: o.name, description: o.description, isDefault: false }];
-      else if (o.op === "editCollection") collections = collections.map((c) => (c.id === o.id ? { ...c, name: o.name, description: o.description } : c));
+      else if (o.op === "addCollection") collections = [...collections, { id: o.id, ...looksOf(o), isDefault: false }];
+      else if (o.op === "editCollection") collections = collections.map((c) => (c.id === o.id ? { ...c, ...this.changes(o) } : c));
       else if (o.op === "deleteCollection") {
         collections = collections.filter((c) => c.id !== o.id);
         for (const x of marks.values()) if (x.collectionIds.includes(o.id)) marks.set(x.id, { ...x, collectionIds: settle(x.collectionIds.filter((c) => c !== o.id)) });
@@ -182,6 +191,8 @@ export class Library {
       collections: [...collections].sort((a, b) => +a.isDefault - +b.isDefault || order(a.name, b.name)),
     });
   }
+  /** What an edit to a collection changed, so that other changes made on the website survive. */
+  private changes = (o: Op & { op: "editCollection" }): Partial<CollectionInput> => Object.fromEntries(LOOKS.filter((k) => k in o.was && !same(o[k], o.was[k])).map((k) => [k, o[k]]));
   private moved = (ids: number[], o: { add: number[]; remove: number[] }) => [...new Set([...ids, ...o.add])].filter((c) => !o.remove.includes(c));
 
   private async record(...ops: NewOp[]) {
@@ -201,7 +212,7 @@ export class Library {
   }
 
   async saveMark(input: MarkInput, id?: number): Promise<Mark> {
-    const clean: MarkInput = { ...input, name: input.name.trim(), description: input.description.trim(), origin: input.origin.trim(), collectionIds: [...new Set(input.collectionIds)] };
+    const clean: MarkInput = { ...fieldsOf({ ...(id === undefined ? {} : fieldsOf(this.mark(id))), ...input }), name: input.name.trim(), description: input.description.trim(), origin: input.origin.trim(), collectionIds: [...new Set(input.collectionIds)], notes: (input.notes ?? (id === undefined ? "" : this.mark(id).notes)).trim() };
     if (!clean.name) throw new LibraryError("Name is required.");
     if (id === undefined) {
       id = this.newId();
@@ -213,8 +224,8 @@ export class Library {
     return this.mark(id);
   }
   /** Only what the person changed is sent, so edits to other parts of the same mark on the website survive. */
-  private edit(m: Mark, next: MarkInput): NewOp | null {
-    const changed = new Set(differ(m, next));
+  private edit(m: Mark, input: MarkInput): NewOp | null {
+    const next = { ...fieldsOf({ ...m, ...input }), collectionIds: input.collectionIds }, changed = new Set(differ(m, next));
     if (changed.has("lat") || changed.has("lng")) changed.add("lat").add("lng");
     const pick = (from: Fields) => Object.fromEntries([...changed].map((k) => [k, from[k]])) as Partial<Fields>;
     const add = next.collectionIds.filter((c) => !m.collectionIds.includes(c)), remove = m.collectionIds.filter((c) => !next.collectionIds.includes(c));
@@ -224,7 +235,7 @@ export class Library {
   async deleteMark(id: number) {
     await this.record({ op: "deleteMark", id, was: fieldsOf(this.mark(id)) });
   }
-  async bulk(c: { ids: number[]; addCollection?: number; removeCollection?: number; type?: Mark["type"]; confirmed?: boolean; delete?: boolean }) {
+  async bulk(c: { ids: number[]; addCollection?: number; removeCollection?: number; moveTo?: number; type?: Mark["type"]; confirmed?: boolean; delete?: boolean }) {
     const home = this.collections.find((x) => x.isDefault)?.id;
     const ops = [...new Set(c.ids)].flatMap((id): NewOp[] => {
       const m = this.mark(id);
@@ -232,23 +243,44 @@ export class Library {
       let cols = m.collectionIds.filter((x) => x !== c.removeCollection);
       // Filing a mark somewhere takes it out of Unsorted.
       if (c.addCollection !== undefined) cols = [...new Set([...cols.filter((x) => x !== home || c.addCollection === home), c.addCollection])];
+      if (c.moveTo !== undefined) cols = [c.moveTo];
       const edit = this.edit(m, { ...m, collectionIds: cols, type: c.type ?? m.type, confirmed: c.confirmed ?? m.confirmed });
       return edit ? [edit] : [];
     });
     if (ops.length) await this.record(...ops);
   }
-  async saveCollection(name: string, description: string, id?: number): Promise<number> {
-    [name, description] = [name.trim(), description.trim()];
+  /** Copies marks with their photos and documents. `store` puts a copy of a file under its new number, and returns the file to send. */
+  async copy(ids: number[], collection: number | undefined, store: (kind: "photos" | "documents", from: number, to: number) => Promise<string>): Promise<number[]> {
+    const ops: NewOp[] = [], made: number[] = [];
+    for (const id of new Set(ids)) {
+      const m = this.mark(id), copy = this.newId();
+      made.push(copy);
+      ops.push({ op: "addMark", id: copy, key: this.uuid(), input: { ...fieldsOf(m), name: copyName(m.name), collectionIds: collection === undefined ? m.collectionIds : [collection] } });
+      for (const p of m.photoIds) {
+        const to = this.newId();
+        ops.push({ op: "addPhoto", id: to, mark: copy, key: this.uuid(), file: await store("photos", p, to) });
+      }
+      for (const d of m.documents) {
+        const to = this.newId();
+        ops.push({ op: "addDocument", id: to, mark: copy, key: this.uuid(), file: await store("documents", d.id, to), name: d.name, mime: d.mime, size: d.size });
+      }
+    }
+    // Recorded together, so that a file missing from the phone can't leave half the copies behind.
+    if (ops.length) await this.record(...ops);
+    return made;
+  }
+  async saveCollection(input: CollectionInput, id?: number): Promise<number> {
+    const old = this.collections.find((c) => c.id === id), given = Object.fromEntries(Object.entries(input).filter(([, v]) => v !== undefined));
+    const next = looksOf({ ...old, ...given, name: input.name.trim(), description: input.description.trim() }), { name } = next;
     if (!name) throw new LibraryError("Name is required.");
     this.freeName(name, id);
     if (id === undefined) {
       id = this.newId();
-      await this.record({ op: "addCollection", id, key: this.uuid(), name, description });
+      await this.record({ op: "addCollection", id, key: this.uuid(), ...next });
       return id;
     }
-    const old = this.collections.find((c) => c.id === id);
     if (!old || old.isDefault) throw new LibraryError("That collection can't be changed.");
-    await this.record({ op: "editCollection", id, name, description, was: { name: old.name, description: old.description } });
+    await this.record({ op: "editCollection", id, ...next, was: looksOf(old) });
     return id;
   }
   async deleteCollection(id: number) {
@@ -343,7 +375,7 @@ export class Library {
     this.s.etag = r.etag ?? null;
     this.s.marks = found.marks.map(this.fromSite());
     const here = this.numbers();
-    this.s.collections = found.collections.map((c) => ({ ...c, id: here(c.id, "c") }));
+    this.s.collections = found.collections.map((c) => ({ ...c, ...looksOf(c), id: here(c.id, "c") }));
     this.s.layers = found.layers;
     await this.save();
     this.onChange(true);
@@ -358,7 +390,7 @@ export class Library {
     else if (r.status !== 304) {
       const found = this.parse<SharedItems>(r.body);
       if (!Array.isArray(found.marks) || !Array.isArray(found.collections)) throw new Stop("offline");
-      next.shared = { etag: r.etag ?? null, marks: found.marks, collections: found.collections };
+      next.shared = { etag: r.etag ?? null, marks: found.marks.map((m) => ({ ...m, ...fieldsOf(m) })), collections: found.collections.map((c) => ({ ...c, ...looksOf(c) })) };
     }
     next.sharing = mine.status === 404 ? EMPTY.sharing : this.parse<Sharing>(mine.body);
     if (JSON.stringify(next) === JSON.stringify({ shared: old, sharing: this.s.sharing })) return;
@@ -374,7 +406,7 @@ export class Library {
   }
   private fromSite() {
     const here = this.numbers();
-    return (m: Mark): Mark => ({ ...m, id: here(m.id, "m"), collectionIds: m.collectionIds.map((c) => here(c, "c")), photoIds: m.photoIds.map((p) => here(p, "p")), documents: m.documents.map((d) => ({ ...d, id: here(d.id, "d") })) });
+    return (m: Mark): Mark => ({ ...m, ...fieldsOf(m), id: here(m.id, "m"), collectionIds: m.collectionIds.map((c) => here(c, "c")), photoIds: m.photoIds.map((p) => here(p, "p")), documents: m.documents.map((d) => ({ ...d, id: here(d.id, "d") })) });
   }
 
   private tell(text: string) {
@@ -422,7 +454,7 @@ export class Library {
         }
         const keys = Object.keys(o.set) as (keyof Fields)[];
         const moved = keys.includes("lat") && (now.lat !== o.was.lat || now.lng !== o.was.lng) && (now.lat !== o.set.lat || now.lng !== o.set.lng);
-        const lost = keys.filter((k) => (k === "lat" || k === "lng" ? moved : now[k] !== o.was[k] && now[k] !== o.set[k]));
+        const lost = keys.filter((k) => (k === "lat" || k === "lng" ? moved : !same(now[k], o.was[k]) && !same(now[k], o.set[k])));
         const kept = Object.fromEntries(keys.filter((k) => !lost.includes(k)).map((k) => [k, o.set[k]])) as Partial<Fields>;
         const next: MarkInput = { ...fieldsOf(now), ...kept, collectionIds: this.moved(now.collectionIds, o) };
         const r = await this.ask("PUT", `/api/sync/marks/${this.remote(o.id)}`, { json: { ...this.toSite(next), unchangedSince: now.updatedAt } });
@@ -436,7 +468,7 @@ export class Library {
       case "deleteMark": {
         const now = on(o.id);
         if (!now) return true;
-        if (differ(now, o.was).length) {
+        if (differ(now, o.was, FIELDS.filter((k) => k in o.was)).length) {
           this.tell(`You deleted “${o.was.name}” here, but it had been changed on the website, so it was kept.`);
           return true;
         }
@@ -447,7 +479,7 @@ export class Library {
         return true;
       }
       case "addCollection": {
-        const r = await this.ask("POST", "/api/sync/collections", { json: { key: o.key, name: o.name, description: o.description } });
+        const r = await this.ask("POST", "/api/sync/collections", { json: { key: o.key, ...looksOf(o) } });
         if (r.status >= 300) refused(`The collection “${o.name}”`, r.error);
         else {
           const { id } = this.parse<{ id: number }>(r.body);
@@ -460,17 +492,18 @@ export class Library {
             if (x.op === "editMark") [x.add, x.remove] = [x.add.map(swap), x.remove.map(swap)];
           }
           const old = this.s.collections.find((c) => c.id === id);
-          this.s.collections = [...this.s.collections.filter((c) => c.id !== id && c.id !== o.id), { id: o.id, name: old?.name ?? o.name, description: old?.description ?? o.description, isDefault: false }];
+          this.s.collections = [...this.s.collections.filter((c) => c.id !== id && c.id !== o.id), { id: o.id, ...looksOf(old ?? o), isDefault: false }];
         }
         return true;
       }
       case "editCollection": {
         const now = this.s.collections.find((c) => c.id === o.id);
         if (!now) return true;
-        const name = now.name === o.was.name ? o.name : now.name, description = now.description === o.was.description ? o.description : now.description;
-        if (name !== o.name || description !== o.description) this.tell(`The collection “${now.name}” was changed both here and on the website, and the website's version was kept. Yours was “${o.name}”.`);
-        const r = await this.ask("PUT", `/api/collections/${this.remote(o.id)}`, { json: { name, description } });
-        if (r.status < 300) this.s.collections = this.s.collections.map((c) => (c.id === o.id ? { ...c, name, description } : c));
+        const mine = this.changes(o), kept = Object.fromEntries(Object.entries(mine).filter(([k]) => same(now[k as "name"], o.was[k as "name"])));
+        const next = { ...looksOf(now), ...kept };
+        if (Object.entries(mine).some(([k, v]) => !same(next[k as "name"], v))) this.tell(`The collection “${now.name}” was changed both here and on the website, and the website's version was kept. Yours was “${o.name}”.`);
+        const r = await this.ask("PUT", `/api/collections/${this.remote(o.id)}`, { json: next });
+        if (r.status < 300) this.s.collections = this.s.collections.map((c) => (c.id === o.id ? { ...c, ...next } : c));
         else if (r.status !== 404) refused(`The new name “${o.name}” for the collection “${now.name}”`, r.error);
         return true;
       }

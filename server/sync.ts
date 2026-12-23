@@ -1,6 +1,6 @@
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { createHash } from "node:crypto";
-import type { LayerStatus, MarkInput, SyncState } from "../shared/types.ts";
+import type { CollectionInput, LayerStatus, MarkInput, SyncState } from "../shared/types.ts";
 import { hashToken, newToken } from "./auth.ts";
 import { HttpError, type Store } from "./db.ts";
 import type { Layers, TileBox } from "./layers.ts";
@@ -36,6 +36,7 @@ interface Helpers {
   layers: Layers;
   status: () => LayerStatus;
   devices: ReturnType<typeof deviceStore>;
+  readCollection: (body: unknown) => CollectionInput;
   readMark: (body: unknown) => MarkInput;
   required: (v: unknown, max: number, label: string) => string;
   text: (v: unknown, max: number, label: string) => string;
@@ -90,9 +91,9 @@ export function addSyncRoutes(app: FastifyInstance, h: Helpers) {
 
   app.post("/api/sync/collections", async (req) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
-    const name = h.required(b.name, 100, "Name"), description = h.text(b.description, 2000, "Description");
+    const input = h.readCollection(b);
     // One with that name may have been made on the website in the meantime. They become the same collection.
-    return { id: once(req, b.key, () => store.listCollections(req.user.id).find((c) => c.name.toLowerCase() === name.toLowerCase())?.id ?? store.createCollection(req.user.id, name, description)) };
+    return { id: once(req, b.key, () => store.listCollections(req.user.id).find((c) => c.name.toLowerCase() === input.name.toLowerCase())?.id ?? store.createCollection(req.user.id, input)) };
   });
   app.post("/api/sync/marks", async (req) => {
     const b = (req.body ?? {}) as Record<string, unknown>;

@@ -5,7 +5,7 @@ import type * as GeoJSON from "geojson";
 import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as MlMap, RasterDEMSourceSpecification, StyleSpecification } from "maplibre-gl";
 import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type LayerStatus, type Mark } from "../../shared/types.ts";
-import { symbolUrl } from "./symbols.ts";
+import { isLight, symbolUrl } from "./symbols.ts";
 
 maplibregl.setWorkerUrl(workerUrl);
 
@@ -66,10 +66,16 @@ export interface LayerSettings {
   images: Record<string, number>;
 }
 export type Padding = { top: number; bottom: number; left: number; right: number };
+/** A mark as it's drawn, with any colours its collection gives it. */
+export type ChartMark = Mark & { color?: string | null; label?: string | null };
+const iconId = (m: ChartMark) => `${m.type}-${m.confirmed}${m.color ? `-${m.color}` : ""}`;
+
 export interface ChartEvents {
   move: (p: LngLat | null) => void;
-  click: (p: LngLat, markId: number | null) => void;
+  click: (p: LngLat, markId: number | null, shift: boolean) => void;
   view: () => void;
+  /** Shift and a drag draws a box around marks. */
+  box?: (ring: LngLat[]) => void;
 }
 
 export async function loadStyle(): Promise<{ style: StyleSpecification; basemap: boolean }> {
@@ -94,11 +100,22 @@ export class Chart {
   readonly map: MlMap;
   readonly ready: Promise<void>;
 
+  /** Two opposite corners on the screen, as the four corners of a box on the map. */
+  private ring = (a: { x: number; y: number }, b: { x: number; y: number }) =>
+    ([[a.x, a.y], [b.x, a.y], [b.x, b.y], [a.x, b.y]] as [number, number][]).map((p) => this.map.unproject(p).toArray());
+
   constructor(container: HTMLElement, style: StyleSpecification, view: { center: LngLat; zoom: number }, layers: LayerStatus, events: ChartEvents) {
     const map = (this.map = new maplibregl.Map({
       container, style, center: view.center, zoom: view.zoom, maxZoom: 19, attributionControl: false,
       dragRotate: false, rollEnabled: false, touchPitch: false, maxPitch: 75,
+      boxZoom: { boxZoomEnd: (_, a, b) => (a.dist(b) < 8 ? shiftClick(b) : events.box?.(this.ring(a, b))) },
     }));
+    // The map keeps a click with Shift held to itself, as a box that was never dragged.
+    const shiftClick = (p: maplibregl.Point) => events.click(map.unproject(p).toArray(), this.markAt(p), true);
+    map.on("boxzoomcancel", ({ originalEvent: e }) => {
+      const r = map.getCanvas().getBoundingClientRect();
+      if (e.type === "mouseup") shiftClick(new maplibregl.Point(e.clientX - r.left, e.clientY - r.top));
+    });
     map.touchZoomRotate.disableRotation();
     map.keyboard.disableRotation();
     map.addControl(new maplibregl.ScaleControl({ unit: "nautical", maxWidth: 110 }), "bottom-left");
@@ -109,7 +126,7 @@ export class Chart {
       map.getCanvas().style.cursor = this.markAt(e.point) === null ? "" : "pointer";
     });
     map.on("mouseout", () => events.move(null));
-    map.on("click", (e) => events.click([e.lngLat.lng, e.lngLat.lat], this.markAt(e.point)));
+    map.on("click", (e) => events.click([e.lngLat.lng, e.lngLat.lat], this.markAt(e.point), false));
     map.on("moveend", () => events.view());
 
     this.ready = new Promise((resolve) => {
@@ -245,15 +262,18 @@ export class Chart {
 
   private addOverlays() {
     const { map } = this;
-    for (const id of ["marks", "selected", "measure", "measure-points", "draft"]) map.addSource(id, { type: "geojson", data: EMPTY });
+    for (const id of ["marks", "zones", "picked", "selected", "measure", "measure-points", "draft"]) map.addSource(id, { type: "geojson", data: EMPTY });
     const magenta = "#b0127b";
+    map.addLayer({ id: "zones-fill", type: "fill", source: "zones", paint: { "fill-color": magenta, "fill-opacity": 0.06 } });
+    map.addLayer({ id: "zones", type: "line", source: "zones", paint: { "line-color": magenta, "line-width": 2, "line-dasharray": [3, 2] } });
     map.addLayer({ id: "measure-casing", type: "line", source: "measure", paint: { "line-color": "#fff", "line-width": 5, "line-opacity": 0.85 }, layout: { "line-cap": "round", "line-join": "round" } });
     map.addLayer({ id: "measure", type: "line", source: "measure", paint: { "line-color": magenta, "line-width": 2.5 }, layout: { "line-cap": "round", "line-join": "round" } });
     map.addLayer({ id: "selected", type: "circle", source: "selected", paint: { "circle-radius": 22, "circle-color": "rgba(176,18,123,.18)", "circle-stroke-color": magenta, "circle-stroke-width": 2.5 } });
+    map.addLayer({ id: "picked", type: "circle", source: "picked", paint: { "circle-radius": 19, "circle-color": "rgba(10,102,194,.28)", "circle-stroke-color": "#0a66c2", "circle-stroke-width": 3 } });
     map.addLayer({
       id: "marks", type: "symbol", source: "marks",
       layout: {
-        "icon-image": ["concat", ["get", "type"], "-", ["to-string", ["get", "confirmed"]]],
+        "icon-image": ["get", "icon"],
         "icon-size": ["interpolate", ["linear"], ["zoom"], 5, 0.4, 9, 0.6, 12, 0.85, 14, 1], "icon-allow-overlap": true, "icon-ignore-placement": true,
         "text-field": ["step", ["zoom"], "", 10, ["get", "name"]], "text-font": ["Noto Sans Regular"], "text-size": 12, "text-optional": true,
         "text-anchor": "left", "text-offset": [1.35, 0], "text-max-width": 11, "text-justify": "left",
@@ -265,13 +285,150 @@ export class Chart {
     map.addLayer({ id: "draft-dot", type: "circle", source: "draft", paint: { "circle-radius": 3.5, "circle-color": magenta, "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
   }
 
+  private images = new Set<string>();
+  /** Draws the symbols of marks whose collection has its own colour, the first time each is needed. */
+  private async addColours(marks: ChartMark[]) {
+    await Promise.all(marks.map(async (m) => {
+      const id = iconId(m);
+      if (!m.color || this.images.has(id)) return;
+      this.images.add(id);
+      const img = new Image(64, 64);
+      img.src = symbolUrl(m.type, m.confirmed, 64, m.color);
+      await img.decode();
+      this.map.addImage(id, img, { pixelRatio: 2 });
+    }));
+  }
+
   private set(source: string, features: GeoJSON.Feature[]) {
     (this.map.getSource(source) as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features });
   }
   private static point = (p: LngLat, properties = {}): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "Point", coordinates: p } });
 
-  setMarks(marks: Mark[]) {
-    this.set("marks", marks.map((m) => Chart.point([m.lng, m.lat], { id: m.id, name: m.name, type: m.type, confirmed: m.confirmed })));
+  private shown: ChartMark[] = [];
+  setMarks(marks: ChartMark[]) {
+    this.shown = marks;
+    void this.addColours(marks).then(() => { if (this.shown === marks) this.drawMarks(); });
+  }
+  private drawMarks(moved?: { id: number; to: LngLat }) {
+    this.set("marks", this.shown.map((m) => Chart.point(m.id === moved?.id ? moved.to : [m.lng, m.lat], {
+      id: m.id, name: m.name, icon: iconId(m), ...(m.label && { label: m.label, halo: isLight(m.label) ? "rgba(11,34,51,.9)" : "rgba(255,255,255,.92)" }),
+    })));
+  }
+  /** Rings the marks that are selected together. */
+  setPicked(marks: Mark[]) {
+    this.set("picked", marks.map((m) => Chart.point([m.lng, m.lat])));
+  }
+  /** Outlines the areas that marks are being filtered by. */
+  setZones(rings: LngLat[][]) {
+    this.set("zones", rings.map((r) => ({ type: "Feature", properties: {}, geometry: { type: "Polygon", coordinates: [[...r, r[0]!]] } })));
+  }
+
+  /** Lets a finger or the mouse drag a box instead of the map, once. Returns a way to stop waiting for it. */
+  dragBox(done: (ring: LngLat[]) => void): () => void {
+    const el = this.map.getCanvasContainer(), box = document.createElement("div");
+    box.className = "draw-box";
+    let from: { x: number; y: number; id: number } | null = null;
+    const at = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const down = (e: PointerEvent) => {
+      if (from || e.button) return;
+      from = { ...at(e), id: e.pointerId };
+      el.setPointerCapture(e.pointerId);
+      el.append(box);
+      move(e);
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== from?.id) return;
+      const to = at(e);
+      Object.assign(box.style, { left: `${Math.min(from.x, to.x)}px`, top: `${Math.min(from.y, to.y)}px`, width: `${Math.abs(to.x - from.x)}px`, height: `${Math.abs(to.y - from.y)}px` });
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== from?.id) return;
+      const a = from, b = at(e);
+      from = null;
+      box.remove();
+      // A tap, or a slip of a few pixels, isn't a box.
+      if (Math.abs(a.x - b.x) < 8 || Math.abs(a.y - b.y) < 8) return;
+      stop();
+      done(this.ring(a, b));
+    };
+    const cancel = () => { from = null; box.remove(); };
+    const free = this.holdStill();
+    const listen = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: cancel };
+    for (const [name, fn] of Object.entries(listen)) el.addEventListener(name, fn as EventListener);
+    let stopped = false;
+    const stop = () => {
+      if (stopped) return;
+      stopped = true;
+      for (const [name, fn] of Object.entries(listen)) el.removeEventListener(name, fn as EventListener);
+      cancel();
+      free();
+    };
+    return stop;
+  }
+  /** Stops drags from moving the map until the returned function is called. */
+  private holdStill() {
+    const { map } = this, canvas = map.getCanvas(), was = canvas.style.touchAction;
+    map.dragPan.disable();
+    map.boxZoom.disable();
+    canvas.style.touchAction = "none";
+    return () => {
+      map.dragPan.enable();
+      map.boxZoom.enable();
+      canvas.style.touchAction = was;
+    };
+  }
+
+  /** Lets marks be dragged to a new place. Returns a way to stop. */
+  dragMarks(can: (id: number) => boolean, done: (id: number, to: LngLat) => void): () => void {
+    const { map } = this, el = map.getCanvasContainer(), canvas = map.getCanvas();
+    let held: { id: number; pointer: number; x: number; y: number; dx: number; dy: number; to: LngLat | null; free: () => void } | null = null;
+    const at = (e: PointerEvent) => {
+      const r = el.getBoundingClientRect();
+      return { x: e.clientX - r.left, y: e.clientY - r.top };
+    };
+    const drop = () => {
+      if (!held) return;
+      const h = held;
+      held = null;
+      h.free();
+      canvas.style.touchAction = "none";
+      return h;
+    };
+    const down = (e: PointerEvent) => {
+      // A second finger means a pinch, not a drag.
+      if (held) return void (drop(), this.drawMarks());
+      if (e.button) return;
+      const p = at(e), id = this.markAt(new maplibregl.Point(p.x, p.y)), m = this.shown.find((m) => m.id === id);
+      if (!m || !can(m.id)) return;
+      // Kept at the same distance from the finger, so the mark doesn't jump under it.
+      const s = map.project([m.lng, m.lat]);
+      held = { id: m.id, pointer: e.pointerId, ...p, dx: s.x - p.x, dy: s.y - p.y, to: null, free: this.holdStill() };
+    };
+    const move = (e: PointerEvent) => {
+      if (e.pointerId !== held?.pointer) return;
+      const p = at(e);
+      if (!held.to && Math.hypot(p.x - held.x, p.y - held.y) < 6) return;
+      held.to = map.unproject([p.x + held.dx, p.y + held.dy]).toArray();
+      this.drawMarks({ id: held.id, to: held.to });
+    };
+    const up = (e: PointerEvent) => {
+      if (e.pointerId !== held?.pointer) return;
+      const h = drop()!;
+      if (h.to) done(h.id, h.to);
+    };
+    const cancel = () => { if (drop()) this.drawMarks(); };
+    const was = canvas.style.touchAction, listen = { pointerdown: down, pointermove: move, pointerup: up, pointercancel: cancel };
+    canvas.style.touchAction = "none";
+    // Ahead of the map's own handling, which would otherwise already be panning.
+    for (const [name, fn] of Object.entries(listen)) (name === "pointerdown" ? el : window).addEventListener(name, fn as EventListener, true);
+    return () => {
+      for (const [name, fn] of Object.entries(listen)) (name === "pointerdown" ? el : window).removeEventListener(name, fn as EventListener, true);
+      cancel();
+      canvas.style.touchAction = was;
+    };
   }
   setSelected(m: Mark | null) {
     this.set("selected", m ? [Chart.point([m.lng, m.lat])] : []);
@@ -308,8 +465,9 @@ export class Chart {
     }
     // The whole map is dimmed at night, so names switch to light on dark to stay readable.
     for (const id of ["marks", "depth-labels"]) if (map.getLayer(id)) {
-      map.setPaintProperty(id, "text-color", s.night ? "#fff" : id === "marks" ? "#0b2233" : "#0d2f4b");
-      map.setPaintProperty(id, "text-halo-color", s.night ? "rgba(0,0,0,.85)" : id === "marks" ? "rgba(255,255,255,.92)" : "rgba(255,255,255,.8)");
+      const ink = s.night ? "#fff" : id === "marks" ? "#0b2233" : "#0d2f4b", halo = s.night ? "rgba(0,0,0,.85)" : id === "marks" ? "rgba(255,255,255,.92)" : "rgba(255,255,255,.8)";
+      map.setPaintProperty(id, "text-color", ["coalesce", ["get", "label"], ink]);
+      map.setPaintProperty(id, "text-halo-color", ["coalesce", ["get", "halo"], halo]);
     }
     map.setLayoutProperty("marks", "text-field", s.labels ? ["step", ["zoom"], "", 10, ["get", "name"]] : "");
   }

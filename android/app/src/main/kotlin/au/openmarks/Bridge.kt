@@ -22,6 +22,10 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
     private val files = Executors.newSingleThreadExecutor()
     private val pool = Executors.newCachedThreadPool()
 
+    /** The text size chosen in the phone's settings. */
+    @JavascriptInterface
+    fun textScale() = activity.resources.configuration.fontScale
+
     @JavascriptInterface
     fun call(id: Int, method: String, args: String) {
         val on = if (method.startsWith("library.") || method.startsWith("file.") || method == "signOut") files else pool

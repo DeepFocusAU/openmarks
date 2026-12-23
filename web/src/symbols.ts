@@ -15,14 +15,21 @@ const GLYPHS: Record<MarkType, { color: string; draw: string }> = {
 
 export const typeLabel = (t: MarkType) => t[0]!.toUpperCase() + t.slice(1);
 
+/** Whether dark ink reads better than white on this colour. */
+export const isLight = (hex: string) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16)) as [number, number, number];
+  return r * 0.299 + g * 0.587 + b * 0.114 > 165;
+};
+
 /** Confirmed marks are solid. Unconfirmed marks are an outline. */
-export function symbolSvg(type: MarkType, confirmed: boolean, size = 32): string {
-  const { color, draw } = GLYPHS[type];
-  const ink = confirmed ? "#fff" : color, base = confirmed ? color : "#fff";
+export function symbolSvg(type: MarkType, confirmed: boolean, size = 32, own?: string | null): string {
+  const { draw } = GLYPHS[type], color = own ?? GLYPHS[type].color, light = isLight(color);
+  // A pale colour needs a dark symbol, and a dark edge to show against the white.
+  const edge = light ? "#26323d" : color, ink = confirmed ? (light ? "#26323d" : "#fff") : edge, base = confirmed || light ? color : "#fff";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none">
     <circle cx="16" cy="16" r="15" fill="#fff"/>
-    <circle cx="16" cy="16" r="12.600" fill="${base}" stroke="${color}" stroke-width="2" ${confirmed ? "" : 'stroke-dasharray="3.400 2.200"'}/>
+    <circle cx="16" cy="16" r="12.600" fill="${base}" stroke="${confirmed || !light ? color : edge}" stroke-width="2" ${confirmed ? "" : 'stroke-dasharray="3.400 2.200"'}/>
     ${draw.replaceAll("INK", ink).replaceAll("BASE", base)}</svg>`;
 }
-export const symbolUrl = (type: MarkType, confirmed: boolean, size?: number) =>
-  `data:image/svg+xml,${encodeURIComponent(symbolSvg(type, confirmed, size))}`;
+export const symbolUrl = (type: MarkType, confirmed: boolean, size?: number, own?: string | null) =>
+  `data:image/svg+xml,${encodeURIComponent(symbolSvg(type, confirmed, size, own))}`;
