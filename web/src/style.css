@@ -287,7 +287,7 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
 .viewer img { display: block; max-width: 100%; max-height: calc(100dvh - 100px); margin: 0 auto; }
 .viewer-bar { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; padding: 12px; }
 .sign-in { min-height: 100dvh; display: grid; place-items: center; padding: 20px; background: var(--deep) radial-gradient(120% 90% at 50% 110%, #1f5f86, transparent 70%); }
-.sign-in form { width: min(360px, 100%); background: var(--surface); padding: 28px 26px 26px; border-radius: 16px; box-shadow: var(--shadow); }
+.sign-in > .form { width: min(360px, 100%); background: var(--surface); padding: 28px 26px 26px; border-radius: 16px; box-shadow: var(--shadow); }
 .sign-in h1 { display: flex; align-items: center; gap: 12px; font-size: 1.75rem; font-weight: 600; }
 
 /* Only in the Android app */

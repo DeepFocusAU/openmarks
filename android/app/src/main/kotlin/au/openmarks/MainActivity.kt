@@ -171,7 +171,7 @@ class MainActivity : Activity() {
                 // Satellite and ocean pictures come straight from their websites, and aren't kept.
                 url.scheme == "https" && url.host in BACKDROP_HOSTS -> null
                 url.host != HOST -> none()
-                path.startsWith("/tiles/depth/") -> tile(path.removePrefix("/tiles/depth/")).let { (z, x, y) -> later("image/png") { app.charts.depthTile(z, x, y) } }
+                path.startsWith("/tiles/depth/") -> tile(path.removePrefix("/tiles/depth/")).let { (z, x, y) -> if (app.charts.lacks(z, x, y)) none() else later("image/png") { app.charts.depthTile(z, x, y) } }
                 path.startsWith("/tiles/image/") -> path.removePrefix("/tiles/image/").split("/", limit = 2).let { (id, rest) -> tile(rest).let { (z, x, y) -> later("image/webp") { app.charts.imageTile(id, z, x, y) } } }
                 path.startsWith("/api/photos/") -> later("image/jpeg") { path.removePrefix("/api/photos/").toLongOrNull()?.let { app.files.read(if (url.getQueryParameter("size") == "thumb") Files.Kind.THUMB else Files.Kind.PHOTO, it)?.readBytes() } }
                 // Only ever read by the page, never shown, so its type isn't given.

@@ -3,7 +3,10 @@ import { mkdirSync, readdirSync, rmSync } from "node:fs";
 import { basename, join } from "node:path";
 import sharp from "sharp";
 import type { ChartLayer, DepthSample } from "../shared/types.ts";
-import { decodeTerrarium, encodeTerrarium, TILE } from "./terrarium.ts";
+import { combine, depthsAt, type Grid, project, type Survey, TILE } from "../shared/depths.ts";
+import { decodeTerrarium, encodeTerrarium } from "./terrarium.ts";
+
+export { project };
 
 /**
  * Depth data lives in one MBTiles file per survey, holding 512 px "terrarium" tiles in which
@@ -33,18 +36,10 @@ class Lru<V> {
   }
 }
 
-export function project(lng: number, lat: number, z: number): [number, number] {
-  const size = TILE * 2 ** z;
-  const s = Math.sin((Math.max(-85.05, Math.min(85.05, lat)) * Math.PI) / 180);
-  return [((lng + 180) / 360) * size, (0.5 - Math.log((1 + s) / (1 - s)) / (4 * Math.PI)) * size];
-}
-
 /** An area to download, down to a zoom. */
 export interface TileBox { bounds: ChartLayer["bounds"]; maxzoom: number }
 
-type Grid = Float32Array | null;
-
-class Source {
+class Source implements Survey {
   info: ChartLayer;
   readonly path: string;
   minzoom: number;
@@ -98,81 +93,6 @@ class Source {
       this.cache.set(key, hit);
     }
     return hit;
-  }
-
-  /**
-   * Heights at tile-pixel positions of zoom z, on a smooth curve through the survey's own values
-   * (Catmull-Rom), or a straight line beside gaps. NaN where the nearest cell is empty.
-   */
-  async sample(z: number, xs: Float64Array, ys: Float64Array): Promise<Float32Array> {
-    const out = new Float32Array(xs.length).fill(NaN);
-    const n = 2 ** z;
-    const tiles = new Map<number, Grid>();
-    const need = new Set<number>();
-    for (let i = 0; i < xs.length; i++) {
-      const x0 = Math.floor(xs[i]! - 0.5), y0 = Math.floor(ys[i]! - 0.5);
-      for (const cy of [y0 - 1, y0 + 2]) for (const cx of [x0 - 1, x0 + 2]) {
-        const tx = Math.floor(cx / TILE), ty = Math.floor(cy / TILE);
-        if (tx >= 0 && ty >= 0 && tx < n && ty < n) need.add(ty * n + tx);
-      }
-    }
-    await Promise.all([...need].map(async (k) => tiles.set(k, await this.tile(z, k % n, Math.floor(k / n)))));
-    let lastKey = -1, last: Grid = null;
-    const at = (cx: number, cy: number) => {
-      const tx = Math.floor(cx / TILE), ty = Math.floor(cy / TILE);
-      if (tx < 0 || ty < 0 || tx >= n || ty >= n) return NaN;
-      const key = ty * n + tx;
-      if (key !== lastKey) {
-        lastKey = key;
-        last = tiles.get(key) ?? null;
-      }
-      return last ? last[(cy - ty * TILE) * TILE + (cx - tx * TILE)]! : NaN;
-    };
-    const wx = new Float64Array(4), wy = new Float64Array(4);
-    const curve = (w: Float64Array, t: number) => {
-      w[0] = t * (-0.5 + t * (1 - 0.5 * t));
-      w[1] = 1 + t * t * (-2.5 + 1.5 * t);
-      w[2] = t * (0.5 + t * (2 - 1.5 * t));
-      w[3] = t * t * (-0.5 + 0.5 * t);
-    };
-    for (let i = 0; i < xs.length; i++) {
-      const x = xs[i]! - 0.5, y = ys[i]! - 0.5;
-      const x0 = Math.floor(x), y0 = Math.floor(y), fx = x - x0, fy = y - y0;
-      curve(wx, fx);
-      curve(wy, fy);
-      let sum = 0;
-      for (let r = 0; r < 4; r++) for (let c = 0; c < 4; c++) sum += at(x0 - 1 + c, y0 - 1 + r) * wx[c]! * wy[r]!;
-      if (!Number.isNaN(sum)) {
-        out[i] = sum;
-        continue;
-      }
-      if (Number.isNaN(at(Math.round(x), Math.round(y)))) continue;
-      sum = 0;
-      let weight = 0;
-      for (let r = 0; r < 2; r++) for (let c = 0; c < 2; c++) {
-        const v = at(x0 + c, y0 + r), w = (c ? fx : 1 - fx) * (r ? fy : 1 - fy);
-        if (!Number.isNaN(v)) {
-          sum += v * w;
-          weight += w;
-        }
-      }
-      if (weight > 0) out[i] = sum / weight;
-    }
-    return out;
-  }
-
-  /** One tile of this source, enlarged from the finest available zoom when asked for more. */
-  async grid(z: number, x: number, y: number): Promise<Grid> {
-    if (z < this.minzoom) return null;
-    if (z <= this.info.maxzoom) return this.tile(z, x, y);
-    const k = 2 ** (z - this.info.maxzoom);
-    if (!(await this.tile(this.info.maxzoom, Math.floor(x / k), Math.floor(y / k)))) return null;
-    const xs = new Float64Array(TILE * TILE), ys = new Float64Array(TILE * TILE);
-    for (let r = 0, i = 0; r < TILE; r++) for (let c = 0; c < TILE; c++, i++) {
-      xs[i] = (x * TILE + c + 0.5) / k;
-      ys[i] = (y * TILE + r + 0.5) / k;
-    }
-    return this.sample(this.info.maxzoom, xs, ys);
   }
 }
 
@@ -267,35 +187,13 @@ export class Layers {
   }
 
   private async render(z: number, x: number, y: number): Promise<Buffer> {
-    const out = new Float32Array(TILE * TILE).fill(NaN);
-    for (const s of this.depths) {
-      const g = await s.grid(z, x, y);
-      if (!g) continue;
-      let gaps = 0;
-      for (let i = 0; i < out.length; i++) if (Number.isNaN(out[i]!) && Number.isNaN((out[i] = g[i]!))) gaps++;
-      if (!gaps) break;
-    }
+    const out = await combine(this.depths, z, x, y);
     // The map draws sea level and above as see-through, so unknown areas show the plain base map.
     for (let i = 0; i < out.length; i++) if (Number.isNaN(out[i]!)) out[i] = 0;
     return sharp(encodeTerrarium(out), { raw: { width: TILE, height: TILE, channels: 3 } }).webp({ lossless: true, effort: 0 }).toBuffer();
   }
 
-  async sample(points: [number, number][]): Promise<DepthSample[]> {
-    const out: DepthSample[] = points.map(() => ({ elevation: null, source: null }));
-    for (const s of this.depths) {
-      const [w, south, e, n] = s.info.bounds;
-      const todo = out.flatMap((o, i) => {
-        const [lng, lat] = points[i]!;
-        return o.elevation === null && lng >= w && lng <= e && lat >= south && lat <= n ? [i] : [];
-      });
-      if (!todo.length) continue;
-      const z = s.info.maxzoom;
-      const at = todo.map((i) => project(points[i]![0], points[i]![1], z));
-      const v = await s.sample(z, Float64Array.from(at, (p) => p[0]), Float64Array.from(at, (p) => p[1]));
-      todo.forEach((i, k) => {
-        if (!Number.isNaN(v[k]!)) out[i] = { elevation: Math.round(v[k]! * 100) / 100, source: s.info.id };
-      });
-    }
-    return out;
+  sample(points: [number, number][]): Promise<DepthSample[]> {
+    return depthsAt(this.depths, points);
   }
 }

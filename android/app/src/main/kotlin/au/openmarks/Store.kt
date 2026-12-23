@@ -43,9 +43,12 @@ class Store(context: Context) : SQLiteOpenHelper(context, "maps.db", null, 1) {
     fun tile(src: String, z: Int, x: Int, y: Int): ByteArray? =
         readableDatabase.rawQuery("SELECT data FROM tiles WHERE src = ? AND z = ? AND x = ? AND y = ?", args(src, z, x, y)).use { if (it.moveToFirst()) it.getBlob(0) ?: ByteArray(0) else null }
 
+    fun size(src: String, z: Int, x: Int, y: Int): Int? =
+        readableDatabase.rawQuery("SELECT length(data) FROM tiles WHERE src = ? AND z = ? AND x = ? AND y = ?", args(src, z, x, y)).use { if (it.moveToFirst()) it.getInt(0) else null }
+
     /** The size of a stored tile, which becomes pinned, or null if it isn't here. */
     fun pin(src: String, z: Int, x: Int, y: Int): Int? {
-        val size = readableDatabase.rawQuery("SELECT length(data) FROM tiles WHERE src = ? AND z = ? AND x = ? AND y = ?", args(src, z, x, y)).use { if (it.moveToFirst()) it.getInt(0) else null }
+        val size = size(src, z, x, y)
         if (size != null) writableDatabase.execSQL("UPDATE tiles SET pin = 1 WHERE src = ? AND z = ? AND x = ? AND y = ? AND pin = 0", args(src, z, x, y))
         return size
     }

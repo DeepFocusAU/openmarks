@@ -64,6 +64,17 @@ class Charts(private val store: Store, private val site: Site) {
         return task.get()
     }
 
+    /** True if there's nothing to draw a tile from until the website is back in reach. */
+    fun lacks(z: Int, x: Int, y: Int): Boolean {
+        if (!site.away) return false
+        val sizes = layers.filter { it.depth }.mapNotNull { l ->
+            val up = (z - l.maxZoom).coerceAtLeast(0)
+            // An empty tile is one the survey has nothing in, and -1 is one that isn't here.
+            if (x shr up to (y shr up) in TileRange(z - up, l.west, l.south, l.east, l.north)) store.size(l.id, z - up, x shr up, y shr up) ?: -1 else null
+        }
+        return -1 in sizes && sizes.none { it > 0 }
+    }
+
     fun imageTile(id: String, z: Int, x: Int, y: Int): ByteArray? {
         val l = layers.find { it.id == id } ?: return null
         return when (val r = raw(l, z, x, y)) { is Raw.Data -> r.bytes; Raw.Empty -> CLEAR; Raw.Missing -> null }

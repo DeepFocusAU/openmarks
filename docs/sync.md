@@ -1,6 +1,6 @@
 # How phones sync
 
-What any OpenMarks server has to do for the Android app. `server/sync.ts` is the original. `node test/sync-check.ts <address> <username> <password>` checks a running server from outside: use an account with no marks, because it adds and deletes things.
+What any OpenMarks server has to do for the Android and iPhone apps. `server/sync.ts` is the original. `node test/sync-check.ts <address> <username> <password>` checks a running server from outside: use an account with no marks, because it adds and deletes things.
 
 ## Every request
 
@@ -24,6 +24,8 @@ What any OpenMarks server has to do for the Android app. `server/sync.ts` is the
 Tokens are removed when the password changes, the person's access is turned off, or the phone is signed out from the account menu. A phone gets 403 for `/api/password`, `/api/google*`, `/api/devices*`, `/api/device-code`, `/api/people*`, `/api/invites*` and `/api/logout`.
 
 **Signing in with Google.** Google refuses to work inside an app, so the app does it through the phone's browser. It makes a random secret, and opens `<website>/#app=<challenge>`. The person signs in there in any way the website offers, and is asked whether to sign the app in. The website then gets a code and opens `openmarks://signed-in?code=<code>`, addressed to the app by its package name. The app swaps the code and its secret for a token. Nothing that passes through the browser is enough to sign in with.
+
+The iPhone app is a page of the website itself, at `/app/`. It starts Google sign-in as the website does. The callback goes to `/`, where `web/src/back.ts` goes on to `/app/`, and the app asks for the code with the browser's session, swaps it for a token and ends that session. From then on it only uses the token.
 
 ## Fetching
 

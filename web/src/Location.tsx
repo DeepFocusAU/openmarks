@@ -15,7 +15,8 @@ const TOO_ROUGH = 1000;
 const GIVE_UP_AFTER = 45_000;
 /** Browsers give a location only to secure addresses. */
 const SUPPORTED = PHONE || (window.isSecureContext && !!navigator.geolocation);
-const DENIED = PHONE ? "OpenMarks isn't allowed to use your location. Allow it in the phone's settings, under Apps, OpenMarks, Permissions."
+const DENIED = IPHONE ? "OpenMarks isn't allowed to use your location. In the iPhone's Settings, open Privacy & Security, Location Services, Safari Websites, and choose While Using the App. Then close OpenMarks and open it again."
+  : PHONE ? "OpenMarks isn't allowed to use your location. Allow it in the phone's settings, under Apps, OpenMarks, Permissions."
   : "Your browser isn't allowed to use your location. To use it, allow it in the browser's settings for this site.";
 const NOWHERE = "This browser can't find your position, so the location button is hidden. Reload the page to try again.";
 

@@ -1,6 +1,7 @@
 package au.openmarks
 
 import android.content.Context
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.util.Base64
@@ -72,6 +73,9 @@ class Site(context: Context) {
     val server get() = prefs.getString("server", null)
     private val token get() = prefs.getString("token", null)
     @Volatile private var awayUntil = 0L
+    private val network = context.getSystemService(ConnectivityManager::class.java)
+    /** Whether asking the website for a tile now would be a waste of time. */
+    val away get() = System.currentTimeMillis() < awayUntil || network.activeNetwork == null
     private val busy = java.util.concurrent.Semaphore(2)
 
     fun account(): JSONObject? = server?.let { JSONObject().put("server", it).put("username", prefs.getString("username", "")) }

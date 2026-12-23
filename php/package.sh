@@ -1,10 +1,10 @@
 #!/bin/sh
 # Makes the two folders to put on a PHP web host: public (the site's own folder) and openmarks (beside it, where nobody can browse).
-# Usage: php/package.sh <output folder>. Run "npm run build" first.
+# Usage: php/package.sh <output folder>. Run "npm run build" and then "npm run build:iphone" first.
 set -eu
 out=$1
 cd "$(dirname "$0")/.."
-[ -f dist/index.html ] || { echo "Run npm run build first."; exit 1; }
+[ -f dist/index.html ] && [ -f dist/app/index.html ] || { echo "Run npm run build and then npm run build:iphone first."; exit 1; }
 mkdir "$out" "$out/openmarks" "$out/openmarks/places"
 cp -R dist "$out/public"
 cp php/public/index.php php/public/download.php php/public/.htaccess php/public/.user.ini "$out/public/"

@@ -71,7 +71,7 @@ ol { padding-left: 1.3em; display: grid; gap: 6px; }
 <div class="foot">
 <p>Already have the app? Install the new version over it. Your marks stay.</p>
 <p>New here? You need an invite link before you can sign in.</p>
-<p>On an iPhone, iPad or computer, you can <a href="/">use OpenMarks in your browser</a>.</p>
+<p>On an iPhone or iPad, you can <a href="/app/">put OpenMarks on your Home Screen</a>. On a computer, <a href="/">use it in your browser</a>.</p>
 </div>
 <?php else: ?>
 <p>The app isn't available to download right now. You can still <a href="/">use OpenMarks in your browser</a>.</p>

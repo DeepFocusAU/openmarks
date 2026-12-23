@@ -1,6 +1,6 @@
 # OpenMarks
 
-A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and spearing spots in collections, over real seabed depths, and export them to GPX or Google Earth. It runs in a browser on a computer, tablet or phone, behind a username and password.
+A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and spearing spots in collections, over real seabed depths, and export them to GPX or Google Earth. It runs in a browser on a computer, tablet or phone, or as an offline app on Android and iPhone, behind a username and password.
 
 **Not for navigation.** OpenMarks is for planning and record keeping. It has no live position, tides or routing, and its depths come from surveys of different ages.
 
@@ -62,6 +62,16 @@ Caddy gets the HTTPS certificate. Everything you create is in `data/`. A copy of
 To let people download the Android app from their account window, make a folder called `android` beside the website's `index.html`. Put your signed `.apk` in it, with a `latest.json` such as `{"version": "1.5", "file": "OpenMarks-1.5.apk", "size": 3440355, "code": 6, "sha256": "..."}`. `code` is the app's `versionCode`, and `sha256` is the file's checksum. Phones read this file to offer updates, so for a new version put the `.apk` there first and change `latest.json` last. Anyone who knows the address can download the file, but the app shows nothing without a login. Without the folder, nothing is offered.
 
 On a PHP web host, `/download` is a page anyone can open to get the app. It reads the same `latest.json`, so it always offers the newest version.
+
+### Offer the iPhone app
+
+`npm run build && npm run build:iphone` adds the iPhone and iPad app to the website, in a folder called `app`. People open `https://your-domain/app/` in Safari and add it to the Home Screen. It needs HTTPS, and iOS 16.4 or newer. There's no App Store and no Apple membership.
+
+It's the same interface as the Android app, and syncs in the same way: see [how phones sync](docs/sync.md). Marks, photos and downloaded maps are kept in the browser's own storage, and a service worker opens the app without a connection. `web/src/iphone` does what the Kotlin code does on Android. Three things differ, because of iOS:
+
+- Downloads run only while the app is on the screen, and carry on when it's opened again.
+- iOS decides how much an app like this may store. It allows more than half the phone's space, but can clear it if the phone runs very short. The website still has everything that was synced.
+- A new version saves itself in the background, and is offered in the app.
 
 ## Who can use it
 
