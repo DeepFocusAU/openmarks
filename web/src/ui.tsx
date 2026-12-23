@@ -12,8 +12,11 @@ const ICONS = {
   download: "M12 4v11M7 11l5 5 5-5M5 20h14", upload: "M12 16V5M7 9l5-5 5 5M5 20h14", check: "M5 12.500 10 17 19 7",
   phone: "M7 3h10v18H7zM11 18h2",
   share: "M18 3a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM6 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM18 16a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM8.200 10.800l7.600-4.100M8.200 13.200l7.600 4.100",
+  locate: "M20.500 3.500 3 10.800l7.300 2.900 2.900 7.300Z",
   cube: "M12 3 4 7.500v9L12 21l8-4.500v-9L12 3ZM4 7.500l8 4.500 8-4.500M12 12v9",
 } as const;
+/** Whether the panel is a sheet at the bottom. The same width is in style.css. */
+export const isPhone = () => matchMedia("(max-width: 560px)").matches;
 export type IconName = keyof typeof ICONS;
 export const Icon = ({ name }: { name: IconName }) => (
   <svg className="icon" viewBox="0 0 24 24" aria-hidden="true"><path d={ICONS[name]} /></svg>

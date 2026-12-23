@@ -12,13 +12,14 @@ import { GoToDialog } from "./GoTo.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
+import { LocationButton, movedOn, useLocation } from "./Location.tsx";
 import { Measure } from "./Measure.tsx";
 import { watchBrowserSignIn } from "./phone/api.ts";
 import { PhoneDialog, SyncButton } from "./phone/Phone.tsx";
 import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
 import { PublicPage } from "./Public.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
-import { Dialog, FormatToggle, GoogleLogo, Icon, Problem } from "./ui.tsx";
+import { Dialog, FormatToggle, GoogleLogo, Icon, Problem, isPhone } from "./ui.tsx";
 
 const OUTCOMES: Record<GoogleOutcome, string> = {
   connected: "Google is connected. You can now sign in with it.",
@@ -211,7 +212,6 @@ type Sheet = "low" | "half" | "full";
 
 const byName = (a: Mark, b: Mark) => a.name.localeCompare(b.name);
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
-const isPhone = () => matchMedia("(max-width: 700px)").matches;
 
 function Workspace({ username, admin, onSignedOut }: { username: string; admin: boolean; onSignedOut: () => void }) {
   const [settings, change] = useSettings();
@@ -255,6 +255,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     const bottom = isPhone() ? Math.min(panel.current?.offsetHeight ?? 0, innerHeight * 0.6) : 0;
     return { top: 0, left: 0, right: 0, bottom };
   }, []);
+
+  const whereabouts = useLocation(chart, padding);
 
   // Start the map once, with the depth sources it needs to know about.
   useEffect(() => {
@@ -376,6 +378,16 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     };
   }, [cursor, sources]);
 
+  // And under the person, read again only once they've moved a little.
+  const [below, setHere] = useState<{ at: LngLat; depth: DepthSample | null } | null>(null);
+  useEffect(() => {
+    const at = whereabouts.fix?.at ?? null;
+    if (!at) return setHere(null);
+    if (!movedOn(below?.at ?? null, at)) return;
+    setHere({ at, depth: below?.depth ?? null });
+    if (sources.length) api.depth([at]).then(([d]) => setHere((old) => (old?.at === at ? { at, depth: d! } : old)), () => {});
+  }, [whereabouts.fix, sources]);
+
   const show = (m: Mark, move = true) => {
     setPopup(null);
     setView({ name: "mark", id: m.id });
@@ -413,11 +425,13 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     if (view.name === "form") return setView({ ...view, position: p });
     if (mark) return show(mark, false);
     if (popup) return setPopup(null);
+    if (isPhone()) setSheet("low");
     setPopup({ at: p, depth: null });
     if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old && old.at === p ? { at: p, depth: d! } : old)), () => {});
   };
-  // A touch screen has no pointer to follow, so the bar shows the place last tapped.
-  const spot = cursor ?? popup?.at ?? null, spotDepth = cursor ? cursorDepth : popup?.depth;
+  // A touch screen has no pointer to follow, so the bar shows the place last tapped, or where the person is.
+  const mine = !cursor && !popup && whereabouts.fix;
+  const spot = cursor ?? popup?.at ?? whereabouts.fix?.at ?? null, spotDepth = cursor ? cursorDepth : popup ? popup.depth : below?.depth;
   const list = (name: "marks" | "collections") => {
     setView(name === "marks" ? { name } : { name });
     if (isPhone() && sheet === "low") setSheet("half");
@@ -454,42 +468,47 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
       <main className="chart" aria-label="Chart">
         <div ref={container} className="map" />
-        {!chart && !problem && <p className="notice">Loading the chart…</p>}
-        {(problem || !basemap) && <div className="notice"><Problem text={problem ?? "The land map couldn't load, so only depth and marks are shown."} /></div>}
-
-        <button type="button" className="tool panel-toggle" aria-label={panelOpen ? "Hide the panel" : "Show the panel"} aria-expanded={panelOpen} onClick={() => { setPanelOpen(!panelOpen); setTimeout(() => chart?.map.resize(), 0); }}><Icon name="panel" /></button>
-        <div className="tools" role="toolbar" aria-label="Chart tools" aria-orientation="vertical">
-          <button type="button" className="tool zoom" aria-label="Zoom in" onClick={() => chart?.map.zoomIn()}><Icon name="zoomIn" /></button>
-          <button type="button" className="tool zoom" aria-label="Zoom out" onClick={() => chart?.map.zoomOut()}><Icon name="zoomOut" /></button>
-          <button type="button" className="tool" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(shown, padding())}><Icon name="fit" /></button>
-          <button type="button" className="tool" aria-label="Go to position" title="Go to position" onClick={() => setOpen({ name: "goto" })}><Icon name="target" /></button>
-          <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
-          {sources.length > 0 && <button type="button" className="tool" aria-label="3D seabed" title="3D seabed" aria-pressed={view3d} onClick={() => setView3d(!view3d)}><Icon name="cube" /></button>}
-          <button type="button" className="tool" aria-label="Chart layers" title="Chart layers" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Icon name="layers" /></button>
+        {/* One grid holds everything over the map, so that no part can cover another at any size. */}
+        <div className="overlay">
+          <button type="button" className="tool panel-toggle" aria-label={panelOpen ? "Hide the panel" : "Show the panel"} aria-expanded={panelOpen} onClick={() => { setPanelOpen(!panelOpen); setTimeout(() => chart?.map.resize(), 0); }}><Icon name="panel" /></button>
+          <div className="tools-area"><div className="tools" role="toolbar" aria-label="Chart tools" aria-orientation="vertical">
+            <button type="button" className="tool zoom" aria-label="Zoom in" onClick={() => chart?.map.zoomIn()}><Icon name="zoomIn" /></button>
+            <button type="button" className="tool zoom" aria-label="Zoom out" onClick={() => chart?.map.zoomOut()}><Icon name="zoomOut" /></button>
+            <LocationButton location={whereabouts} />
+            <button type="button" className="tool extra" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(shown, padding())}><Icon name="fit" /></button>
+            <button type="button" className="tool extra" aria-label="Go to position" title="Go to position" onClick={() => setOpen({ name: "goto" })}><Icon name="target" /></button>
+            <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
+            {sources.length > 0 && <button type="button" className="tool extra" aria-label="3D seabed" title="3D seabed" aria-pressed={view3d} onClick={() => setView3d(!view3d)}><Icon name="cube" /></button>}
+            <button type="button" className="tool" aria-label="Chart layers" title="Chart layers" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Icon name="layers" /></button>
+          </div></div>
+          <div className="status">
+            <p className="readout mono">
+              {spot ? <b>{mine && <i className={whereabouts.stale ? "stale" : ""} role="img" aria-label={whereabouts.stale ? "Your last known location" : "Your location"} />}{formatPosition(spot[1], spot[0], settings.coords)}</b> : <span>{matchMedia("(hover: none)").matches ? "Tap the map for a position" : "Point at the map for a position"}</span>}
+              {spot && sources.length > 0 && <strong>{spotDepth ? depthText(spotDepth.elevation) : "…"}</strong>}
+            </p>
+            <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
+            <p className="warning">Not for navigation</p>
+          </div>
+          <div className="notices">
+            {!chart && !problem && <p className="notice">Loading the chart…</p>}
+            {(problem || !basemap) && <div className="notice"><Problem text={problem ?? "The land map couldn't load, so only depth and marks are shown."} /></div>}
+            {whereabouts.problem && <p className="notice" role="status">{whereabouts.problem}</p>}
+          </div>
+          <div className="dock">
+            {popup && !measure && (
+              <section className="card popup" aria-label="Position">
+                <p className="depth-line"><strong>{sources.length ? (popup.depth ? depthText(popup.depth.elevation) : "…") : "No depth data"}</strong><small>{sources.find((s) => s.id === popup.depth?.source)?.name}</small></p>
+                <p className="mono with-format">{formatPosition(popup.at[1], popup.at[0], settings.coords)}<FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} /></p>
+                <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button><button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
+              </section>
+            )}
+            {measure && <Measure path={measure} hasDepth={sources.length > 0} unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)} />}
+          </div>
         </div>
-
         {layersOpen && (
           <ChartPanel admin={admin} settings={settings} change={change} status={status} view3d={view3d} onClose={() => setLayersOpen(false)} onAdd={() => setOpen({ name: "layer" })}
             onRemove={(id) => api.removeLayer(id).then(setStatus, (e: Error) => setProblem(e.message))} onZoomTo={(l) => chart?.fitBounds(l.bounds, padding())} />
         )}
-
-        {popup && !measure && (
-          <section className="card popup" aria-label="Position">
-            <p className="depth-line"><strong>{sources.length ? (popup.depth ? depthText(popup.depth.elevation) : "…") : "No depth data"}</strong><small>{sources.find((s) => s.id === popup.depth?.source)?.name}</small></p>
-            <p className="mono with-format">{formatPosition(popup.at[1], popup.at[0], settings.coords)}<FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} /></p>
-            <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button><button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
-          </section>
-        )}
-        {measure && <Measure path={measure} hasDepth={sources.length > 0} unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)} />}
-
-        <div className="status">
-          <p className="readout mono">
-            {spot ? formatPosition(spot[1], spot[0], settings.coords) : <span>{matchMedia("(hover: none)").matches ? "Tap the map for a position" : "Point at the map for a position"}</span>}
-            {spot && sources.length > 0 && <strong>{spotDepth ? depthText(spotDepth.elevation) : "…"}</strong>}
-          </p>
-          <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
-          <p className="warning">Not for navigation</p>
-        </div>
       </main>
 
       <aside className="panel" ref={panel} aria-label="Marks panel">
@@ -506,7 +525,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
         )}
         {view.name === "marks" && (
           <MarkList marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onOpen={show} onChanged={async () => { await refresh(); }}
-            onAdd={() => { const c = chart?.map.getCenter(); startForm(c ? [c.lng, c.lat] : [151.3, -33.8]); }}
+            onAdd={() => { const c = chart?.map.getCenter(), me = whereabouts.following && whereabouts.fix; startForm(me ? me.at : c ? [c.lng, c.lat] : [151.3, -33.8]); }}
             onImport={() => setOpen({ name: "import" })}
             onExport={(m) => setOpen({ name: "export", marks: m, title: m.length === shown.length && filter.collection ? collections.find((c) => c.id === filter.collection)!.name : "OpenMarks selection" })} />
         )}
@@ -535,7 +554,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
       {open?.name === "export" && <ExportDialog title={open.title} marks={open.marks} onClose={() => setOpen(null)} />}
       {open?.name === "import" && <ImportDialog collections={own} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
       {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
-      {open?.name === "goto" && <GoToDialog marks={marks} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? chart.map.getCenter().toArray() : null} onMark={(m) => show(m)} onClose={() => setOpen(null)} onGo={(p) => { chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
+      {open?.name === "goto" && <GoToDialog marks={marks} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? chart.map.getCenter().toArray() : null} onMark={(m) => show(m)} onClose={() => setOpen(null)} onGo={(p) => { if (isPhone()) setSheet("low"); chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
       {PHONE && open?.name === "phone" && <PhoneDialog status={status} view={() => chart?.bounds ?? null} onShow={(b) => { if (isPhone()) setSheet("low"); chart?.fitBounds(b, padding()); }} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
       {open?.name === "account" && <AccountDialog username={username} admin={admin} note={open.note} onClose={() => setOpen(null)} onSignedOut={() => { history.replaceState(null, "", location.pathname); onSignedOut(); }} />}
       {sharedItem && <ShareDialog target={sharedItem.target} name={sharedItem.item.name} canShare={!sharedItem.item.owner && !("isDefault" in sharedItem.item && sharedItem.item.isDefault)} sharing={sharing}

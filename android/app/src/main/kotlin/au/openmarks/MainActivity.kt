@@ -5,11 +5,14 @@ import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Color
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.view.View
+import android.webkit.GeolocationPermissions
 import android.webkit.RenderProcessGoneDetail
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -27,6 +30,7 @@ import java.io.InputStream
 
 private const val HOST = "appassets.androidplatform.net"
 private const val FILES = 1
+private const val LOCATION = 2
 
 class MainActivity : Activity() {
     private lateinit var web: WebView
@@ -44,6 +48,8 @@ class MainActivity : Activity() {
             settings.javaScriptEnabled = true
             settings.domStorageEnabled = true
             settings.allowFileAccess = false
+            // The page follows the phone's text size itself, so that boxes grow with their text: see native.ts.
+            settings.textZoom = 100
             overScrollMode = View.OVER_SCROLL_NEVER
             webViewClient = Client()
             webChromeClient = Chrome()
@@ -79,6 +85,11 @@ class MainActivity : Activity() {
         return true
     }
 
+    override fun onConfigurationChanged(now: Configuration) {
+        super.onConfigurationChanged(now)
+        bridge.event("textScale", true)
+    }
+
     private fun back() = web.evaluateJavascript("!!(window.openmarksBack && window.openmarksBack())") { if (it != "true") moveTaskToBack(true) }
     @Deprecated("Used before Android 13")
     override fun onBackPressed() = back()
@@ -92,11 +103,28 @@ class MainActivity : Activity() {
 
     /** Downloads run either way. Without this, Android just doesn't show how they're going. */
     fun askToNotify() = runOnUiThread {
-        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
+        if (Build.VERSION.SDK_INT >= 33 && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
             requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
     }
 
+    private var locating: (() -> Unit)? = null
+    private fun mayLocate() = listOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION).any { checkSelfPermission(it) == PackageManager.PERMISSION_GRANTED }
+    override fun onRequestPermissionsResult(request: Int, permissions: Array<out String>, results: IntArray) {
+        if (request != LOCATION) return
+        locating?.invoke()
+        locating = null
+    }
+
     private inner class Chrome : WebChromeClient() {
+        override fun onGeolocationPermissionsShowPrompt(origin: String, done: GeolocationPermissions.Callback) {
+            // Not remembered by the page, because the phone's own setting can change.
+            val answer = { done.invoke(origin, Uri.parse(origin).host == HOST && mayLocate(), false) }
+            if (mayLocate()) return answer()
+            locating?.invoke()
+            locating = answer
+            requestPermissions(arrayOf(Manifest.permission.ACCESS_FINE_LOCATION, Manifest.permission.ACCESS_COARSE_LOCATION), LOCATION)
+        }
+        override fun onGeolocationPermissionsHidePrompt() { locating = null }
         override fun onShowFileChooser(view: WebView, done: ValueCallback<Array<Uri>>, params: FileChooserParams): Boolean {
             picking?.onReceiveValue(null)
             picking = done

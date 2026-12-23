@@ -1,7 +1,7 @@
 /** The other side of this is Bridge.kt. */
 declare global {
   interface Window {
-    OpenMarksNative?: { call(id: number, method: string, args: string): void };
+    OpenMarksNative?: { call(id: number, method: string, args: string): void; textScale?(): number };
     openmarksReply?: (id: number, error: string | null, value: unknown) => void;
     openmarksEvent?: (name: string, value: unknown) => void;
     /** Answers the phone's Back button: true if it closed something here. */
@@ -39,3 +39,8 @@ export async function handOver(file: Blob, name: string): Promise<string> {
   }
   return name;
 }
+
+/** Follows the phone's text size. The page's sizes are in rem, so its boxes grow along with the words in them. */
+const resize = () => { document.documentElement.style.fontSize = `${Math.min(1.5, Math.max(0.85, window.OpenMarksNative?.textScale?.() ?? 1)) * 100}%`; };
+if (window.OpenMarksNative) resize();
+onNative("textScale", resize);
