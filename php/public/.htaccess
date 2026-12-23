@@ -14,6 +14,8 @@ RewriteRule ^(api|tiles)/ index.php [END]
 RewriteRule ^index\.php$ - [R=404,L]
 RewriteRule ^\.(?!well-known/) - [R=404,L]
 
+AddType application/vnd.android.package-archive .apk
+
 # A compressed copy sits beside each script and style sheet.
 RewriteCond %{HTTP:Accept-Encoding} \bbr\b
 RewriteCond %{DOCUMENT_ROOT}/$1.br -f

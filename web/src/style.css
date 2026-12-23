@@ -30,6 +30,7 @@ small { font-size: 13.500px; color: var(--muted); }
 .hint { color: var(--muted); }
 
 .btn { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 42px; padding: 0 16px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); font-weight: 500; white-space: nowrap; cursor: pointer; }
+a.btn { color: inherit; text-decoration: none; }
 .btn:hover:not(:disabled) { background: var(--sunk); }
 .btn .icon { width: 19px; height: 19px; }
 .btn.primary { background: var(--deep); border-color: var(--deep); color: #fff; }

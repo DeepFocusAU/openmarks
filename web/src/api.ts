@@ -63,6 +63,12 @@ export const importQuery = (o: ImportOptions) => {
 };
 export const fileName = (title: string, format: ExportFormat) => `${title.replace(/[\\/:*?"<>|]+/g, " ").trim() || "OpenMarks"}.${format}`;
 
+/** The Android app this website offers, if someone has put one there: see "Offer the Android app" in the README. */
+export async function androidApp(): Promise<{ version: string; file: string; size: number } | null> {
+  const r = await fetch("/android/latest.json");
+  return r.ok ? r.json() : null;
+}
+
 export type Api = typeof webApi;
 const webApi = {
   /** Calls back when the marks or layers change by themselves, which only happens on a phone. */
