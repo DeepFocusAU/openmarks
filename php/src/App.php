@@ -87,7 +87,7 @@ final class App
             'GET /api/places' => $this->places(...),
             'GET /api/collections' => fn() => $this->store->listCollections($this->id()), 'POST /api/collections' => $this->addCollection(...),
             'PUT /api/collections/:id' => $this->editCollection(...), 'DELETE /api/collections/:id' => $this->deleteCollection(...),
-            'GET /api/marks' => fn() => $this->store->listMarks($this->id()), 'POST /api/marks' => $this->addMark(...), 'POST /api/marks/bulk' => $this->bulk(...),
+            'GET /api/marks' => fn() => $this->store->listMarks($this->id()), 'POST /api/marks' => $this->addMark(...), 'POST /api/marks/bulk' => $this->bulk(...), 'POST /api/marks/copy' => $this->copyMarks(...),
             'PUT /api/marks/:id' => $this->editMark(...), 'DELETE /api/marks/:id' => $this->deleteMark(...),
             'POST /api/marks/:id/photos' => $this->addPhoto(...), 'GET /api/photos/:id' => $this->photo(...), 'DELETE /api/photos/:id' => $this->deletePhoto(...),
             'POST /api/marks/:id/documents' => $this->addDocument(...), 'GET /api/documents/:id' => $this->document(...), 'DELETE /api/documents/:id' => $this->deleteDocument(...),
@@ -465,18 +465,13 @@ final class App
         $near = is_numeric($this->query('lat')) && is_numeric($this->query('lng')) ? [(float) $this->query('lng'), (float) $this->query('lat')] : null;
         return (new Places($this->config['places'], $this->config['dataDir'] . '/cache'))->find(mb_substr($this->query('q') ?? '', 0, 100), $near);
     }
-    private function collectionFields(): array
-    {
-        $b = $this->body();
-        return [required($b['name'] ?? null, 100, 'Name'), text($b['description'] ?? null, 2000, 'Description')];
-    }
     private function addCollection(): array
     {
-        return ['id' => $this->store->createCollection($this->id(), ...$this->collectionFields())];
+        return ['id' => $this->store->createCollection($this->id(), readCollection($this->body()))];
     }
     private function editCollection(): array
     {
-        $this->store->updateCollection($this->id(), $this->param(), ...$this->collectionFields());
+        $this->store->updateCollection($this->id(), $this->param(), readCollection($this->body()));
         return ['ok' => true];
     }
     private function deleteCollection(): array
@@ -516,10 +511,21 @@ final class App
                 $cols = array_values(array_filter($m['collectionIds'], fn($c) => $c !== $remove));
                 // Filing a mark somewhere takes it out of Unsorted.
                 if ($add !== null) $cols = [...array_values(array_filter($cols, fn($c) => $c !== $unsorted || $add === $unsorted)), $add];
+                if (array_key_exists('moveTo', $b)) $cols = idList([$b['moveTo']]);
                 $this->store->updateMark($user, $id, readMark([...$m, 'collectionIds' => $cols, 'type' => $b['type'] ?? $m['type'], 'confirmed' => $b['confirmed'] ?? $m['confirmed']]));
             }
         });
         return ['ok' => true];
+    }
+
+    /** All or nothing, and only the person's own marks. */
+    private function copyMarks(): array
+    {
+        $b = $this->body();
+        $ids = array_values(array_unique(idList($b['ids'] ?? null)));
+        $into = array_key_exists('collection', $b) ? idList([$b['collection']])[0] : null;
+        set_time_limit(300);
+        return ['ids' => transaction($this->store->db, fn() => array_map(fn($id) => $this->store->copyMark($this->id(), $id, $into), $ids))];
     }
 
     /** Checks the mark before the photo, and again after, because preparing one takes a moment. */
@@ -702,7 +708,7 @@ final class App
             $byName = [];
             foreach ($this->store->listCollections($user) as $c) $byName[mb_strtolower($c['name'])] = $c['id'];
             $collection = function (string $name) use (&$byName, $user) {
-                return $byName[mb_strtolower($name)] ??= $this->store->createCollection($user, $name, '');
+                return $byName[mb_strtolower($name)] ??= $this->store->createCollection($user, ['name' => $name, 'description' => '']);
             };
             foreach ($fresh as $m) {
                 $ids = $target ? [$target] : ($newCollection !== '' ? [$collection($newCollection)] : array_map($collection, $m['collections']));
@@ -803,11 +809,11 @@ final class App
     private function syncCollection(): array
     {
         $b = $this->body();
-        [$name, $description] = $this->collectionFields();
+        $input = readCollection($b);
         // One with that name may have been made on the website in the meantime. They become the same collection.
-        return ['id' => $this->store->once($this->id(), required($b['key'] ?? null, 100, 'Key'), function () use ($name, $description) {
-            foreach ($this->store->listCollections($this->id()) as $c) if (mb_strtolower($c['name']) === mb_strtolower($name)) return $c['id'];
-            return $this->store->createCollection($this->id(), $name, $description);
+        return ['id' => $this->store->once($this->id(), required($b['key'] ?? null, 100, 'Key'), function () use ($input) {
+            foreach ($this->store->listCollections($this->id()) as $c) if (mb_strtolower($c['name']) === mb_strtolower($input['name'])) return $c['id'];
+            return $this->store->createCollection($this->id(), $input);
         })];
     }
     private function syncMark(): array

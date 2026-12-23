@@ -93,14 +93,31 @@ test("imports and exports are the same", async () => {
     <Placemark><name>line</name><LineString><coordinates>1,2 3,4</coordinates></LineString></Placemark>
     <Placemark><Point><coordinates>999,1</coordinates></Point></Placemark><Placemark><Point><coordinates>10.5,1e1</coordinates></Point></Placemark></Document></kml>`;
   const gpx = `<gpx xmlns="http://www.topografix.com/GPX/1/1"><wpt lat="-33.5" lon="151.123456789"><time>2020-01-02T03:04:05Z</time><name>Dive one</name><cmt>c</cmt><src>GPS</src><sym>Diver Down Flag 1</sym></wpt><wpt lat="x" lon="1"/><trk/><rte/></gpx>`;
+  // The same details by each route: a mark made in the app, our own files, and other people's files with odd values.
+  const our = (v: Record<string, string>) => Object.entries({ "om:type": "wreck", ...v }).map(([k, x]) => `<Data name="${k}"><value>${x}</value></Data>`).join("");
+  const place = (name: string, v: Record<string, string>) => `<Placemark><name>${name}</name><ExtendedData>${our(v)}</ExtendedData><Point><coordinates>150,-30</coordinates></Point></Placemark>`;
+  const details = `<kml xmlns="http://www.opengis.net/kml/2.2"><Document>${place("d1", { "om:depth": "31.5", "om:notes": "N &amp; é", "om:links": '["https://a.example/x?y=1","javascript:x","http://","https://b c",7]', "om:extra": '[{"name":" Bottom ","value":"Sand"},{"name":"","value":"x"},null,{"name":"n"}]' })}
+    ${place("d2", { "om:depth": "", "om:links": "not json", "om:extra": '{"a":1}' })}${place("d3", { "om:depth": "99999" })}${place("d4", { "om:depth": "0" })}${place("d5", { "om:depth": "deep" })}</Document></kml>`;
+  const wpt = (name: string, inside: string) => `<wpt lat="-31" lon="150"><name>${name}</name>${inside}</wpt>`;
+  const heights = `<gpx xmlns="http://www.topografix.com/GPX/1/1" xmlns:om="https://openmarks.app/ns/1">${wpt("h1", '<ele>-18.25</ele><link href="https://a.example"/><link href="ftp://x"/>')}${wpt("h2", "<ele>12</ele>")}
+    ${wpt("h3", "<ele>0</ele><extensions><om:mark><om:notes>hi</om:notes><om:extra>[{&quot;name&quot;:&quot;A&quot;,&quot;value&quot;:&quot;&quot;}]</om:extra></om:mark></extensions>")}${wpt("h4", "<ele>-99999</ele>")}${wpt("h5", "<ele>3</ele><extensions><om:mark/></extensions>")}</gpx>`;
   const utf16 = Buffer.concat([Buffer.from([0xff, 0xfe]), Buffer.from(`<?xml version="1.0" encoding="UTF-16"?>${gpx.replaceAll("Dive one", "Wide")}`, "utf16le")]);
   const files: Record<string, Buffer> = {
-    kmz: Buffer.from(zipSync({ "doc.kml": strToU8(kml), "files/a b.jpg": jpg })), kml: Buffer.from(kml), gpx: Buffer.from(gpx), utf16,
+    kmz: Buffer.from(zipSync({ "doc.kml": strToU8(kml), "files/a b.jpg": jpg })), kml: Buffer.from(kml), gpx: Buffer.from(gpx), utf16, details: Buffer.from(details), heights: Buffer.from(heights),
     doctype: Buffer.from(`<!DOCTYPE x [<!ENTITY a "b">]>${gpx}`), junk: Buffer.from("hello"), broken: Buffer.from("<gpx><wpt>"), empty: Buffer.from("<gpx/>"), html: Buffer.from("<html/>"), zip: Buffer.from("PK nonsense"),
   };
   for (const [name, file] of Object.entries(files)) {
     const [n, p] = await Promise.all(ask.map((get) => get({ method: "POST", url: "/api/import?type=reef&origin=Mate&confirmed=1&newCollection=New%20%26%20old", payload: file })));
     expect([p!.statusCode, JSON.parse(p!.body)], name).toEqual([n!.statusCode, JSON.parse(n!.body)]);
+  }
+  for (const depth of [31.5, 0, -2, 1234.567, null]) for (const get of ask) {
+    const made = await get({ method: "POST", url: "/api/marks", payload: { name: `Made ${depth}`, type: "wreck", lat: -35, lng: 150, description: depth ? "Hull" : "", depth, notes: "Line\none \u2028 \"q\"",
+      links: ["https://example.com/a?b=1&c='2'", "http://[::1]:80/é"], extra: [{ name: "Bottom / type", value: "Sand\t<b> \u{1F41F}" }, { name: "Empty", value: "" }] } });
+    expect(made.statusCode).toBe(200);
+  }
+  for (const link of ["https://", "https://a b", "https://a:99999/", "https:/a", "//a.b", "https://a%b", "http://ok.example:8080/x#y", "HTTPS://CAPS.example", "https://münchen.de/ü", "https://user@host.example/"]) {
+    const [n, p] = await Promise.all(ask.map((get) => get({ method: "POST", url: "/api/marks", payload: { name: "Link", type: "wreck", lat: -36, lng: 150, links: [link] } })));
+    expect([link, p!.statusCode, JSON.parse(p!.body).error]).toEqual([link, n!.statusCode, JSON.parse(n!.body).error]);
   }
   const marks = await Promise.all(ask.map(async (get) => (JSON.parse((await get({ url: "/api/marks" })).body) as { id: number; createdAt: string; updatedAt: string; name: string }[])));
   // Marks without a date get the time they were imported, which differs between the two.

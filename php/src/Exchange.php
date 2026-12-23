@@ -19,11 +19,16 @@ final class Exchange
     {
         return strtr(preg_replace('/[^\t\n\r\x{20}-\x{D7FF}\x{E000}-\x{FFFD}\x{10000}-\x{10FFFF}]/u', '', $s) ?? '', ['&' => '&amp;', '<' => '&lt;', '>' => '&gt;', '"' => '&quot;', "'" => '&apos;']);
     }
-    /** Origin and confirmed have no standard field, so they are also spelled out in the description. */
+    /** Most of these have no standard field, so they are also spelled out in the description. */
     private static function fullDescription(array $m): string
     {
-        $facts = array_filter(["Type: {$m['type']}", $m['origin'] !== '' ? "Origin: {$m['origin']}" : '', 'Confirmed: ' . ($m['confirmed'] ? 'yes' : 'no')]);
-        return implode("\n\n", array_filter([$m['description'], implode("\n", $facts)], fn($s) => $s !== ''));
+        $facts = ["Type: {$m['type']}", ...($m['depth'] !== null ? ['Depth: ' . self::plain($m['depth']) . ' m'] : []), ...($m['origin'] !== '' ? ["Origin: {$m['origin']}"] : []),
+            'Confirmed: ' . ($m['confirmed'] ? 'yes' : 'no'), ...array_map(fn($d) => "{$d['name']}: {$d['value']}", $m['extra']), ...$m['links']];
+        return implode("\n\n", array_filter([$m['description'], $m['notes'], implode("\n", $facts)], fn($s) => $s !== ''));
+    }
+    private static function plain(float $v): string
+    {
+        return $v == 0 ? '0' : json($v); // not -0
     }
     private static function fixed(float $v): string
     {
@@ -34,16 +39,18 @@ final class Exchange
     {
         $out = [];
         foreach ($marks as $m) $out[] = '  <wpt lat="' . self::fixed($m['lat']) . '" lon="' . self::fixed($m['lng']) . '">
-    <time>' . self::esc($m['createdAt']) . '</time>
+' . ($m['depth'] === null ? '' : '    <ele>' . self::plain(-$m['depth']) . "</ele>\n") . '    <time>' . self::esc($m['createdAt']) . '</time>
     <name>' . self::esc($m['name']) . '</name>
     <desc>' . self::esc(self::fullDescription($m)) . '</desc>
-    <sym>' . self::GPX_SYMBOL[$m['type']] . '</sym>
+' . implode('', array_map(fn($l) => '    <link href="' . self::esc($l) . "\"/>\n", $m['links'])) . '    <sym>' . self::GPX_SYMBOL[$m['type']] . '</sym>
     <type>' . self::esc($m['type']) . '</type>
     <extensions>
       <om:mark>
         <om:description>' . self::esc($m['description']) . '</om:description>
         <om:origin>' . self::esc($m['origin']) . '</om:origin>
         <om:confirmed>' . ($m['confirmed'] ? 'true' : 'false') . '</om:confirmed>
+        <om:notes>' . self::esc($m['notes']) . '</om:notes>
+        <om:extra>' . self::esc(json($m['extra'])) . '</om:extra>
         <om:modified>' . self::esc($m['updatedAt']) . '</om:modified>
       </om:mark>
     </extensions>
@@ -79,6 +86,7 @@ final class Exchange
       <ExtendedData>
         ' . implode("\n        ", [
                 $data('om:type', $m['type']), $data('om:description', $m['description']), $data('om:origin', $m['origin']), $data('om:confirmed', $m['confirmed'] ? 'true' : 'false'),
+                $data('om:depth', $m['depth'] === null ? '' : self::plain($m['depth'])), $data('om:notes', $m['notes']), $data('om:links', json($m['links'])), $data('om:extra', json($m['extra'])),
                 $data('om:modified', $m['updatedAt']), $data('om:collections', json($collections($m))),
             ]) . '
       </ExtendedData>
@@ -169,6 +177,30 @@ final class Exchange
         $ms = parseDate($s);
         return $ms === null ? null : iso($ms);
     }
+    /** Depth as OpenMarks writes it: metres, or blank for none. */
+    private static function metres(string $s): ?float
+    {
+        return is_numeric($s) && abs((float) $s) <= 9000 ? (float) $s : null;
+    }
+    private static function gpxDepth(string $ele, bool $ours): ?float
+    {
+        $up = is_numeric($ele) ? (float) $ele : 0.0;
+        // Only depths below the surface: other apps write the height of the land, or of the receiver.
+        return $up < 0 || ($ours && $ele !== '') ? self::metres((string) -$up) : null;
+    }
+    /** @return string[] */
+    private static function webLinks(mixed $all): array
+    {
+        $ok = array_filter(is_array($all) ? $all : [], fn($l) => is_string($l) && units($l) <= 2000 && preg_match('~^https?://[^\s/]+\S*$~iD', $l) && isWebLink($l));
+        return array_slice(array_values($ok), 0, 50);
+    }
+    /** @return array{name: string, value: string}[] */
+    private static function details(string $json): array
+    {
+        $all = json_decode($json, true);
+        $ok = array_filter(is_array($all) ? $all : [], fn($d) => is_array($d) && is_string($d['name'] ?? null) && trimmed($d['name']) !== '' && is_string($d['value'] ?? null));
+        return array_map(fn($d) => ['name' => mb_substr(trimmed($d['name']), 0, 100), 'value' => mb_substr(trimmed($d['value']), 0, 2000)], array_slice(array_values($ok), 0, 100));
+    }
     private static function number(string $s): float
     {
         return preg_match('/^\s*[+-]?(\d+\.?\d*|\.\d+)(e[+-]?\d+)?/i', $s, $m) ? (float) $m[0] : NAN;
@@ -200,7 +232,7 @@ final class Exchange
         $ignored = 0;
         $add = function (array $m) use (&$marks, &$ignored) {
             if (is_nan($m['lat']) || is_nan($m['lng']) || abs($m['lat']) > 90 || abs($m['lng']) > 180) return $ignored++;
-            $marks[] = [...$m, 'name' => mb_substr($m['name'] !== '' ? $m['name'] : 'Unnamed mark', 0, 200), 'description' => mb_substr($m['description'], 0, 10000), 'origin' => mb_substr($m['origin'], 0, 500)];
+            $marks[] = [...$m, 'name' => mb_substr($m['name'] !== '' ? $m['name'] : 'Unnamed mark', 0, 200), 'description' => mb_substr($m['description'], 0, 10000), 'origin' => mb_substr($m['origin'], 0, 500), 'notes' => mb_substr($m['notes'], 0, 10000)];
         };
         if ($root->localName === 'gpx') {
             $ignored += count(self::kids($root, 'trk')) + count(self::kids($root, 'rte'));
@@ -214,6 +246,8 @@ final class Exchange
                     'description' => $ext ? self::childText($ext, 'description') : self::htmlToText(self::childText($w, 'desc') ?: self::childText($w, 'cmt')),
                     'origin' => $ext ? self::childText($ext, 'origin') : self::childText($w, 'src'),
                     'confirmed' => $ext ? self::childText($ext, 'confirmed') === 'true' : null, 'collections' => [], 'photos' => [],
+                    'depth' => self::gpxDepth(self::childText($w, 'ele'), $ext !== null), 'notes' => $ext ? self::childText($ext, 'notes') : '',
+                    'links' => self::webLinks(array_map(fn($l) => $l->getAttribute('href'), self::kids($w, 'link'))), 'extra' => $ext ? self::details(self::childText($ext, 'extra')) : [],
                     'createdAt' => self::date(self::childText($w, 'time')), 'updatedAt' => $ext ? self::date(self::childText($ext, 'modified')) : null,
                 ]);
             }
@@ -256,6 +290,7 @@ final class Exchange
                 'name' => $name, 'lat' => self::number($lat), 'lng' => self::number($lng), 'type' => self::guessType($ours ? $data['om:type'] : $name),
                 'description' => $ours ? $data['om:description'] ?? '' : self::htmlToText($html), 'origin' => $data['om:origin'] ?? '',
                 'confirmed' => $ours ? ($data['om:confirmed'] ?? '') === 'true' : null,
+                'depth' => self::metres($data['om:depth'] ?? ''), 'notes' => $data['om:notes'] ?? '', 'links' => self::webLinks(json_decode($data['om:links'] ?? '', true)), 'extra' => self::details($data['om:extra'] ?? ''),
                 'createdAt' => $when ? self::date(self::childText($when, 'when')) : null, 'updatedAt' => self::date($data['om:modified'] ?? ''),
             ]);
         }

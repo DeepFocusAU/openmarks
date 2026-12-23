@@ -11,5 +11,5 @@ export default defineConfig({
       return name && swapped.includes(name) && from?.startsWith(join(here, "../test/")) ? join(here, "test", `${name}.ts`) : null;
     },
   }],
-  test: { root: join(here, ".."), include: ["test/{app,google,phone,shares}.test.ts", "php/test/*.test.ts"], testTimeout: 60_000 },
+  test: { root: join(here, ".."), include: ["test/{app,google,marks,phone,shares}.test.ts", "php/test/*.test.ts"], testTimeout: 60_000 },
 });
