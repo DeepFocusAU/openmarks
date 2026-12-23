@@ -335,8 +335,8 @@ final class Layers
      * Draws the tiles that people wait for most, which are those where a fine survey meets a coarser one, down to `$deepest`.
      * Every drawn tile is also kept as lossless WebP, half the size of the PNG it's first sent as. Stops after about `$seconds`,
      * and carries on from there the next time. HostGator restricts an account, with all its sites, that uses more than 25% of the
-     * processor for 90 seconds, and ends any program after 120 seconds of processor time. So this rests for nine times as long as
-     * it works, and stops by itself before that.
+     * processor for 90 seconds, so this rests for nine times as long as it works. It also ended every run after about five
+     * minutes, however little the run used, so keep runs shorter than that and don't start them in a loop.
      * @return array{drawn: int, packed: int, done: bool}
      */
     public function prepare(int $deepest, int $seconds): array
@@ -364,23 +364,34 @@ final class Layers
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $f) {
             if ($over()) return $count;
             $file = $f->getPathname();
-            if (!preg_match('~/\d+$~D', $file) || @file_get_contents($file, false, null, 0, 4) !== "\x89PNG") continue;
             $since = microtime(true);
-            $im = @imagecreatefromstring((string) @file_get_contents($file));
-            if (!$im) continue;
-            if (!imageistruecolor($im)) imagepalettetotruecolor($im);
-            ob_start();
-            $made = imagewebp($im, null, IMG_WEBP_LOSSLESS);
-            $small = ob_get_clean();
-            if (!$made || !str_starts_with($small, 'RIFF')) continue;
-            $when = filemtime($file);
-            saveFile($file, $small);
-            // Kept at its own age, so that the oldest are still the first to go.
-            if ($when) @touch($file, $when);
+            if (!preg_match('~/\d+$~D', $file) || !$this->repack($file)) continue;
             $count['packed']++;
             $rest($since);
         }
         return ['done' => true] + $count;
+    }
+    /** Repacks a tile that has just been sent as PNG, for the next time it's asked for. Skipped while another one is being repacked. */
+    public function shrink(int $z, int $x, int $y): void
+    {
+        $lock = @fopen("$this->cache/shrinking", 'c');
+        if ($lock && flock($lock, LOCK_EX | LOCK_NB)) $this->repack("$this->cache/depth/$this->version/$z/$x/$y");
+    }
+    /** Replaces a kept PNG tile with lossless WebP. False when it isn't a PNG, or can't be repacked. */
+    private function repack(string $file): bool
+    {
+        if (@file_get_contents($file, false, null, 0, 4) !== "\x89PNG") return false;
+        $im = picture((string) @file_get_contents($file));
+        if (!$im) return false;
+        ob_start();
+        $made = imagewebp($im, null, IMG_WEBP_LOSSLESS);
+        $small = ob_get_clean();
+        if (!$made || !str_starts_with($small, 'RIFF')) return false;
+        $when = filemtime($file);
+        saveFile($file, $small);
+        // Kept at its own age, so that the oldest are still the first to go.
+        if ($when) @touch($file, $when);
+        return true;
     }
     private function draw(int $z, int $x, int $y): string
     {
