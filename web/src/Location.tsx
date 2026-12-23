@@ -6,16 +6,44 @@ import { load, store } from "./settings.ts";
 import { Icon } from "./ui.tsx";
 
 export interface Fix { at: LngLat; accuracy: number; heading: number | null; time: number }
-export interface Location { on: boolean; following: boolean; fix: Fix | null; stale: boolean; problem: string | null; press: () => void }
+export interface Location { on: boolean; following: boolean; fix: Fix | null; stale: boolean; problem: string | null; /** False hides the button: this browser can't say where it is. */ offered: boolean; press: () => void }
 
 const KEY = "openmarks.location";
 const LOST_AFTER = 30_000;
+/** A website is given whatever the browser can work out. Beyond this many metres it's a guess at the town, not a position. */
+const TOO_ROUGH = 1000;
+const GIVE_UP_AFTER = 45_000;
+/** Browsers give a location only to secure addresses. */
+const SUPPORTED = PHONE || (window.isSecureContext && !!navigator.geolocation);
 const DENIED = PHONE ? "OpenMarks isn't allowed to use your location. Allow it in the phone's settings, under Apps, OpenMarks, Permissions."
-  : "Your browser isn't allowed to use your location. Allow it in the browser's settings for this site.";
+  : "Your browser isn't allowed to use your location. To use it, allow it in the browser's settings for this site.";
+const NOWHERE = "This browser can't find your position, so the location button is hidden. Reload the page to try again.";
+
+/** Whether the person has blocked this website. Null while that isn't known yet, and "unknown" in a browser that doesn't say. */
+function usePermission() {
+  const [state, setState] = useState<PermissionState | "unknown" | null>(null);
+  useEffect(() => {
+    if (PHONE || !SUPPORTED) return;
+    let status: PermissionStatus | null = null, dead = false;
+    const read = () => setState(status!.state);
+    (navigator.permissions?.query({ name: "geolocation" }) ?? Promise.reject()).then((s) => {
+      if (dead) return;
+      status = s;
+      read();
+      s.addEventListener("change", read);
+    }, () => { if (!dead) setState("unknown"); });
+    return () => { dead = true; status?.removeEventListener("change", read); };
+  }, []);
+  return state;
+}
 
 /** Where the person is, on the chart. It comes from the device itself, so on a phone it works without a connection. */
 export function useLocation(chart: Chart | null, padding: () => Padding): Location {
-  const [on, setOn] = useState(() => load(KEY, { on: false }).on);
+  const [on, setOn] = useState(() => SUPPORTED && load(KEY, { on: false }).on);
+  const permission = usePermission(), known = useRef(permission);
+  known.current = permission;
+  /** Set once the browser has shown that it can't give a position. */
+  const [none, setNone] = useState(false);
   const [following, setFollowing] = useState(false);
   const [fix, setFix] = useState<Fix | null>(null);
   const [stale, setStale] = useState(false);
@@ -25,28 +53,40 @@ export function useLocation(chart: Chart | null, padding: () => Padding): Locati
   useEffect(() => {
     if (!on) return setFix(null);
     let watch: number | null = null;
-    let slow: ReturnType<typeof setTimeout> | undefined;
+    let slow: ReturnType<typeof setTimeout> | undefined, last: ReturnType<typeof setTimeout> | undefined, found = false;
+    const off = (why: string) => {
+      store(KEY, { on: false });
+      setOn(false);
+      setFollowing(false);
+      setProblem(why);
+    };
+    const giveUp = () => { setNone(true); off(NOWHERE); };
     const stop = () => {
       clearTimeout(slow);
+      clearTimeout(last);
       if (watch !== null) navigator.geolocation.clearWatch(watch);
       watch = null;
     };
     const start = () => {
       if (watch !== null) return;
       slow = setTimeout(() => setProblem("Still looking for your location. Check that Location is turned on. A clear view of the sky helps."), 20_000);
+      if (!PHONE && !found) last = setTimeout(giveUp, GIVE_UP_AFTER);
       watch = navigator.geolocation.watchPosition(({ coords: c }) => {
+        // A rough one often comes first, with a better one to follow.
+        if (!PHONE && c.accuracy > TOO_ROUGH) return;
+        found = true;
         clearTimeout(slow);
+        clearTimeout(last);
         setProblem(null);
         setStale(false);
         // The direction means something only while moving.
         const moving = c.heading !== null && !Number.isNaN(c.heading) && (c.speed ?? 0) > 0.7;
         setFix({ at: [c.longitude, c.latitude], accuracy: c.accuracy, heading: moving ? c.heading : null, time: Date.now() });
       }, (e) => {
-        if (e.code !== e.PERMISSION_DENIED) return setProblem("Can't find your location. Check that Location is turned on.");
-        store(KEY, { on: false });
-        setOn(false);
-        setFollowing(false);
-        setProblem(DENIED);
+        if (e.code !== e.PERMISSION_DENIED) return PHONE || found ? setProblem("Can't find your location. Check that Location is turned on.") : giveUp();
+        // Closing the question without answering isn't a refusal, and then the browser will ask again.
+        if (known.current === "unknown") setNone(true);
+        off(DENIED);
       }, { enableHighAccuracy: true, maximumAge: 5000 });
     };
     // The satellite receiver uses a lot of battery, so it's off while nobody is looking.
@@ -116,8 +156,6 @@ export function useLocation(chart: Chart | null, padding: () => Padding): Locati
   }, [chart, fix, following]);
 
   const press = () => {
-    if (!on && !navigator.geolocation) return setProblem("This browser can't show your location.");
-    if (!on && !window.isSecureContext) return setProblem("Browsers show your location only on a secure (https) address.");
     setProblem(null);
     const next = !(on && following);
     jump.current = next;
@@ -125,10 +163,12 @@ export function useLocation(chart: Chart | null, padding: () => Padding): Locati
     setOn(next);
     store(KEY, { on: next });
   };
-  return { on, following, fix, stale, problem, press };
+  const offered = PHONE || (SUPPORTED && permission !== null && permission !== "denied" && !none);
+  return { on, following, fix, stale, problem, offered, press };
 }
 
 export function LocationButton({ location: l }: { location: Location }) {
+  if (!l.offered) return null;
   const label = !l.on ? "Show my location" : l.following ? "Hide my location" : "Centre on my location";
   return <button type="button" className={`tool locate ${l.on ? (l.fix ? "on" : "looking") : ""}`} aria-label={label} title={label} aria-pressed={l.following} onClick={l.press}><Icon name="locate" /></button>;
 }
