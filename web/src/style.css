@@ -239,6 +239,8 @@ dialog::backdrop { background: rgb(8 26 40 / .55); }
 .dialog-body { padding: 18px 20px 20px; }
 [aria-label=Phones] .row span { flex: 1; min-width: 0; overflow-wrap: anywhere; }
 .people { padding-bottom: 16px; margin-bottom: 16px; border-bottom: 1px solid var(--line); }
+.people .btn { justify-self: start; min-height: 42px; white-space: normal; }
+.people { grid-template-columns: minmax(0, 1fr); }
 .people h3 { font-size: 1rem; font-weight: 600; }
 .people small { color: var(--muted); }
 .people li { padding: 8px 0; }
