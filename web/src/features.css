@@ -57,3 +57,6 @@
 /* The box around the buttons can be wider than they are once they take a second column, so only they are painted. */
 .tools { background: none; box-shadow: none; filter: drop-shadow(0 2px 6px rgb(11 34 51 / .28)); }
 .collection-end { flex-wrap: wrap; }
+.readout small { display: block; line-height: 1.2; }
+.shown-range { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
+.shown-range i { flex: 1; height: 10px; border-radius: 5px; }

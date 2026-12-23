@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import type { LngLat } from "../../shared/geo.ts";
-import { MARK_TYPES, type Collection, type Device, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
+import { MARK_TYPES, type Collection, type DepthUnit, type Device, type ExportFormat, type ImportResult, type LayerStatus, type Mark, type MarkType } from "../../shared/types.ts";
 import { androidApp, api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
 import { People } from "./People.tsx";
@@ -10,17 +10,18 @@ export function ExportDialog({ title, marks, onClose }: { title: string; marks: 
   const [format, setFormat] = useState<ExportFormat>("gpx");
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
-  const photos = marks.reduce((n, m) => n + m.photoIds.length, 0);
+  const [noLinks, setNoLinks] = useState(false);
+  const photos = noLinks ? 0 : marks.reduce((n, m) => n + m.photoIds.length, 0);
   const about: Record<ExportFormat, string> = {
     gpx: "For chart plotters, handheld GPS units and most mapping apps.",
-    kml: "For Google Earth, without photos.",
+    kml: "For Google Earth, with a folder and pin colour for each collection, but no photos.",
     kmz: photos ? `For Google Earth, with ${photos} ${photos === 1 ? "photo" : "photos"} packed inside.` : "For Google Earth, compressed.",
   };
   async function go(e: FormEvent) {
     e.preventDefault();
     setBusy(true);
     try {
-      await api.export(format, title, marks.map((m) => m.id));
+      await api.export(format, title, marks.map((m) => m.id), noLinks);
       onClose();
     } catch (err) {
       setProblem((err as Error).message);
@@ -32,6 +33,7 @@ export function ExportDialog({ title, marks, onClose }: { title: string; marks: 
       <form className="form" onSubmit={go}>
         <Segmented label="Format" value={format} onChange={setFormat} options={[["gpx", "GPX"], ["kml", "KML"], ["kmz", "KMZ"]]} />
         <p>{about[format]}</p>
+        <Toggle label="Leave out photos and web links" hint="Also takes web addresses out of descriptions and notes." checked={noLinks} onChange={setNoLinks} />
         {marks.some((m) => m.documents.length) && <p className="hint">Attached documents stay in OpenMarks and aren't exported.</p>}
         <Problem text={problem} />
         <button className="btn primary" disabled={busy}>{busy ? "Preparing…" : `Export ${format.toUpperCase()}`}</button>
@@ -241,6 +243,7 @@ export function LayerDialog({ onClose, onDone }: { onClose: () => void; onDone: 
   const [attribution, setAttribution] = useState("");
   const [epsg, setEpsg] = useState("");
   const [positiveDepths, setPositive] = useState(false);
+  const [unit, setUnit] = useState<DepthUnit>("m");
   const [sent, setSent] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   function choose(f: File | undefined) {
@@ -255,7 +258,7 @@ export function LayerDialog({ onClose, onDone }: { onClose: () => void; onDone: 
     setProblem(null);
     setSent(0);
     try {
-      onDone(await api.addLayer(file, { name, attribution, epsg: epsg ? Number(epsg) : null, positiveDepths }, setSent));
+      onDone(await api.addLayer(file, { name, attribution, epsg: epsg ? Number(epsg) : null, positiveDepths, unit }, setSent));
       onClose();
     } catch (err) {
       setProblem((err as Error).message);
@@ -272,6 +275,7 @@ export function LayerDialog({ onClose, onDone }: { onClose: () => void; onDone: 
         <p className="hint">Depth grids join the depth chart, with the finest survey on top. Colour images, such as aerial photos or scanned charts, become their own layer.</p>
         <label className="field"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>
         <label className="field"><span>Credit</span><input value={attribution} onChange={(e) => setAttribution(e.target.value)} maxLength={300} placeholder="Who made it" /></label>
+        <label className="field"><span>Depths are in</span><select value={unit} onChange={(e) => setUnit(e.target.value as DepthUnit)}><option value="m">Metres</option><option value="cm">Centimetres</option><option value="mm">Millimetres</option><option value="ft">Feet</option></select></label>
         <details>
           <summary>If it loads in the wrong place or upside down</summary>
           <div className="form">

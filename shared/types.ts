@@ -55,6 +55,9 @@ export interface PublicMark extends Pick<Mark, "name" | "type" | "lat" | "lng" |
 /** Colours left out of a change stay as they are. */
 export interface CollectionInput { name: string; description: string; color?: string | null; labelColor?: string | null }
 export const EXPORT_FORMATS = ["gpx", "kml", "kmz"] as const;
+/** What a depth file is measured in, and how many metres each is. */
+export const DEPTH_UNITS = { m: 1, cm: 0.01, mm: 0.001, ft: 0.3048 } as const;
+export type DepthUnit = keyof typeof DEPTH_UNITS;
 export type ExportFormat = (typeof EXPORT_FORMATS)[number];
 
 export interface DepthSample {

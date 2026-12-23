@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
 import { circle, inside, type LngLat } from "../../shared/geo.ts";
 import { type Collection, type DepthSample, type GoogleOutcome, type Me, type LayerStatus, type Mark } from "../../shared/types.ts";
+import { utmText } from "../../shared/utm.ts";
 import { api, ApiError, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
@@ -577,7 +578,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
           </div></div>
           <div className="status">
             <p className="readout mono">
-              {spot ? <b>{mine && <i className={whereabouts.stale ? "stale" : ""} role="img" aria-label={whereabouts.stale ? "Your last known location" : "Your location"} />}{formatPosition(spot[1], spot[0], settings.coords)}</b> : <span>{matchMedia("(hover: none)").matches ? "Tap the map for a position" : "Point at the map for a position"}</span>}
+              {spot ? <b>{mine && <i className={whereabouts.stale ? "stale" : ""} role="img" aria-label={whereabouts.stale ? "Your last known location" : "Your location"} />}{formatPosition(spot[1], spot[0], settings.coords)}{settings.utm && <small>{utmText(spot[1], spot[0])}</small>}</b> : <span>{matchMedia("(hover: none)").matches ? "Tap the map for a position" : "Point at the map for a position"}</span>}
               {spot && sources.length > 0 && <strong>{spotDepth ? depthText(spotDepth.elevation) : "…"}</strong>}
             </p>
             <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
@@ -603,7 +604,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
           </div>
         </div>
         {layersOpen && (
-          <ChartPanel admin={admin} settings={settings} change={change} status={status} view3d={view3d} onClose={() => setLayersOpen(false)} onAdd={() => setOpen({ name: "layer" })}
+          <ChartPanel admin={admin} settings={settings} scale={scale} change={change} status={status} view3d={view3d} onClose={() => setLayersOpen(false)} onAdd={() => setOpen({ name: "layer" })}
             onRemove={(id) => api.removeLayer(id).then(setStatus, (e: Error) => setProblem(e.message))} onZoomTo={(l) => chart?.fitBounds(l.bounds, padding())} />
         )}
       </main>

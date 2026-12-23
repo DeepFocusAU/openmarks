@@ -4,7 +4,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { EXPORT_FORMATS, MARK_TYPES, type CollectionInput, type Detail, type ExportFormat, type GoogleOutcome, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
+import { DEPTH_UNITS, EXPORT_FORMATS, MARK_TYPES, type CollectionInput, type DepthUnit, type Detail, type ExportFormat, type GoogleOutcome, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
 import { distance } from "../shared/geo.ts";
 import { hashPassword, hashToken, LoginThrottle, newToken, passwordProblem, verifyPassword } from "./auth.ts";
 import { HttpError, type Photo, type Store } from "./db.ts";
@@ -13,7 +13,7 @@ import { findPlaces } from "../shared/places.ts";
 import { places } from "./places.ts";
 import type { Layers } from "./layers.ts";
 import type { Loader } from "./loader.ts";
-import { parseImport, toGpx, toKml, toKmz, type ExportExtras } from "../shared/exchange.ts";
+import { parseImport, toGpx, toKml, toKmz, withoutLinks, type ExportExtras } from "../shared/exchange.ts";
 import { addPeopleRoutes, adminOnly, INVITE_DAYS, inviteStore } from "./people.ts";
 import { addShareRoutes, PUBLIC_ROUTES } from "./shares.ts";
 import { addSyncRoutes, deviceStore } from "./sync.ts";
@@ -100,6 +100,9 @@ const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/g
 /** A phone app stays signed in for good, so it can't change who gets in: that takes a sign-in on the website. */
 const NOT_FOR_DEVICES = /^\/api\/(password|google|devices|device-code|logout|people|invites)(\/|$)/;
 
+/** Where the land map and the background pictures come from. */
+const MAP_HOSTS = ["tiles.openfreemap.org", "tiles.maps.eox.at", "maps.six.nsw.gov.au", "wms.gebco.net"].map((h) => `https://${h}`).join(" ");
+
 export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; google?: Google | null; adminEmail?: string; trustProxy?: boolean }) {
   const { store, layers, loader, google = null, adminEmail = "" } = opts;
   const app = Fastify({ bodyLimit: 1 << 20, trustProxy: opts.trustProxy ?? false });
@@ -120,7 +123,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     reply.headers({
       "x-content-type-options": "nosniff", "x-frame-options": "DENY", "referrer-policy": "strict-origin-when-cross-origin",
       "content-security-policy":
-        "default-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org; connect-src 'self' blob: https://tiles.openfreemap.org; " +
+        `default-src 'self'; img-src 'self' data: blob: ${MAP_HOSTS}; connect-src 'self' blob: ${MAP_HOSTS}; ` +
         "worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'",
     });
   });
@@ -421,12 +424,13 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     const format = b.format as ExportFormat;
     if (!EXPORT_FORMATS.includes(format)) throw new HttpError(400, "Choose GPX, KML or KMZ.");
     const wanted = new Set(idList(b.markIds));
-    const marks = [...store.listMarks(req.user.id), ...store.listSharedMarks(req.user.id)].filter((m) => wanted.has(m.id));
+    let marks = [...store.listMarks(req.user.id), ...store.listSharedMarks(req.user.id)].filter((m) => wanted.has(m.id));
     if (!marks.length) throw new HttpError(400, "There are no marks to export.");
     const title = text(b.title, 200, "Title") || "OpenMarks";
+    if (b.withoutLinks === true) marks = marks.map(withoutLinks);
     const names = new Map([...store.listCollections(req.user.id), ...store.listSharedCollections(req.user.id)].map((c) => [c.id, c]));
     const extras: ExportExtras = {
-      collections: (m: Mark) => m.collectionIds.flatMap((id) => { const c = names.get(id); return c && !c.isDefault ? [c.name] : []; }),
+      collections: (m: Mark) => m.collectionIds.flatMap((id) => { const c = names.get(id); return c && !c.isDefault ? [c] : []; }),
       photo: (id) => store.getPhoto(req.user.id, id),
     };
     const type = { gpx: "application/gpx+xml", kml: "application/vnd.google-earth.kml+xml", kmz: "application/vnd.google-earth.kmz" }[format];
@@ -503,7 +507,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     const epsg = q.epsg ? Number(q.epsg) : undefined;
     if (epsg !== undefined && !projection(epsg)) throw new HttpError(400, "That coordinate system isn't supported.");
     await loader.receive(req.body as Readable, {
-      name: required(q.name, 100, "Name"), attribution: text(q.attribution, 300, "Credit").replace(/[<>&]/g, " "), epsg, positiveDepths: q.positive === "1",
+      name: required(q.name, 100, "Name"), attribution: text(q.attribution, 300, "Credit").replace(/[<>&]/g, " "), epsg, positiveDepths: q.positive === "1", unit: Object.hasOwn(DEPTH_UNITS, q.unit ?? "") ? (q.unit as DepthUnit) : "m",
     });
     return status();
   });

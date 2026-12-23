@@ -11,10 +11,10 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 - **Finding marks:** filter by any set of collections, type, words, distance from a place, or an area drawn on the map. Each collection can have its own colours.
 - **Documents:** attach PDFs, Office files, text, pictures, GPX, KML, KMZ or ZIP files to a mark, up to 25 MB each. They are kept in the library and its backups, but not in exports.
 - **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees, and UTM can be typed too.
-- **Chart:** depth colours in three palettes, over all depths, those on screen, or a range you choose. Contours at three densities, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode.
+- **Chart:** depth colours in six palettes, over all depths, those on screen, or a range you choose. Contours at three densities or your own spacing, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode. The background can be the chart, satellite pictures or a shaded map of the ocean floor.
 - **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
 - **Your own surveys:** load GeoTIFF depth grids, or images such as aerial photos and scanned charts, singly or in a ZIP. Where surveys overlap, the finest wins.
-- **Import and export:** GPX, KML and KMZ, with photos in KMZ. Several files can be imported together, each into its own collection.
+- **Import and export:** GPX, KML and KMZ, with photos in KMZ. Several files can be imported together, each into its own collection. Google Earth files have a folder and pin colour for each collection, and photos and web links can be left out.
 - **Android app:** works offline with downloaded charts and syncs with the website. See [android](android/README.md).
 
 ## Try it on Windows
@@ -79,6 +79,14 @@ This is optional, and the username and password keep working. Google sign-in onl
 3. Save the JSON file it offers as `data/google.json` and restart OpenMarks.
 
 Google only accepts `localhost` or an HTTPS domain name, so the button doesn't appear at a home-network address. `PUBLIC_URL` sets the address if it isn't `http://localhost:PORT`; `compose.yaml` sets it from `DOMAIN`.
+
+## Background pictures
+
+The satellite and ocean backgrounds are fetched from these services as you look at them, so they need the internet, and those services see which area is being viewed. Nothing is fetched until you choose one.
+
+- NSW in detail: [NSW Imagery](https://data.nsw.gov.au/data/dataset/nsw-imagery), Spatial Services, CC BY.
+- Everywhere else: [Sentinel-2 cloudless 2016](https://cloudless.eox.at/license-non-commercial), EOX, CC BY 4.0.
+- Ocean: [GEBCO web map service](https://www.gebco.net/data-products/gebco-web-services/web-map-service). Not for navigation.
 
 ## Depth data
 

@@ -56,3 +56,9 @@ export function parseUtm(text: string): { lat: number; lng: number } | null {
   if (!BANDS.includes(letter)) return null;
   return fromUtm(Number(m[1]), letter === "S" || letter < "N", Number(m[3]), Number(m[4]));
 }
+
+/** Blank near the poles, where UTM isn't used. */
+export function utmText(lat: number, lng: number): string {
+  const u = toUtm(lat, lng);
+  return u ? formatUtm(u) : "";
+}

@@ -1,4 +1,4 @@
-import { toGpx, toKml, toKmz } from "../../../shared/exchange.ts";
+import { toGpx, toKml, toKmz, withoutLinks } from "../../../shared/exchange.ts";
 import { documentKind } from "../../../shared/documents.ts";
 import { findPlaces, readPlaces, type PlaceList } from "../../../shared/places.ts";
 import type { DepthSample, ImportResult, LayerStatus, Mark } from "../../../shared/types.ts";
@@ -238,8 +238,8 @@ export const phoneApi: Api = {
     await library.sync();
     return JSON.parse(r.body) as ImportResult;
   },
-  async export(format, title, markIds) {
-    const wanted = new Set(markIds), { shared } = library, marks = [...library.marks, ...shared.marks].filter((m) => wanted.has(m.id));
+  async export(format, title, markIds, noLinks) {
+    const wanted = new Set(markIds), { shared } = library, marks = [...library.marks, ...shared.marks].filter((m) => wanted.has(m.id)).map((m) => (noLinks ? withoutLinks(m) : m));
     const names = new Map([...library.collections, ...shared.collections].map((c) => [c.id, c]));
     const pictures = new Map<number, { mime: string; image: Uint8Array }>();
     if (format === "kmz")
@@ -251,7 +251,7 @@ export const phoneApi: Api = {
         pictures.set(id, { mime: image[0] === 0x89 ? "image/png" : image[0] === 0x52 ? "image/webp" : "image/jpeg", image });
       }
     const extras = {
-      collections: (m: Mark) => m.collectionIds.flatMap((id) => { const c = names.get(id); return c && !c.isDefault ? [c.name] : []; }),
+      collections: (m: Mark) => m.collectionIds.flatMap((id) => { const c = names.get(id); return c && !c.isDefault ? [c] : []; }),
       photo: (id: number) => pictures.get(id)!,
     };
     const body = format === "gpx" ? toGpx(title, marks) : format === "kml" ? toKml(title, marks, extras) : toKmz(title, marks, extras);

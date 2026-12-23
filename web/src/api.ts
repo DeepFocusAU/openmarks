@@ -1,4 +1,4 @@
-import type { Collection, CollectionInput, DepthSample, Device, ExportFormat, ImportResult, ItemKind, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place, SharedItems, Sharing } from "../../shared/types.ts";
+import type { Collection, CollectionInput, DepthSample, DepthUnit, Device, ExportFormat, ImportResult, ItemKind, LayerStatus, Mark, MarkDocument, MarkInput, MarkType, Me, PendingInvite, Person, Place, SharedItems, Sharing } from "../../shared/types.ts";
 
 import { phoneApi } from "./phone/api.ts";
 
@@ -55,6 +55,7 @@ export interface LayerOptions {
   attribution: string;
   epsg: number | null;
   positiveDepths: boolean;
+  unit: DepthUnit;
 }
 
 export const importQuery = (o: ImportOptions) => {
@@ -126,7 +127,7 @@ const webApi = {
   /** Uses XMLHttpRequest because fetch can't report how much of a large upload has been sent. */
   addLayer: (file: Blob, o: LayerOptions, onProgress: (fraction: number) => void) =>
     new Promise<LayerStatus>((ok, fail) => {
-      const q = new URLSearchParams({ name: o.name, attribution: o.attribution, positive: o.positiveDepths ? "1" : "0" });
+      const q = new URLSearchParams({ name: o.name, attribution: o.attribution, positive: o.positiveDepths ? "1" : "0", unit: o.unit });
       if (o.epsg) q.set("epsg", String(o.epsg));
       const x = new XMLHttpRequest();
       x.open("POST", `/api/layers?${q}`);
@@ -143,8 +144,8 @@ const webApi = {
       x.send(file);
     }),
   depth: (points: [number, number][], signal?: AbortSignal) => json<DepthSample[]>("POST", "/api/depth", { points }, signal),
-  async export(format: ExportFormat, title: string, markIds: number[]) {
-    const blob = await (await send("POST", "/api/export", { format, title, markIds })).blob();
+  async export(format: ExportFormat, title: string, markIds: number[], withoutLinks = false) {
+    const blob = await (await send("POST", "/api/export", { format, title, markIds, withoutLinks })).blob();
     const a = document.createElement("a");
     a.href = URL.createObjectURL(blob);
     a.download = fileName(title, format);
