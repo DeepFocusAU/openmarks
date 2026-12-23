@@ -2,7 +2,7 @@
 declare(strict_types=1);
 namespace OpenMarks;
 
-// Upkeep, run on the server: php cli.php backup | adopt
+// Upkeep, run on the server: php cli.php backup | adopt | tiles
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/start.php';
 $data = getenv('DATA_DIR') ?: __DIR__ . '/data';
@@ -32,7 +32,19 @@ switch ($argv[1] ?? '') {
         $store->db->exec('DELETE FROM sessions');
         echo "The library is ready. $n " . ($n === 1 ? 'login needs' : 'logins need') . " to use Google, then set a new password in the account menu.\n";
         break;
+    case 'tiles':
+        // Prepares depth tiles ahead of time, so that nobody waits for them to be drawn. Safe to stop, and to run again.
+        // The account's processor is shared with its other sites, so it works at the lowest priority, one tile at a time.
+        @proc_nice(19);
+        set_time_limit(0);
+        $lock = fopen("$data/tiles.lock", 'c');
+        if (!flock($lock, LOCK_EX | LOCK_NB)) exit("Already running.\n");
+        $minutes = max(1, (int) ($argv[2] ?? 10));
+        $layers = new Layers("$data/depth", "$data/cache");
+        $r = $layers->prepare(max(0, min(24, (int) ($argv[3] ?? 13))), $minutes * 60);
+        echo "Drew {$r['drawn']} tiles and made {$r['packed']} smaller. ", $r['done'] ? 'All done.' : 'More to do: run it again.', "\n";
+        break;
     default:
-        fwrite(STDERR, "Usage: php cli.php backup | adopt\n");
+        fwrite(STDERR, "Usage: php cli.php backup | adopt | tiles [minutes] [deepest zoom]\n");
         exit(1);
 }

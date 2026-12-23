@@ -331,6 +331,45 @@ final class Layers
             $total -= $size;
         }
     }
+    /**
+     * Draws the tiles that people wait for most, which are those where a fine survey meets a coarser one, down to `$deepest`.
+     * Every drawn tile is also kept as lossless WebP, half the size of the PNG it's first sent as. Stops after about `$seconds`,
+     * and carries on from there the next time. @return array{drawn: int, packed: int, done: bool}
+     */
+    public function prepare(int $deepest, int $seconds): array
+    {
+        $until = microtime(true) + $seconds;
+        $count = ['drawn' => 0, 'packed' => 0, 'done' => false];
+        $root = "$this->cache/depth/$this->version";
+        // Nearly all marks are where a survey is finer than the one for the whole sea.
+        foreach (array_slice($this->depths(), 0, -1) as $s) {
+            foreach ($s->within(['bounds' => [-180, -85, 180, 85], 'maxzoom' => $deepest]) as ['z' => $z, 'x' => $x, 'y' => $y]) {
+                if (microtime(true) > $until) return $count;
+                if (is_file("$root/$z/$x/$y")) continue;
+                $this->depthTile($z, $x, $y);
+                $count['drawn']++;
+            }
+        }
+        if (!is_dir($root)) return ['done' => true] + $count;
+        foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $f) {
+            if (microtime(true) > $until) return $count;
+            $file = $f->getPathname();
+            if (!preg_match('~/\d+$~D', $file) || @file_get_contents($file, false, null, 0, 4) !== "\x89PNG") continue;
+            $im = @imagecreatefromstring((string) @file_get_contents($file));
+            if (!$im) continue;
+            if (!imageistruecolor($im)) imagepalettetotruecolor($im);
+            ob_start();
+            $made = imagewebp($im, null, IMG_WEBP_LOSSLESS);
+            $small = ob_get_clean();
+            if (!$made || !str_starts_with($small, 'RIFF')) continue;
+            $when = filemtime($file);
+            saveFile($file, $small);
+            // Kept at its own age, so that the oldest are still the first to go.
+            if ($when) @touch($file, $when);
+            $count['packed']++;
+        }
+        return ['done' => true] + $count;
+    }
     private function draw(int $z, int $x, int $y): string
     {
         $out = null;
