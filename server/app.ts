@@ -2,6 +2,7 @@ import cookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { EXPORT_FORMATS, MARK_TYPES, type ExportFormat, type GoogleOutcome, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
 import { distance } from "../shared/geo.ts";
@@ -66,7 +67,7 @@ const param = (req: FastifyRequest) => {
 
 const OPEN = new Set(["/api/login", "/api/health", "/api/login-options", "/api/google/start", "/api/device-login", "/api/invite", "/api/join", CALLBACK, ...PUBLIC_ROUTES]);
 /** A phone app stays signed in for good, so it can't change who gets in: that takes a sign-in on the website. */
-const NOT_FOR_DEVICES = /^\/api\/(password|google|devices|logout|people|invites)(\/|$)/;
+const NOT_FOR_DEVICES = /^\/api\/(password|google|devices|device-code|logout|people|invites)(\/|$)/;
 
 export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; webDir: string; secureCookies: boolean; google?: Google | null; adminEmail?: string; trustProxy?: boolean }) {
   const { store, layers, loader, google = null, adminEmail = "" } = opts;
@@ -162,9 +163,30 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     signIn(reply, user.id);
     return { username: user.username };
   });
+  // The app can also sign in through the phone's browser, where every way of signing in to the website works, Google included.
+  // It keeps a secret and opens the website with that secret's hash. The code the website hands back is no use without the secret.
+  const appCodes = new Map<string, { user: string; challenge: string; expires: number }>();
+  app.post("/api/device-code", async (req) => {
+    const challenge = (req.body as { challenge?: unknown } | null)?.challenge, now = Date.now();
+    if (typeof challenge !== "string" || !/^[\w-]{43}$/.test(challenge)) throw new HttpError(400, "Start again from the app.");
+    for (const [k, c] of appCodes) if (c.expires < now || appCodes.size > 500) appCodes.delete(k);
+    const code = newToken();
+    appCodes.set(hashToken(code), { user: req.user.username, challenge, expires: now + 5 * 60_000 });
+    return { code };
+  });
+  const checkCode = (code: unknown, secret: unknown) => {
+    const key = hashToken(String(code)), found = appCodes.get(key);
+    appCodes.delete(key);
+    const user = found && store.findUser(found.user);
+    if (!user || found.expires < Date.now() || createHash("sha256").update(String(secret)).digest("base64url") !== found.challenge)
+      throw new HttpError(401, "That sign-in took too long. Try again.");
+    if (!user.active) throw new HttpError(403, "Your access has been turned off. Ask whoever invited you.");
+    return user;
+  };
   app.post("/api/device-login", async (req) => {
-    const user = await checkLogin(req);
-    const name = text((req.body as { device?: unknown }).device, 100, "Device name") || "Phone";
+    const b = (req.body ?? {}) as { code?: unknown; secret?: unknown; device?: unknown };
+    const user = b.code !== undefined ? checkCode(b.code, b.secret) : await checkLogin(req);
+    const name = text(b.device, 100, "Device name") || "Phone";
     return { username: user.username, token: devices.add(user.id, name) };
   });
   app.post("/api/logout", async (req, reply) => {
@@ -209,7 +231,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     reply.setCookie(GOOGLE_COOKIE, browser, { ...googleCookie, maxAge: 600 });
     return { url };
   };
-  app.get("/api/login-options", async (req) => ({ google: !!googleHere(req) }));
+  app.get("/api/login-options", async (req) => ({ google: !!googleHere(req), app: true }));
   app.post("/api/google/start", async (req, reply) => {
     const g = needGoogle(req), body = (req.body as { invite?: unknown } | null)?.invite;
     const sent = typeof body === "string" ? body.slice(0, 200) : null, kept = req.cookies[INVITE_COOKIE];

@@ -7,12 +7,13 @@ import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
 import { Collections } from "./Collections.tsx";
 import { AccountDialog, ExportDialog, ImportDialog, LayerDialog } from "./Dialogs.tsx";
-import { hashOf, publicToken, takeTarget, targetOf, type Target } from "./links.ts";
+import { appChallenge, appLink, forgetApp, hashOf, publicToken, takeTarget, targetOf, type Target, waitingApp } from "./links.ts";
 import { GoToDialog } from "./GoTo.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
+import { watchBrowserSignIn } from "./phone/api.ts";
 import { PhoneDialog, SyncButton } from "./phone/Phone.tsx";
 import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
 import { PublicPage } from "./Public.tsx";
@@ -55,7 +56,7 @@ function forgetInvite() {
 
 /** A public link shows its one mark, whether or not the person has a login. */
 const viewing = publicToken(location.hash);
-addEventListener("hashchange", () => { if (viewing || publicToken(location.hash) || inviteIn(location.hash)) location.reload(); });
+addEventListener("hashchange", () => { if (viewing || publicToken(location.hash) || inviteIn(location.hash) || appChallenge(location.hash)) location.reload(); });
 
 export function App() {
   return viewing ? <PublicPage token={viewing} /> : <Private />;
@@ -64,6 +65,7 @@ export function App() {
 function Private() {
   const [user, setUser] = useState<Me | null | undefined>(undefined);
   const [invite, setInvite] = useState(invited);
+  const [app, setApp] = useState(PHONE ? null : waitingApp);
   const load = () => api.me().then((me) => { forgetInvite(); sessionStorage.removeItem(CLOSED); setUser(me); }, () => setUser(null));
   useEffect(() => {
     setSignedOutHandler(() => setUser(null));
@@ -71,10 +73,47 @@ function Private() {
   }, []);
   if (user === undefined) return null;
   if (user === null && invite) return <Join token={invite} onDone={load} onSignIn={() => setInvite(null)} />;
-  return user === null ? <SignIn onDone={load} /> : <Workspace key={user.username} username={user.username} admin={!!user.admin} onSignedOut={() => setUser(null)} />;
+  if (user && app) return <SignInApp challenge={app} username={user.username} onOther={() => void api.logout().finally(() => setUser(null))} onClose={() => { forgetApp(); setApp(null); }} />;
+  return user === null ? <SignIn onDone={load} forApp={!!app} /> : <Workspace key={user.username} username={user.username} admin={!!user.admin} onSignedOut={() => setUser(null)} />;
 }
 
-function SignIn({ onDone }: { onDone: () => void }) {
+/** Shown in the phone's browser, when the Android app sent the person here to sign in. */
+function SignInApp({ challenge, username, onOther, onClose }: { challenge: string; username: string; onOther: () => void; onClose: () => void }) {
+  const [link, setLink] = useState<string | null>(null);
+  const [problem, setProblem] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  return (
+    <main className="sign-in">
+      <form className="form" onSubmit={async (e) => {
+        e.preventDefault();
+        setBusy(true);
+        setProblem(null);
+        try {
+          const to = appLink((await api.deviceCode(challenge)).code);
+          forgetApp();
+          setLink(to);
+          location.href = to;
+        } catch (err) {
+          setProblem((err as Error).message);
+        }
+        setBusy(false);
+      }}>
+        <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
+        {link ? <><p>You can go back to the app now.</p><a className="btn primary" href={link}>Open the app</a></> : (
+          <>
+            <p>Sign the Android app on this phone in as <b>{username}</b>? It stays signed in until you sign it out.</p>
+            <Problem text={problem} />
+            <button className="btn primary" disabled={busy}>Sign in the app</button>
+            <button type="button" className="btn" onClick={onOther}>Use a different login</button>
+          </>
+        )}
+        <button type="button" className="link" onClick={onClose}>Stay on the website</button>
+      </form>
+    </main>
+  );
+}
+
+function SignIn({ onDone, forApp = false }: { onDone: () => void; forApp?: boolean }) {
   const [server, setServer] = useState(import.meta.env.VITE_SITE ?? "");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
@@ -83,6 +122,7 @@ function SignIn({ onDone }: { onDone: () => void }) {
   const [busy, setBusy] = useState(false);
   const [google, setGoogle] = useState(false);
   useEffect(() => { api.loginOptions().then((o) => setGoogle(o.google), () => {}); }, []);
+  useEffect(() => (PHONE ? watchBrowserSignIn({ start: () => { setProblem(null); setBusy(true); }, done: onDone, fail: (text) => { setProblem(text); setBusy(false); } }) : undefined), []);
   return (
     <main className="sign-in">
       <form className="form" onSubmit={async (e) => {
@@ -100,12 +140,13 @@ function SignIn({ onDone }: { onDone: () => void }) {
         }
       }}>
         <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
+        {forApp && <p>Sign in to OpenMarks here, and the app will be signed in too.</p>}
         {PHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="marks.example.com" required /><small>If OpenMarks runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as 192.168.1.20:8080. You only sign in once.</small></label>}
         <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus={!PHONE} /></label>
         <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         <Problem text={problem} />
         <button className="btn primary" disabled={busy}>{!busy ? "Sign in" : PHONE ? "Copying your marks…" : "Signing in…"}</button>
-        {google && <button type="button" className="btn google" disabled={busy} onClick={() => api.googleSignIn().catch((e: Error) => setProblem(e.message))}><GoogleLogo />Sign in with Google</button>}
+        {google && <button type="button" className="btn google" disabled={busy} onClick={() => { setProblem(null); api.googleSignIn(undefined, server).catch((e: Error) => setProblem(e.message)); }}><GoogleLogo />Sign in with Google</button>}
       </form>
     </main>
   );

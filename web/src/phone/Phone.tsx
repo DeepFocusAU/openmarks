@@ -1,8 +1,8 @@
 import { useEffect, useReducer, useState, type FormEvent } from "react";
 import type { ChartLayer, LayerStatus } from "../../../shared/types.ts";
 import { api } from "../api.ts";
-import { Dialog, Icon, Problem } from "../ui.tsx";
-import { changeServer, currentAccount, library, signIn, watchSync } from "./api.ts";
+import { Dialog, GoogleLogo, Icon, Problem } from "../ui.tsx";
+import { browserSignIn, changeServer, currentAccount, library, signIn, watchBrowserSignIn, watchSync } from "./api.ts";
 import type { SyncStatus } from "./library.ts";
 import { maps, megabytes, type Area, type AreaSize } from "./maps.ts";
 
@@ -64,12 +64,14 @@ function SignInAgain() {
   const [password, setPassword] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const a = currentAccount();
+  useEffect(() => watchBrowserSignIn({ start: () => setProblem(null), done: () => {}, fail: setProblem }), []);
   if (!a) return null;
   return (
     <form className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); setProblem(null); signIn(a.server, a.username, password).catch((x: Error) => setProblem(x.message)); }}>
       <label className="field"><span>Password for {a.username}</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
       <Problem text={problem} />
-      <button className="btn primary">Sign in</button>
+      <div className="row"><button className="btn primary">Sign in</button>
+        <button type="button" className="btn google" onClick={() => { setProblem(null); browserSignIn(a.server).catch((x: Error) => setProblem(x.message)); }}><GoogleLogo />Sign in with Google</button></div>
     </form>
   );
 }
