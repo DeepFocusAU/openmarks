@@ -94,12 +94,12 @@ function Version() {
       <h3>Version {next.version} is ready</h3>
       {state === "asking" ? (
         <>
-          <p>Android needs your permission first. Turn on the switch for OpenMarks, then come back here. You only do this once.</p>
+          <p>Android needs your permission first. Turn on “Allow from this source”, then come back here. You only do this once.</p>
           <div className="row"><button type="button" className="btn primary" onClick={updates.allow}>Open the setting</button><button type="button" className="btn" onClick={updates.stopAsking}>Not now</button></div>
         </>
       ) : (
         <>
-          <p>You have version {current}. OpenMarks closes while it updates, and everything on this phone stays, including changes that haven't been sent.</p>
+          <p>You have version {current}. OpenMarks closes to update, so open it again after a moment. Everything on this phone stays, including changes that haven't been sent.</p>
           {state === "downloading" && <progress value={progress} max={1} aria-label="Downloading the new version" />}
           <div className="row"><button type="button" className="btn primary" disabled={busy} onClick={updates.install}>{state === "downloading" ? "Downloading…" : state === "installing" ? "Installing…" : `Update now (${(next.size / 1e6).toFixed(1)} MB)`}</button></div>
         </>
