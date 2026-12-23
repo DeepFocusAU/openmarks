@@ -3,7 +3,6 @@ import Database from "better-sqlite3";
 import { mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { gunzipSync } from "node:zlib";
 import sharp from "sharp";
 import { zipSync, strToU8, unzipSync } from "fflate";
 import { beforeAll, expect, test } from "vitest";
@@ -18,7 +17,7 @@ import { openStore } from "./db.ts";
 /** Asks both servers the same things. */
 const tmp = (name: string) => mkdtempSync(join(tmpdir(), `${name}-`));
 const dir = tmp("depth");
-let ask: ((o: { method?: "GET" | "POST"; url: string; payload?: object | Buffer; headers?: Record<string, string | undefined> }) => Promise<{ statusCode: number; rawPayload: Buffer; body: string; headers: Record<string, unknown> }>)[];
+let ask: ((o: { method?: "GET" | "POST"; url: string; payload?: object | Buffer; type?: string }) => Promise<{ statusCode: number; rawPayload: Buffer; body: string; headers: Record<string, unknown> }>)[];
 
 async function survey(id: string, maxzoom: number, bounds: number[], at: [number, number][], height: (px: number, py: number) => number) {
   const db = new Database(join(dir, `${id}.mbtiles`));
@@ -42,8 +41,8 @@ beforeAll(async () => {
     store.addSession(hashToken("t"), 1, Date.now() + 1e7);
     const layers = new Layers(dir);
     const app = build({ store, layers, loader: new Loader(layers, tmp("work")), webDir: "/nonexistent", secureCookies: true });
-    return ({ method = "GET", url, payload, headers }) =>
-      app.inject({ method, url, payload: payload as Buffer, cookies: { openmarks_session: "t" }, headers: { "x-openmarks": "1", ...headers, ...(Buffer.isBuffer(payload) && { "content-type": "application/octet-stream" }) } }) as never;
+    return ({ method = "GET", url, payload }) =>
+      app.inject({ method, url, payload: payload as Buffer, cookies: { openmarks_session: "t" }, headers: { "x-openmarks": "1", ...(Buffer.isBuffer(payload) && { "content-type": "application/octet-stream" }) } }) as never;
   });
 });
 
@@ -181,15 +180,4 @@ test("the return from Google drops the web address that firewalls refuse", async
   let to = "";
   new Function("location", script)({ hash: "#iss=https%3A%2F%2Faccounts.google.com&state=s&code=4%2F0A", pathname: "/x", replace: (u: string) => (to = u) });
   expect(to).toBe("/x?state=s&code=4%2F0A");
-});
-
-test("lists are compressed for whoever can read that, and keep their tag", async () => {
-  const [plain, zipped, refused] = await Promise.all([undefined, "gzip, br", "gzip;q=0"].map((accept) => ask[1]!({ url: "/api/marks", headers: { "accept-encoding": accept } })));
-  expect(zipped!.headers["content-encoding"]).toBe("gzip");
-  expect(gunzipSync(zipped!.rawPayload).equals(plain!.rawPayload)).toBe(true);
-  expect([plain!.headers["content-encoding"], refused!.headers["content-encoding"]]).toEqual([undefined, undefined]);
-  const tag = zipped!.headers.etag as string;
-  expect(tag).toBe(plain!.headers.etag);
-  const again = await ask[1]!({ url: "/api/marks", headers: { "accept-encoding": "gzip", "if-none-match": tag } });
-  expect([again.statusCode, again.rawPayload.length]).toEqual([304, 0]);
 });

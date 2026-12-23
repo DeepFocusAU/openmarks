@@ -42,6 +42,10 @@ RewriteRule ^(assets/.+\.(?:m?js|css))$ /$1.br [END]
   SetEnv no-brotli 1
 </FilesMatch>
 
+# Lets a browser or phone skip a list that hasn't changed, on hosts that take the ETag off.
+Header set ETag "expr=%{resp:X-List-Tag}" "expr=-n resp('X-List-Tag')"
+Header unset X-List-Tag
+
 Header always set Strict-Transport-Security "max-age=31536000"
 <FilesMatch "\.(html|m?js|css|svg|png|ico|webmanifest|woff2?|br)$">
   Header set X-Content-Type-Options nosniff
