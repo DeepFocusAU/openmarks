@@ -582,7 +582,6 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
               {spot && sources.length > 0 && <strong>{spotDepth ? depthText(spotDepth.elevation) : "…"}</strong>}
             </p>
             <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
-            <p className="warning">Not for navigation</p>
           </div>
           <div className="notices">
             {!chart && !problem && <p className="notice">Loading the chart…</p>}
