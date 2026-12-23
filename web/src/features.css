@@ -1,0 +1,40 @@
+/* Selecting, filtering and the extra details of marks. */
+.swatch { width: 1.1rem; height: 1.1rem; flex: none; border-radius: 50%; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--field); }
+.checks label > span { min-width: 0; overflow-wrap: anywhere; }
+.search-row { display: flex; gap: 6px; }
+.search-row .search { flex: 1; min-width: 0; }
+.search-row .btn { padding: 0 12px; }
+.search-row .btn[aria-pressed=true] { border-color: var(--accent); color: var(--accent); }
+.filter-chips { display: flex; flex-wrap: wrap; gap: 6px; }
+.filter-chips button { display: inline-flex; align-items: center; gap: 4px; min-height: 36px; padding: 0 10px; border: 1px solid var(--accent); border-radius: 18px; background: none; color: inherit; font-size: .875rem; }
+.filter-chips .icon { width: 1rem; height: 1rem; }
+.filter-end { position: sticky; bottom: -20px; margin: 0 -20px -20px; padding: 12px 20px 16px; background: var(--surface); border-top: 1px solid var(--line); }
+.filter-end .primary { flex: 1; }
+.field > .row > .segmented { flex: none; }
+
+.select-bar { width: 100%; pointer-events: auto; display: grid; gap: 8px; padding: 10px 12px; }
+.select-bar header { display: flex; align-items: center; gap: 10px; }
+.select-bar header p { flex: 1; min-width: 0; margin: 0; }
+.select-bar header small { display: block; }
+.select-bar .row { flex-wrap: wrap; gap: 6px; }
+.select-bar .btn { padding: 0 11px; }
+.select-bar .btn[aria-pressed=true] { background: var(--deep); border-color: var(--deep); color: #fff; }
+.draw-box { position: absolute; z-index: 1; border: 2px dashed var(--accent); background: rgb(176 18 123 / .12); pointer-events: none; }
+
+.bulk .btn { padding: 0 12px; }
+.bulk .row { flex-wrap: wrap; }
+
+.more { border-top: 1px solid var(--line); padding-top: 12px; }
+.more summary { min-height: 40px; display: flex; align-items: center; font-weight: 600; cursor: pointer; }
+.more summary::before { content: "+"; width: 1.2rem; font-size: 1.2rem; }
+.more[open] summary::before { content: "−"; }
+.more > .form { margin-top: 8px; }
+.extra-row { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr) auto; gap: 6px; }
+.links { display: grid; gap: 4px; }
+.links a { overflow-wrap: anywhere; color: var(--accent); }
+.detail h3 { font-size: .94rem; font-weight: 600; }
+.colours { display: grid; gap: 10px; }
+.colours label { display: flex; align-items: center; gap: 12px; min-height: 42px; }
+.colours input[type=color] { width: 56px; min-height: 40px; padding: 3px; flex: none; }
+.colours .sample { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: #a9cfe0; font-weight: 500; }
+.files { margin: 0; padding: 0; list-style: none; }

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
-import type { LngLat } from "../../shared/geo.ts";
+import { circle, inside, type LngLat } from "../../shared/geo.ts";
 import { type Collection, type DepthSample, type GoogleOutcome, type Me, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { api, ApiError, setSignedOutHandler } from "./api.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
@@ -11,15 +11,18 @@ import { appChallenge, appLink, forgetApp, hashOf, publicToken, takeTarget, targ
 import { GoToDialog } from "./GoTo.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
-import { applyFilter, MarkList, NO_FILTER, type Filter } from "./MarkList.tsx";
 import { LocationButton, movedOn, useLocation } from "./Location.tsx";
+import { applyFilter, NO_FILTER, oneCollection, type Filter } from "./filter.ts";
+import { FilterDialog } from "./Filters.tsx";
+import { MarkList } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
 import { watchBrowserSignIn } from "./phone/api.ts";
 import { PhoneDialog, SyncButton } from "./phone/Phone.tsx";
+import { DrawBar, SelectBar, type Draw } from "./Select.tsx";
 import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
 import { PublicPage } from "./Public.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
-import { Dialog, FormatToggle, GoogleLogo, Icon, Problem, isPhone } from "./ui.tsx";
+import { CollectionsContext, Dialog, FormatToggle, GoogleLogo, Icon, isPhone, lookOf, Problem } from "./ui.tsx";
 
 const OUTCOMES: Record<GoogleOutcome, string> = {
   connected: "Google is connected. You can now sign in with it.",
@@ -207,7 +210,7 @@ function Join({ token, onDone, onSignIn }: { token: string; onDone: () => void; 
 
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
 type Popup = { at: LngLat; depth: DepthSample | null };
-type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | { name: "phone" } | { name: "share"; target: Target } | { name: "missing"; kind: Target["kind"] } | null;
+type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "filters" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | { name: "phone" } | { name: "share"; target: Target } | { name: "missing"; kind: Target["kind"] } | null;
 type Sheet = "low" | "half" | "full";
 
 const byName = (a: Mark, b: Mark) => a.name.localeCompare(b.name);
@@ -226,6 +229,11 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const [open, setOpen] = useState<Open>(returned && { name: "account", note: returned === "unconnected" ? undefined : OUTCOMES[returned] });
   useEffect(() => { returned = null; }, []);
   const [measure, setMeasure] = useState<LngLat[] | null>(null);
+  const [picked, setPicked] = useState<Set<number> | null>(null);
+  const [draw, setDraw] = useState<Draw | null>(null);
+  const [moving, setMoving] = useState(false);
+  const [moved, setMoved] = useState<Mark | null>(null);
+  const [moveProblem, setMoveProblem] = useState<string | null>(null);
   const [popup, setPopup] = useState<Popup | null>(null);
   const [cursor, setCursor] = useState<LngLat | null>(null);
   const [cursorDepth, setCursorDepth] = useState<DepthSample | null>(null);
@@ -237,11 +245,15 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const [chart, setChart] = useState<Chart | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [basemap, setBasemap] = useState(true);
+  const finish = useRef<(ring: LngLat[]) => void>(() => {});
+  const boxed = useRef<(ring: LngLat[]) => void>(() => {});
+  const can = useRef<(id: number) => boolean>(() => false);
+  const drop = useRef<(id: number, to: LngLat) => void>(() => {});
   const container = useRef<HTMLDivElement>(null);
   const panel = useRef<HTMLElement>(null);
   const drawn = useRef(0);
   const follow = useRef<(t: Target, all: { marks: Mark[]; collections: Collection[] }) => void>(() => {});
-  const click = useRef<(p: LngLat, id: number | null) => void>(() => {});
+  const click = useRef<(p: LngLat, id: number | null, shift: boolean) => void>(() => {});
 
   const refresh = useCallback(async () => {
     const [m, c, theirs, s] = await Promise.all([api.marks(), api.collections(), api.shared(), api.shares()]);
@@ -271,7 +283,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
         const saved = load("openmarks.view", { lng: 151.35, lat: -33.75, zoom: 9 });
         made = new Chart(container.current!, style, { center: [saved.lng, saved.lat], zoom: saved.zoom }, found, {
           move: setCursor,
-          click: (p, id) => click.current(p, id),
+          click: (p, id, shift) => click.current(p, id, shift),
+          box: (ring) => boxed.current(ring),
           view: () => {
             const c = made!.map.getCenter();
             store("openmarks.view", { lng: c.lng, lat: c.lat, zoom: made!.map.getZoom() });
@@ -296,6 +309,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   }), [refresh]);
 
   const shown = useMemo(() => applyFilter(marks, filter), [marks, filter]);
+  const chosen = useMemo(() => (picked ? shown.filter((m) => picked.has(m.id)) : []), [shown, picked]);
+  const only = oneCollection(filter);
   const own = useMemo(() => collections.filter((c) => !c.owner), [collections]);
   const openMark = view.name === "mark" || view.name === "form" ? marks.find((m) => m.id === view.id) ?? null : null;
   const draft = view.name === "form" ? view.position : null;
@@ -320,14 +335,20 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     return () => document.removeEventListener("visibilitychange", back);
   }, [refresh]);
   useEffect(() => { if (view.name === "mark" && !openMark) setView({ name: "marks" }); }, [view, openMark]);
-  const here: Target | null = view.name === "mark" ? { kind: "mark", id: view.id } : view.name === "marks" && filter.collection !== null ? { kind: "collection", id: filter.collection } : null;
+  const here: Target | null = view.name === "mark" ? { kind: "mark", id: view.id } : view.name === "marks" && only !== null ? { kind: "collection", id: only } : null;
   const hash = here && hashOf(here);
   useEffect(() => { if (chart) history.replaceState(null, "", hash ?? location.pathname); }, [chart, hash]);
 
-  useEffect(() => { chart?.setMarks(openMark && !shown.includes(openMark) ? [...shown, openMark] : shown); }, [chart, shown, openMark]);
+  useEffect(() => { chart?.setMarks((openMark && !shown.includes(openMark) ? [...shown, openMark] : shown).map((m) => ({ ...m, ...lookOf(m, collections) }))); }, [chart, shown, openMark, collections]);
+  useEffect(() => { chart?.setPicked(chosen); }, [chart, chosen]);
+  useEffect(() => {
+    chart?.setZones([...(filter.near ? [circle(filter.near.at, filter.near.km * 1000)] : []), ...(filter.area ? [filter.area] : []), ...(draw && draw.path.length > 2 ? [draw.path] : [])]);
+  }, [chart, filter.near, filter.area, draw]);
   useEffect(() => { chart?.setSelected(view.name === "mark" ? openMark : null); }, [chart, view.name, openMark]);
   useEffect(() => { chart?.setDraft(draft ?? popup?.at ?? null); }, [chart, draft, popup]);
-  useEffect(() => { chart?.setMeasure(measure ?? []); }, [chart, measure]);
+  useEffect(() => { chart?.setMeasure(draw?.path ?? measure ?? []); }, [chart, measure, draw]);
+  useEffect(() => (chart && draw?.shape === "box" ? chart.dragBox((ring) => finish.current(ring)) : undefined), [chart, draw]);
+  useEffect(() => (chart && picked && moving && !draw ? chart.dragMarks((id) => can.current(id), (id, to) => drop.current(id, to)) : undefined), [chart, !picked, moving, draw]);
   // New or removed layers are redrawn before any settings are applied to them.
   useEffect(() => {
     if (!chart || drawn.current === status.version) return;
@@ -387,9 +408,66 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     setHere({ at, depth: below?.depth ?? null });
     if (sources.length) api.depth([at]).then(([d]) => setHere((old) => (old?.at === at ? { at, depth: d! } : old)), () => {});
   }, [whereabouts.fix, sources]);
+  const stopSelecting = () => {
+    setPicked(null);
+    setDraw(null);
+    setMoving(false);
+    setMoved(null);
+    setMoveProblem(null);
+  };
+  const select = (p: Set<number> | null) => {
+    if (!p) return stopSelecting();
+    setPopup(null);
+    setMeasure(null);
+    if (!picked && view.name !== "marks") setView({ name: "marks" });
+    setPicked(p);
+  };
+  const toggle = (id: number) => {
+    const next = new Set(picked);
+    if (!next.delete(id)) next.add(id);
+    select(next);
+  };
+  const startDraw = (d: Omit<Draw, "path">) => {
+    setPopup(null);
+    setMeasure(null);
+    setOpen(null);
+    if (isPhone()) setSheet("low");
+    setDraw({ ...d, path: [] });
+  };
+  finish.current = (ring) => {
+    if (draw?.for === "filter") setFilter({ ...filter, area: ring });
+    else select(new Set([...(picked ?? []), ...shown.filter((m) => inside([m.lng, m.lat], ring)).map((m) => m.id)]));
+    setDraw(null);
+  };
+  boxed.current = (ring) => { if (!draw && !measure && view.name !== "form") finish.current(ring); };
+  can.current = (id) => marks.some((m) => m.id === id && !m.owner);
+  /** Shows the mark in its new place at once, and puts it back if it can't be saved. */
+  const place = async (m: Mark, [lng, lat]: LngLat) => {
+    const swap = (to: Mark) => setMarks((old) => old.map((o) => (o.id === m.id ? to : o)));
+    setMoveProblem(null);
+    swap({ ...m, lng, lat });
+    try {
+      swap(await api.saveMark({ ...m, lng, lat }, m.id));
+      return true;
+    } catch (e) {
+      swap({ ...m });
+      setMoveProblem((e as Error).message);
+      return false;
+    }
+  };
+  drop.current = (id, to) => {
+    const m = marks.find((m) => m.id === id);
+    if (m) void place(m, to).then((ok) => ok && setMoved(m));
+  };
+  const undoMove = () => {
+    const now = moved && marks.find((m) => m.id === moved.id);
+    setMoved(null);
+    if (now) void place(now, [moved.lng, moved.lat]);
+  };
 
   const show = (m: Mark, move = true) => {
     setPopup(null);
+    stopSelecting();
     setView({ name: "mark", id: m.id });
     setPanelOpen(true);
     if (isPhone()) setSheet("half");
@@ -397,7 +475,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   };
   const showCollection = (c: Collection, all = marks) => {
     setPopup(null);
-    setFilter({ ...NO_FILTER, collection: c.id });
+    setFilter({ ...NO_FILTER, collections: [c.id] });
     setView({ name: "marks" });
     chart?.fit(all.filter((m) => m.collectionIds.includes(c.id)), padding());
   };
@@ -412,17 +490,21 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     requestAnimationFrame(() => showCollection(collection, all.marks));
   };
   const startForm = (position: LngLat, id: number | null = null) => {
+    stopSelecting();
     setPopup(null);
     setMeasure(null);
     setView({ name: "form", id, position });
     setPanelOpen(true);
     if (isPhone()) setSheet("half");
   };
-  click.current = (p, id) => {
+  click.current = (p, id, shift) => {
     const mark = marks.find((m) => m.id === id);
     setLayersOpen(false);
     if (measure) return setMeasure([...measure, mark ? [mark.lng, mark.lat] : p]);
+    if (draw) return draw.shape === "area" ? setDraw({ ...draw, path: [...draw.path, p] }) : undefined;
     if (view.name === "form") return setView({ ...view, position: p });
+    if (mark && (picked || shift)) return toggle(mark.id);
+    if (picked) return;
     if (mark) return show(mark, false);
     if (popup) return setPopup(null);
     if (isPhone()) setSheet("low");
@@ -437,6 +519,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     if (isPhone() && sheet === "low") setSheet("half");
   };
   const startMeasure = () => {
+    stopSelecting();
     setPopup(null);
     setLayersOpen(false);
     if (view.name === "form") setView({ name: "marks" });
@@ -450,6 +533,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     if (dialog) dialog.close();
     else if (layersOpen) setLayersOpen(false);
     else if (popup) setPopup(null);
+    else if (draw) setDraw(null);
+    else if (picked) stopSelecting();
     else if (measure) setMeasure(null);
     else if (view.name === "form" && view.id !== null) setView({ name: "mark", id: view.id });
     else if (view.name !== "marks") setView({ name: "marks" });
@@ -465,6 +550,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   })();
 
   return (
+    <CollectionsContext value={collections}>
     <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
       <main className="chart" aria-label="Chart">
         <div ref={container} className="map" />
@@ -478,6 +564,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
             <button type="button" className="tool extra" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(shown, padding())}><Icon name="fit" /></button>
             <button type="button" className="tool extra" aria-label="Go to position" title="Go to position" onClick={() => setOpen({ name: "goto" })}><Icon name="target" /></button>
             <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
+            <button type="button" className="tool extra" aria-label="Select marks" title="Select marks" aria-pressed={!!picked} onClick={() => { setLayersOpen(false); select(picked ? null : new Set()); }}><Icon name="select" /></button>
             {sources.length > 0 && <button type="button" className="tool extra" aria-label="3D seabed" title="3D seabed" aria-pressed={view3d} onClick={() => setView3d(!view3d)}><Icon name="cube" /></button>}
             <button type="button" className="tool" aria-label="Chart layers" title="Chart layers" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Icon name="layers" /></button>
           </div></div>
@@ -502,6 +589,9 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
                 <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button><button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
               </section>
             )}
+            {draw ? <DrawBar draw={draw} onPath={(path) => setDraw({ ...draw, path })} onFinish={() => finish.current(draw.path)} onCancel={() => setDraw(null)} />
+              : picked && <SelectBar count={chosen.length} moving={moving} moved={moved?.name ?? null} problem={moveProblem} onDraw={(shape) => startDraw({ shape, for: "select" })} onMoving={setMoving} onUndo={undoMove}
+                onActions={() => { setView({ name: "marks" }); setPanelOpen(true); if (isPhone()) setSheet("full"); }} onClear={() => setPicked(new Set())} onDone={stopSelecting} />}
             {measure && <Measure path={measure} hasDepth={sources.length > 0} unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)} />}
           </div>
         </div>
@@ -524,28 +614,29 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
           </header>
         )}
         {view.name === "marks" && (
-          <MarkList marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onOpen={show} onChanged={async () => { await refresh(); }}
+          <MarkList marks={marks} shown={shown} collections={collections} filter={filter} onFilter={setFilter} onFilters={() => setOpen({ name: "filters" })} coords={settings.coords} unit={settings.unit} picked={picked} onPicked={select} chosen={chosen} onOpen={show} onChanged={async () => { await refresh(); }}
             onAdd={() => { const c = chart?.map.getCenter(), me = whereabouts.following && whereabouts.fix; startForm(me ? me.at : c ? [c.lng, c.lat] : [151.3, -33.8]); }}
             onImport={() => setOpen({ name: "import" })}
-            onExport={(m) => setOpen({ name: "export", marks: m, title: m.length === shown.length && filter.collection ? collections.find((c) => c.id === filter.collection)!.name : "OpenMarks selection" })} />
+            onExport={(m) => setOpen({ name: "export", marks: m, title: m.length === shown.length ? collections.find((c) => c.id === only)?.name ?? "OpenMarks" : "OpenMarks selection" })} />
         )}
         {view.name === "collections" && (
-          <Collections collections={collections} marks={marks} onChanged={async () => { await refresh(); setFilter((f) => ({ ...f, collection: null })); }}
+          <Collections collections={collections} marks={marks} onChanged={async () => { await refresh(); setFilter((f) => ({ ...f, collections: null })); }}
             onShow={showCollection} sharing={sharing} onShare={(c) => setOpen({ name: "share", target: { kind: "collection", id: c.id } })}
             onExport={(c, m) => setOpen({ name: "export", title: c.name, marks: m })} />
         )}
         {view.name === "mark" && openMark && (
           <MarkDetail key={openMark.id} mark={openMark} collections={collections} sources={sources} coords={settings.coords} onCoords={(coords) => change({ coords })} onChanged={async () => { await refresh(); }}
             sharedWith={openMark.owner ? [] : markSharedWith(openMark, collections, sharing)} onShare={() => setOpen({ name: "share", target: { kind: "mark", id: openMark.id } })}
+            onCopied={async (id) => { const made = (await refresh()).marks.find((m) => m.id === id); if (made) show(made, false); }}
             onBack={() => setView({ name: "marks" })} onEdit={() => startForm([openMark.lng, openMark.lat], openMark.id)}
             onExport={() => setOpen({ name: "export", title: openMark.name, marks: [openMark] })}
             onDeleted={() => { setView({ name: "marks" }); void refresh(); }} />
         )}
         {view.name === "form" && (
           <MarkForm key={view.id ?? "new"} mark={openMark} collections={own} origins={origins} coords={settings.coords} position={view.position}
-            startIn={filter.collection !== null && own.some((c) => c.id === filter.collection && !c.isDefault) ? [filter.collection] : []}
+            startIn={only !== null && own.some((c) => c.id === only && !c.isDefault) ? [only] : []}
             onPosition={(position) => setView((v) => (v.name === "form" ? { ...v, position } : v))}
-            onNewCollection={async (name) => { const { id } = await api.saveCollection(name, ""); await refresh(); return id!; }}
+            onNewCollection={async (name) => { const { id } = await api.saveCollection({ name, description: "" }); await refresh(); return id!; }}
             onSaved={(m) => { setMarks((old) => [...old.filter((o) => o.id !== m.id), m].sort(byName)); show(m, false); }}
             onCancel={() => setView(view.id ? { name: "mark", id: view.id } : { name: "marks" })} />
         )}
@@ -553,6 +644,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
 
       {open?.name === "export" && <ExportDialog title={open.title} marks={open.marks} onClose={() => setOpen(null)} />}
       {open?.name === "import" && <ImportDialog collections={own} onClose={() => setOpen(null)} onDone={async () => { await refresh(); }} />}
+      {open?.name === "filters" && <FilterDialog filter={filter} marks={marks} left={shown.length} collections={collections} coords={settings.coords} unit={settings.unit} onUnit={(unit) => change({ unit })} centre={chart ? chart.map.getCenter().toArray() : null}
+        onFilter={setFilter} onDraw={(shape) => startDraw({ shape, for: "filter" })} onClose={() => setOpen(null)} />}
       {open?.name === "layer" && <LayerDialog onClose={() => setOpen(null)} onDone={setStatus} />}
       {open?.name === "goto" && <GoToDialog marks={marks} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? chart.map.getCenter().toArray() : null} onMark={(m) => show(m)} onClose={() => setOpen(null)} onGo={(p) => { if (isPhone()) setSheet("low"); chart?.goTo(p, 13, padding()); setPopup({ at: p, depth: null }); if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old?.at === p ? { at: p, depth: d! } : old)), () => {}); }} />}
       {PHONE && open?.name === "phone" && <PhoneDialog status={status} view={() => chart?.bounds ?? null} onShow={(b) => { if (isPhone()) setSheet("low"); chart?.fitBounds(b, padding()); }} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
@@ -561,6 +654,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
         through={sharedItem.mark ? markSharedWith({ ...sharedItem.mark, id: 0 }, collections, sharing) : []} onClose={() => setOpen(null)} onChanged={refresh} />}
       {open?.name === "missing" && <Dialog title={`That ${open.kind} isn't available`} onClose={() => setOpen(null)}><p>It was deleted, or it hasn't been shared with you. You're signed in as {username}.</p></Dialog>}
     </div>
+    </CollectionsContext>
   );
 }
 

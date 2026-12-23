@@ -4,7 +4,7 @@ import Fastify, { type FastifyReply, type FastifyRequest } from "fastify";
 import type { Readable } from "node:stream";
 import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
-import { EXPORT_FORMATS, MARK_TYPES, type ExportFormat, type GoogleOutcome, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
+import { EXPORT_FORMATS, MARK_TYPES, type CollectionInput, type Detail, type ExportFormat, type GoogleOutcome, type ImportResult, type LayerStatus, type Mark, type MarkInput } from "../shared/types.ts";
 import { distance } from "../shared/geo.ts";
 import { hashPassword, hashToken, LoginThrottle, newToken, passwordProblem, verifyPassword } from "./auth.ts";
 import { HttpError, type Photo, type Store } from "./db.ts";
@@ -57,6 +57,37 @@ function readMark(body: unknown): MarkInput {
     name: required(b.name, 200, "Name"), type: type as MarkInput["type"], lat, lng,
     description: text(b.description, 10000, "Description"), origin: text(b.origin, 500, "Origin"),
     confirmed: b.confirmed === true, collectionIds: idList(b.collectionIds ?? []),
+    ...(b.depth !== undefined && { depth: readDepth(b.depth) }), ...(b.notes !== undefined && { notes: text(b.notes, 10000, "Notes") }),
+    ...(b.links !== undefined && { links: readLinks(b.links) }), ...(b.extra !== undefined && { extra: readExtra(b.extra) }),
+  };
+}
+function readDepth(v: unknown): number | null {
+  if (v === null) return null;
+  if (typeof v !== "number" || !(v >= -9000 && v <= 12000)) throw new HttpError(400, "Depth must be a number of metres, up to 12000.");
+  return v;
+}
+function readLinks(v: unknown): string[] {
+  if (!Array.isArray(v) || v.length > 50) throw new HttpError(400, "A mark can have up to 50 web links.");
+  return v.map((l) => {
+    const link = required(l, 2000, "Web link");
+    // Only pages: a link such as javascript: would run in the reader's browser.
+    if (!/^https?:\/\/[^\s/]+/i.test(link) || !URL.canParse(link)) throw new HttpError(400, `“${link.slice(0, 80)}” isn't a web address. Start it with https://`);
+    return link;
+  });
+}
+function readExtra(v: unknown): Detail[] {
+  if (!Array.isArray(v) || v.length > 100) throw new HttpError(400, "A mark can have up to 100 extra details.");
+  return v.map((d) => ({ name: required((d as Detail | null)?.name, 100, "The name of an extra detail"), value: text((d as Detail).value, 2000, "An extra detail") }));
+}
+function readCollection(body: unknown): CollectionInput {
+  const b = (body ?? {}) as Record<string, unknown>;
+  const color = (v: unknown) => {
+    if (v !== null && !(typeof v === "string" && /^#[0-9a-f]{6}$/i.test(v))) throw new HttpError(400, "That colour isn't valid.");
+    return v && v.toLowerCase();
+  };
+  return {
+    name: required(b.name, 100, "Name"), description: text(b.description, 2000, "Description"),
+    ...(b.color !== undefined && { color: color(b.color) }), ...(b.labelColor !== undefined && { labelColor: color(b.labelColor) }),
   };
 }
 const param = (req: FastifyRequest) => {
@@ -306,12 +337,10 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
 
   app.get("/api/collections", async (req) => store.listCollections(req.user.id));
   app.post("/api/collections", async (req) => {
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    return { id: store.createCollection(req.user.id, required(b.name, 100, "Name"), text(b.description, 2000, "Description")) };
+    return { id: store.createCollection(req.user.id, readCollection(req.body)) };
   });
   app.put("/api/collections/:id", async (req) => {
-    const b = (req.body ?? {}) as Record<string, unknown>;
-    store.updateCollection(req.user.id, param(req), required(b.name, 100, "Name"), text(b.description, 2000, "Description"));
+    store.updateCollection(req.user.id, param(req), readCollection(req.body));
     return { ok: true };
   });
   app.delete("/api/collections/:id", async (req) => {
@@ -334,7 +363,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   app.post("/api/marks/bulk", async (req) => {
     const b = (req.body ?? {}) as Record<string, unknown>;
     const user = req.user.id;
-    const add = b.addCollection, remove = b.removeCollection;
+    const add = b.addCollection, remove = b.removeCollection, move = b.moveTo;
     store.db.transaction(() => {
       for (const id of new Set(idList(b.ids))) {
         if (b.delete === true) {
@@ -346,10 +375,16 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
         let cols = m.collectionIds.filter((c) => c !== remove);
         // Filing a mark somewhere takes it out of Unsorted.
         if (typeof add === "number") cols = [...cols.filter((c) => c !== unsorted || add === unsorted), add];
+        if (move !== undefined) cols = idList([move]);
         store.updateMark(user, id, readMark({ ...m, collectionIds: cols, type: b.type ?? m.type, confirmed: b.confirmed ?? m.confirmed }));
       }
     })();
     return { ok: true };
+  });
+
+  app.post("/api/marks/copy", async (req) => {
+    const b = (req.body ?? {}) as Record<string, unknown>, [into] = b.collection === undefined ? [] : idList([b.collection]);
+    return store.db.transaction(() => ({ ids: [...new Set(idList(b.ids))].map((id) => store.copyMark(req.user.id, id, into)) }))();
   });
 
   app.post("/api/marks/:id/photos", { bodyLimit: 40 << 20 }, async (req) => {
@@ -432,7 +467,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     store.db.transaction(() => {
       const byName = new Map(store.listCollections(user).map((c) => [c.name.toLowerCase(), c.id]));
       const collection = (name: string) => {
-        const id = byName.get(name.toLowerCase()) ?? store.createCollection(user, name, "");
+        const id = byName.get(name.toLowerCase()) ?? store.createCollection(user, { name, description: "" });
         byName.set(name.toLowerCase(), id);
         return id;
       };
@@ -459,7 +494,7 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
   });
 
   const status = (): LayerStatus => ({ layers: layers.info, jobs: loader.jobs, maxzoom: layers.maxzoom, version: layers.version });
-  addSyncRoutes(app, { store, layers, status, devices, readMark, required, text, param });
+  addSyncRoutes(app, { readCollection, store, layers, status, devices, readMark, required, text, param });
   app.get("/api/layers", async () => status());
   app.post("/api/layers", async (req) => {
     adminOnly(req);

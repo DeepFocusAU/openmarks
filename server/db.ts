@@ -3,7 +3,9 @@ import { randomUUID } from "node:crypto";
 import { mkdirSync } from "node:fs";
 import { dirname } from "node:path";
 import { HttpError } from "../shared/errors.ts";
-import type { Collection, Mark, MarkInput, MarkDocument, MarkType, Person } from "../shared/types.ts";
+import type { Collection, CollectionInput, Mark, MarkInput, MarkDocument, MarkType, Person } from "../shared/types.ts";
+
+import { copyName } from "../shared/types.ts";
 
 export { HttpError };
 
@@ -113,12 +115,13 @@ CREATE TABLE IF NOT EXISTS facts (name TEXT PRIMARY KEY, value TEXT NOT NULL);
 
 interface MarkRow {
   id: number; name: string; type: MarkType; lat: number; lng: number; description: string;
-  origin: string; confirmed: number; created_at: string; updated_at: string; cols: string | null; pics: string | null; docs: string;
+  origin: string; confirmed: number; created_at: string; updated_at: string; cols: string | null; depth: number | null; notes: string; links: string; extra: string; pics: string | null; docs: string;
 }
 const ids = (list: string | null) => (list ?? "").split(",").filter(Boolean).map(Number);
 const toMark = (r: MarkRow): Mark => ({
   id: r.id, name: r.name, type: r.type, lat: r.lat, lng: r.lng, description: r.description,
   origin: r.origin, confirmed: !!r.confirmed, createdAt: r.created_at, updatedAt: r.updated_at,
+  depth: r.depth, notes: r.notes, links: JSON.parse(r.links) as string[], extra: JSON.parse(r.extra) as Mark["extra"],
   collectionIds: ids(r.cols), photoIds: ids(r.pics).sort((a, b) => a - b), documents: JSON.parse(r.docs) as MarkDocument[],
 });
 const MARK_SELECT = `SELECT m.*, (SELECT group_concat(collection_id) FROM mark_collections WHERE mark_id = m.id) AS cols,
@@ -133,6 +136,9 @@ const SHARED_MARKS = `SELECT s.mark_id ${SHARED} AND s.mark_id IS NOT NULL
   UNION SELECT mark_id FROM mark_collections WHERE collection_id IN (${SHARED_COLLECTIONS})`;
 /** For the pictures and documents of a mark m, which anyone who can see the mark can open. */
 const CAN_SEE = `(m.user_id = @user OR m.id IN (${SHARED_MARKS}))`;
+
+/** What a change says, without what it leaves out. */
+const given = <T extends object>(o: T) => Object.fromEntries(Object.entries(o).filter(([, v]) => v !== undefined)) as T;
 
 export interface Photo { mime: string; image: Buffer; thumb: Buffer }
 
@@ -152,6 +158,12 @@ export function openStore(path: string) {
     db.exec("ALTER TABLE users ADD COLUMN admin INTEGER NOT NULL DEFAULT 0; ALTER TABLE users ADD COLUMN active INTEGER NOT NULL DEFAULT 1");
   // Invites made before their links could be shown again have no token here.
   if (!db.prepare("SELECT 1 FROM pragma_table_info('invites') WHERE name = 'token'").get()) db.exec("ALTER TABLE invites ADD COLUMN token TEXT");
+  const upgrade = (table: string, column: string, sql: string) => {
+    if (!db.prepare(`SELECT 1 FROM pragma_table_info('${table}') WHERE name = ?`).get(column)) db.exec(sql);
+  };
+  upgrade("marks", "depth", `ALTER TABLE marks ADD COLUMN depth REAL; ALTER TABLE marks ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+    ALTER TABLE marks ADD COLUMN links TEXT NOT NULL DEFAULT '[]'; ALTER TABLE marks ADD COLUMN extra TEXT NOT NULL DEFAULT '[]'`);
+  upgrade("collections", "color", "ALTER TABLE collections ADD COLUMN color TEXT; ALTER TABLE collections ADD COLUMN label_color TEXT");
   // The first login made is the owner's.
   db.exec("UPDATE users SET admin = 1 WHERE id = (SELECT min(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE admin = 1)");
   const now = () => new Date().toISOString();
@@ -236,15 +248,16 @@ export function openStore(path: string) {
     dropSession: (tokenHash: string) => void db.prepare("DELETE FROM sessions WHERE token_hash = ?").run(tokenHash),
 
     listCollections: (userId: number): Collection[] =>
-      (db.prepare("SELECT id, name, description, is_default FROM collections WHERE user_id = ? ORDER BY is_default, name")
-        .all(userId) as { id: number; name: string; description: string; is_default: number }[])
+      (db.prepare("SELECT id, name, description, color, label_color AS labelColor, is_default FROM collections WHERE user_id = ? ORDER BY is_default, name")
+        .all(userId) as (Omit<Collection, "isDefault"> & { is_default: number })[])
         .map(({ is_default, ...c }) => ({ ...c, isDefault: !!is_default })),
-    createCollection: (userId: number, name: string, description: string): number =>
-      uniqueName(() => Number(db.prepare("INSERT INTO collections (id, user_id, name, description) VALUES (?, ?, ?, ?)")
-        .run(nextId("collections"), userId, name, description).lastInsertRowid)),
-    updateCollection(userId: number, id: number, name: string, description: string) {
-      const r = uniqueName(() => db.prepare("UPDATE collections SET name = ?, description = ? WHERE id = ? AND user_id = ? AND is_default = 0")
-        .run(name, description, id, userId));
+    createCollection: (userId: number, c: CollectionInput): number =>
+      uniqueName(() => Number(db.prepare("INSERT INTO collections (id, user_id, name, description, color, label_color) VALUES (?, ?, ?, ?, ?, ?)")
+        .run(nextId("collections"), userId, c.name, c.description, c.color ?? null, c.labelColor ?? null).lastInsertRowid)),
+    updateCollection(userId: number, id: number, c: CollectionInput) {
+      const old = store.listCollections(userId).find((x) => x.id === id), next = { ...old, ...given(c) };
+      const r = uniqueName(() => db.prepare("UPDATE collections SET name = ?, description = ?, color = ?, label_color = ? WHERE id = ? AND user_id = ? AND is_default = 0")
+        .run(next.name, next.description, next.color, next.labelColor, id, userId));
       if (!r.changes) throw new HttpError(404, "That collection can't be changed.");
     },
     /** Marks are never deleted with a collection: any left without one move to Unsorted. */
@@ -271,22 +284,31 @@ export function openStore(path: string) {
         .map((r) => { const m = toMark(r); return { ...m, collectionIds: m.collectionIds.filter((c) => seen.has(c)), owner: r.owner }; });
     }),
     listSharedCollections: (user: number): Collection[] =>
-      (db.prepare(`SELECT c.id, c.name, c.description, u.username AS owner FROM collections c JOIN users u ON u.id = c.user_id
+      (db.prepare(`SELECT c.id, c.name, c.description, c.color, c.label_color AS labelColor, u.username AS owner FROM collections c JOIN users u ON u.id = c.user_id
         WHERE c.id IN (${SHARED_COLLECTIONS}) ORDER BY c.name`).all({ user }) as Omit<Collection, "isDefault">[]).map((c) => ({ ...c, isDefault: false })),
     createMark: db.transaction((userId: number, m: MarkInput, times?: { createdAt?: string; updatedAt?: string }): number => {
       const t = now();
       const created = times?.createdAt ?? t;
-      const id = Number(db.prepare(`INSERT INTO marks (id, user_id, name, type, lat, lng, description, origin, confirmed, created_at, updated_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
-        .run(nextId("marks"), userId, m.name, m.type, m.lat, m.lng, m.description, m.origin, +m.confirmed, created, times?.updatedAt ?? created).lastInsertRowid);
+      const id = Number(db.prepare(`INSERT INTO marks (id, user_id, name, type, lat, lng, description, origin, confirmed, created_at, updated_at, depth, notes, links, extra)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+        .run(nextId("marks"), userId, m.name, m.type, m.lat, m.lng, m.description, m.origin, +m.confirmed, created, times?.updatedAt ?? created, m.depth ?? null, m.notes ?? "", JSON.stringify(m.links ?? []), JSON.stringify(m.extra ?? [])).lastInsertRowid);
       setCollections(userId, id, m.collectionIds);
       return id;
     }),
     updateMark: db.transaction((userId: number, id: number, m: MarkInput) => {
-      const r = db.prepare(`UPDATE marks SET name=?, type=?, lat=?, lng=?, description=?, origin=?, confirmed=?, updated_at=?
-        WHERE id = ? AND user_id = ?`).run(m.name, m.type, m.lat, m.lng, m.description, m.origin, +m.confirmed, now(), id, userId);
-      if (!r.changes) throw new HttpError(404, "That mark no longer exists.");
+      const next = { ...store.getMark(userId, id), ...given(m) };
+      db.prepare(`UPDATE marks SET name=?, type=?, lat=?, lng=?, description=?, origin=?, confirmed=?, updated_at=?, depth=?, notes=?, links=?, extra=?
+        WHERE id = ? AND user_id = ?`).run(next.name, next.type, next.lat, next.lng, next.description, next.origin, +next.confirmed, now(),
+        next.depth, next.notes, JSON.stringify(next.links), JSON.stringify(next.extra), id, userId);
       setCollections(userId, id, m.collectionIds);
+    }),
+    /** A second mark like the first, with its own copies of the photos and documents. Without a collection, it joins the same ones. */
+    copyMark: db.transaction((userId: number, id: number, collection?: number): number => {
+      const m = store.getMark(userId, id);
+      const made = store.createMark(userId, { ...m, name: copyName(m.name), collectionIds: collection === undefined ? m.collectionIds : [collection] });
+      for (const p of m.photoIds) db.prepare("INSERT INTO photos (id, mark_id, mime, image, thumb) SELECT ?, ?, mime, image, thumb FROM photos WHERE id = ?").run(nextId("photos"), made, p);
+      for (const d of m.documents) db.prepare("INSERT INTO documents (id, mark_id, name, mime, size, data) SELECT ?, ?, name, mime, size, data FROM documents WHERE id = ?").run(nextId("documents"), made, d.id);
+      return made;
     }),
     deleteMark(userId: number, id: number) {
       if (!db.prepare("DELETE FROM marks WHERE id = ? AND user_id = ?").run(id, userId).changes)

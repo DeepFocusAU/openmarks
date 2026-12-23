@@ -1,6 +1,6 @@
 import type { CoordFormat } from "../../shared/coords.ts";
-import { useEffect, useRef, useState, type ReactNode } from "react";
-import type { MarkType } from "../../shared/types.ts";
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import type { Collection, Mark, MarkType } from "../../shared/types.ts";
 import { symbolUrl } from "./symbols.ts";
 
 const ICONS = {
@@ -13,6 +13,8 @@ const ICONS = {
   phone: "M7 3h10v18H7zM11 18h2",
   share: "M18 3a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM6 9.500a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM18 16a2.500 2.500 0 1 0 0 5 2.500 2.500 0 0 0 0-5ZM8.200 10.800l7.600-4.100M8.200 13.200l7.600 4.100",
   locate: "M20.500 3.500 3 10.800l7.300 2.900 2.900 7.300Z",
+  box: "M4 7V5h3M10.500 5h3M17 5h3v2M20 10.500v3M20 17v2h-3M13.500 19h-3M7 19H4v-2M4 13.500v-3", select: "M4 8V5h3M11 5h3M18 5h2v3M4 12v3M4 19h3M11 11l10 3.500-4.500 1.700L14.700 21Z", shape: "M5 18 7 6l11-2 2 10-8 6Z", move: "M12 3v18M3 12h18M9 6l3-3 3 3M9 18l3 3 3-3M6 9l-3 3 3 3M18 9l3 3-3 3",
+  copy: "M9 9h11v11H9zM15 9V4H4v11h5", filter: "M4 6h16M7 12h10M10 18h4",
   cube: "M12 3 4 7.500v9L12 21l8-4.500v-9L12 3ZM4 7.500l8 4.500 8-4.500M12 12v9",
 } as const;
 /** Whether the panel is a sheet at the bottom. The same width is in style.css. */
@@ -34,9 +36,16 @@ export const GoogleLogo = () => (
     <path fill="#34A853" d="M24 48c6.480 0 11.930-2.130 15.890-5.810l-7.730-6c-2.150 1.450-4.920 2.300-8.160 2.300-6.260 0-11.570-4.220-13.470-9.910l-7.980 6.190C6.510 42.620 14.620 48 24 48z" />
   </svg>
 );
-export const Symbol = ({ type, confirmed }: { type: MarkType; confirmed: boolean }) => (
-  <img className="symbol" src={symbolUrl(type, confirmed)} alt="" width={28} height={28} />
+export const Symbol = ({ type, confirmed, color }: { type: MarkType; confirmed: boolean; color?: string | null }) => (
+  <img className="symbol" src={symbolUrl(type, confirmed, undefined, color)} alt="" width={28} height={28} />
 );
+/** The colours a mark takes from its collections. The first collection with a colour decides. */
+export const lookOf = (m: Mark, collections: Collection[]) => {
+  const mine = collections.filter((c) => m.collectionIds.includes(c.id));
+  return { color: mine.find((c) => c.color)?.color ?? null, label: mine.find((c) => c.labelColor)?.labelColor ?? null };
+};
+export const CollectionsContext = createContext<Collection[]>([]);
+export const MarkSymbol = ({ mark }: { mark: Mark }) => <Symbol type={mark.type} confirmed={mark.confirmed} color={lookOf(mark, useContext(CollectionsContext)).color} />;
 
 export function Dialog({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
   const ref = useRef<HTMLDialogElement>(null);

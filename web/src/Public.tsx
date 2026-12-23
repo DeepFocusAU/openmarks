@@ -34,7 +34,7 @@ export function PublicPage({ token }: { token: string }) {
       if (dead) return;
       chart = new Chart(container.current!, style, { center: [mark.lng, mark.lat], zoom: 11 }, NO_LAYERS, { move() {}, click() {}, view() {} });
       await chart.ready;
-      const shown = { ...mark, id: 1, origin: "", collectionIds: [], createdAt: "", updatedAt: "" };
+      const shown = { ...mark, id: 1, origin: "", notes: "", links: [], extra: [], depth: null, collectionIds: [], createdAt: "", updatedAt: "" };
       if (!dead) chart.setMarks([shown]), chart.setSelected(shown), chart.goTo([mark.lng, mark.lat], 12, { top: 0, left: 0, right: 0, bottom: isPhone() ? panel.current!.offsetHeight : 0 });
     });
     return () => {

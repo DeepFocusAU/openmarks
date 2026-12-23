@@ -114,7 +114,7 @@ describe("working offline", () => {
     net.online = false;
     await lib.sync();
     expect(lib.status.phase).toBe("offline");
-    const col = await lib.saveCollection("Sydney", "");
+    const col = await lib.saveCollection({ name: "Sydney", description: "" });
     const made = await lib.saveMark({ ...input, collectionIds: [col] });
     await lib.saveMark({ ...input, collectionIds: [col], description: "Deep" }, made.id);
     const pic = await lib.addPhoto(made.id, async (id) => `photo${id}`);
@@ -151,7 +151,7 @@ describe("working offline", () => {
   test("lost replies never make anything twice", async () => {
     const { lib, net } = await phone();
     await lib.sync();
-    const col = await lib.saveCollection("Sydney", "");
+    const col = await lib.saveCollection({ name: "Sydney", description: "" });
     const m = await lib.saveMark({ ...input, collectionIds: [col] });
     await lib.addPhoto(m.id, async () => "x");
     await lib.addDocument(m.id, { name: "a.txt", mime: "text/plain", size: 1 }, async () => "x");
@@ -229,9 +229,9 @@ describe("changes in both places", () => {
   test("the same collection made in both places becomes one", async () => {
     const { lib } = await phone();
     await lib.sync();
-    const col = await lib.saveCollection("Sydney", "");
+    const col = await lib.saveCollection({ name: "Sydney", description: "" });
     await lib.saveMark({ ...input, collectionIds: [col] });
-    const theirs = store.createCollection(1, "SYDNEY", "");
+    const theirs = store.createCollection(1, { name: "SYDNEY", description: "" });
     site.add({ name: "theirs", collectionIds: [theirs] });
     await lib.sync();
     expect(site.collections()).toHaveLength(2);
@@ -259,7 +259,7 @@ describe("changes in both places", () => {
           case 2: if (m) await lib.saveMark({ ...m, name, collectionIds: c ? [c.id] : [] }, m.id); break;
           case 3: if (m) await lib.deleteMark(m.id); break;
           case 4: if (m) await lib.addPhoto(m.id, async () => "x"); break;
-          case 5: if (!lib.collections.some((x) => x.name === name)) await lib.saveCollection(name, ""); break;
+          case 5: if (!lib.collections.some((x) => x.name === name)) await lib.saveCollection({ name: name, description: "" }); break;
           case 6: if (c && !c.isDefault) await lib.deleteCollection(c.id); break;
           case 7: site.add({ name }); break;
           case 8: if (s) await site.edit(s.id, { description: name }); break;
@@ -289,7 +289,7 @@ describe("sharing", () => {
   const share = (kind: "mark" | "collection", id: number, users: number[]) => shareStore(store).set(2, kind, id, false, users);
   test("shared marks work offline, keep out of my own, and go when sharing stops", async () => {
     const { lib, net, restart } = await phone();
-    const kim = other(), col = store.createCollection(kim, "Reefs", "");
+    const kim = other(), col = store.createCollection(kim, { name: "Reefs", description: "" });
     const theirs = store.createMark(kim, { ...input, name: "Kim's reef", collectionIds: [col] });
     await lib.sync();
     expect(lib.shared.marks).toEqual([]);
@@ -359,5 +359,65 @@ describe("signing the app in from the browser", () => {
     expect((await post("/api/device-code", { challenge })).statusCode).toBe(401);
     expect((await post("/api/device-code", { challenge }, { "x-openmarks-device": (await deviceLogin()).token })).statusCode).toBe(403);
     expect((await post("/api/device-code", { challenge: "short" }, await website())).statusCode).toBe(400);
+  });
+});
+
+describe("details, colours and copies", () => {
+  const full = { depth: 12, notes: "Mine", links: ["https://example.com/"], extra: [{ name: "Bottom", value: "Sand" }] };
+  test("are made offline and reach the website", async () => {
+    const { net, lib } = await phone();
+    await lib.sync();
+    net.online = false;
+    const col = await lib.saveCollection({ name: "Reefs", description: "", color: "#ff8800" });
+    const m = await lib.saveMark({ ...input, ...full, collectionIds: [col] });
+    await lib.addPhoto(m.id, async () => "one");
+    await lib.addDocument(m.id, { name: "a.txt", mime: "text/plain", size: 3 }, async () => "two");
+    const from: string[] = [];
+    const [copy] = await lib.copy([m.id], undefined, async (kind, id, to) => { from.push(kind); expect(id).not.toBe(to); return `${kind}/${to}`; });
+    expect(from).toEqual(["photos", "documents"]);
+    const other = await lib.saveCollection({ name: "Other", description: "" });
+    await lib.bulk({ ids: [copy!], moveTo: other });
+    net.online = true;
+    await lib.sync();
+    expect(lib.status.phase).toBe("idle");
+    const [a, b] = site.marks();
+    expect([a, b]).toMatchObject([{ ...full, name: "The Wall" }, { ...full, name: "The Wall-copy" }]);
+    expect([a!.photoIds.length, a!.documents.length, b!.photoIds.length, b!.documents.length]).toEqual([1, 1, 1, 1]);
+    expect(site.collections().filter((c) => !c.isDefault).map((c) => [c.name, c.color, site.marks().filter((x) => x.collectionIds.includes(c.id)).map((x) => x.name)])).toEqual([["Other", null, ["The Wall-copy"]], ["Reefs", "#ff8800", ["The Wall"]]]);
+    expect(lib.status.notices).toEqual([]);
+  });
+  test("a file that isn't on the phone copies nothing", async () => {
+    const { lib } = await phone();
+    const m = await lib.saveMark(input);
+    await lib.addPhoto(m.id, async () => "one");
+    await expect(lib.copy([m.id], undefined, async () => { throw new Error("away"); })).rejects.toThrow("away");
+    expect(lib.marks).toHaveLength(1);
+  });
+  test("changes to different details on both sides are both kept", async () => {
+    const mark = site.add(full), col = store.createCollection(1, { name: "Reefs", description: "", color: "#111111" }), { net, lib } = await phone();
+    await lib.sync();
+    net.online = false;
+    await lib.saveMark({ ...lib.marks[0]!, depth: 14, links: ["https://example.org/"] }, lib.marks[0]!.id);
+    await lib.saveCollection({ name: "Reefs", description: "", color: "#222222" }, lib.collections.find((c) => c.name === "Reefs")!.id);
+    await site.edit(mark.id, { notes: "Theirs", links: ["https://example.net/"] });
+    store.updateCollection(1, col, { name: "Best reefs", description: "" });
+    net.online = true;
+    await lib.sync();
+    expect(site.marks()[0]).toMatchObject({ depth: 14, notes: "Theirs", links: ["https://example.net/"], extra: full.extra });
+    expect(site.collections()[0]).toMatchObject({ name: "Best reefs", color: "#222222" });
+    expect(lib.status.notices.map((n) => n.text)).toEqual([expect.stringContaining("Yours was: web links https://example.org/")]);
+  });
+  test("changes waiting in an older version of the app still go", async () => {
+    const mark = site.add(full), { net, lib, restart } = await phone();
+    await lib.sync();
+    net.online = false;
+    await lib.deleteMark(mark.id);
+    const saved = JSON.parse(net.saved!) as { marks: Partial<Mark>[]; ops: { was: Partial<Mark> }[] };
+    for (const m of [...saved.marks, saved.ops[0]!.was]) for (const k of ["depth", "notes", "links", "extra"] as const) delete m[k];
+    net.saved = JSON.stringify(saved);
+    const next = await restart();
+    net.online = true;
+    await next.sync();
+    expect([site.marks(), next.status.notices]).toEqual([[], []]);
   });
 });

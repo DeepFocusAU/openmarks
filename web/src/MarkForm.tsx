@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { formatPosition, parsePosition, type CoordFormat } from "../../shared/coords.ts";
 import type { LngLat } from "../../shared/geo.ts";
-import { MARK_TYPES, type Collection, type Mark, type MarkInput, type MarkType } from "../../shared/types.ts";
+import { MARK_TYPES, type Collection, type Detail, type Mark, type MarkInput, type MarkType } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { typeLabel } from "./symbols.ts";
 import { Icon, Problem, Symbol } from "./ui.tsx";
@@ -23,6 +23,9 @@ export function MarkForm({ mark, collections, startIn, origins, coords, position
   const [m, setM] = useState<Omit<MarkInput, "lat" | "lng">>(() =>
     mark ? { ...mark } : { name: "", type: "dive site", description: "", origin: "", confirmed: false, collectionIds: startIn });
   const [text, setText] = useState(() => formatPosition(position[1], position[0], coords));
+  const [depth, setDepth] = useState(mark?.depth == null ? "" : String(mark.depth));
+  const [links, setLinks] = useState((mark?.links ?? []).join("\n"));
+  const [extra, setExtra] = useState<Detail[]>(mark?.extra ?? []);
   const [newName, setNewName] = useState("");
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -53,11 +56,18 @@ export function MarkForm({ mark, collections, startIn, origins, coords, position
   }
   async function save(e: FormEvent) {
     e.preventDefault();
-    if (!typed) return setProblem("That position can't be read. Try 33° 51.234' S, 151° 17.400' E or -33.8539, 151.29.");
+    if (!typed) return setProblem("That position can't be read. Try 33° 51.234' S, 151° 17.400' E or -33.8539, 151.29, or UTM such as 56H 334873 6252266.");
+    const metres = depth.trim() ? Number(depth.trim().replace(/\s*m$/i, "").replace(",", ".")) : null;
+    if (metres !== null && !Number.isFinite(metres)) return setProblem("Enter the depth as a number of metres, such as 24.5.");
+    const web = links.split("\n").map((l) => l.trim()).filter(Boolean).map((l) => (/^[a-z][a-z0-9+.-]*:/i.test(l) ? l : `https://${l}`));
+    const wrong = web.find((l) => !/^https?:\/\/[^\s/]+\.?[^\s]*$/i.test(l));
+    if (wrong) return setProblem(`"${wrong}" isn't a web address. Put one address on each line.`);
+    const details = extra.map((d) => ({ name: d.name.trim(), value: d.value.trim() })).filter((d) => d.name || d.value);
+    if (details.some((d) => !d.name)) return setProblem("Give each extra detail a name.");
     setBusy(true);
     setProblem(null);
     try {
-      onSaved(await api.saveMark({ ...m, lat: position[1], lng: position[0] }, mark?.id));
+      onSaved(await api.saveMark({ ...m, depth: metres, links: web, extra: details, lat: position[1], lng: position[0] }, mark?.id));
     } catch (err) {
       setProblem((err as Error).message);
       setBusy(false);
@@ -76,7 +86,7 @@ export function MarkForm({ mark, collections, startIn, origins, coords, position
         </label>
         <label className="field"><span>Position</span>
           <input className="mono" value={text} onChange={(e) => typePosition(e.target.value)} aria-invalid={!typed} aria-describedby="position-hint" autoComplete="off" />
-          <small id="position-hint">Tap the map to move it, or type or paste a position.</small>
+          <small id="position-hint">Tap the map to move it, or type or paste a position. UTM works too.</small>
         </label>
         <fieldset className="field"><legend>Type</legend>
           <div className="types">
@@ -94,6 +104,28 @@ export function MarkForm({ mark, collections, startIn, origins, coords, position
         <label className="field"><span>Description</span>
           <textarea rows={5} value={m.description} onChange={(e) => patch({ description: e.target.value })} maxLength={10000} />
         </label>
+        <label className="field"><span>Depth in metres</span>
+          <input value={depth} onChange={(e) => setDepth(e.target.value)} inputMode="decimal" autoComplete="off" placeholder="As recorded, such as 24.5" />
+        </label>
+        <details className="more" open={!!(m.notes || links || extra.length) || undefined}><summary>Notes, web links and more</summary>
+          <div className="form">
+            <label className="field"><span>Notes</span><textarea rows={3} value={m.notes ?? ""} onChange={(e) => patch({ notes: e.target.value })} maxLength={10000} /></label>
+            <label className="field"><span>Web links</span><textarea rows={2} value={links} onChange={(e) => setLinks(e.target.value)} inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="One address on each line" /></label>
+            <fieldset className="field"><legend>Extra details</legend>
+              {extra.map((d, i) => {
+                const edit = (p: Partial<Detail>) => setExtra(extra.map((o, k) => (k === i ? { ...o, ...p } : o)));
+                return (
+                  <div className="extra-row" key={i}>
+                    <input aria-label={`Name of detail ${i + 1}`} placeholder="Bottom" value={d.name} onChange={(e) => edit({ name: e.target.value })} maxLength={100} />
+                    <input aria-label={`Value of detail ${i + 1}`} placeholder="Sand" value={d.value} onChange={(e) => edit({ value: e.target.value })} maxLength={2000} />
+                    <button type="button" className="icon-btn" aria-label={`Remove detail ${i + 1}`} onClick={() => setExtra(extra.filter((_, k) => k !== i))}><Icon name="close" /></button>
+                  </div>
+                );
+              })}
+              <div><button type="button" className="btn" onClick={() => setExtra([...extra, { name: "", value: "" }])}><Icon name="plus" />Add a detail</button></div>
+            </fieldset>
+          </div>
+        </details>
         <fieldset className="field"><legend>Collections</legend>
           <div className="checks">
             {collections.filter((c) => !c.isDefault).map((c) => (

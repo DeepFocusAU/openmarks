@@ -1,6 +1,6 @@
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
-import { MARK_TYPES, type Mark, type MarkInput, type MarkType } from "./types.ts";
+import { MARK_TYPES, type Detail, type Mark, type MarkInput, type MarkType } from "./types.ts";
 import { HttpError } from "./errors.ts";
 
 const NS = "https://openmarks.app/ns/1";
@@ -9,10 +9,11 @@ const esc = (s: string) =>
   s.replace(/[^\t\n\r\u0020-\uD7FF\uE000-\uFFFD\u{10000}-\u{10FFFF}]/gu, "")
     .replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&apos;" })[c]!);
 
-/** Origin and confirmed have no standard field, so they are also spelled out in the description. */
+/** Most of these have no standard field, so they are also spelled out in the description. */
 export function fullDescription(m: Mark): string {
-  const facts = [`Type: ${m.type}`, m.origin && `Origin: ${m.origin}`, `Confirmed: ${m.confirmed ? "yes" : "no"}`];
-  return [m.description, facts.filter(Boolean).join("\n")].filter(Boolean).join("\n\n");
+  const facts = [`Type: ${m.type}`, m.depth !== null && `Depth: ${m.depth} m`, m.origin && `Origin: ${m.origin}`, `Confirmed: ${m.confirmed ? "yes" : "no"}`,
+    ...m.extra.map((d) => `${d.name}: ${d.value}`), ...m.links];
+  return [m.description, m.notes, facts.filter(Boolean).join("\n")].filter(Boolean).join("\n\n");
 }
 
 // Garmin symbol names, which most chart plotters recognise.
@@ -26,16 +27,18 @@ const KML_COLOR: Record<MarkType, string> = {
 
 export function toGpx(title: string, marks: Mark[]): string {
   const wpts = marks.map((m) => `  <wpt lat="${m.lat.toFixed(7)}" lon="${m.lng.toFixed(7)}">
-    <time>${esc(m.createdAt)}</time>
+${m.depth === null ? "" : `    <ele>${-m.depth}</ele>\n`}    <time>${esc(m.createdAt)}</time>
     <name>${esc(m.name)}</name>
     <desc>${esc(fullDescription(m))}</desc>
-    <sym>${GPX_SYMBOL[m.type]}</sym>
+${m.links.map((l) => `    <link href="${esc(l)}"/>\n`).join("")}    <sym>${GPX_SYMBOL[m.type]}</sym>
     <type>${esc(m.type)}</type>
     <extensions>
       <om:mark>
         <om:description>${esc(m.description)}</om:description>
         <om:origin>${esc(m.origin)}</om:origin>
         <om:confirmed>${m.confirmed}</om:confirmed>
+        <om:notes>${esc(m.notes)}</om:notes>
+        <om:extra>${esc(JSON.stringify(m.extra))}</om:extra>
         <om:modified>${esc(m.updatedAt)}</om:modified>
       </om:mark>
     </extensions>
@@ -77,6 +80,10 @@ export function toKml(title: string, marks: Mark[], extras: ExportExtras, withPh
         ${data("om:description", m.description)}
         ${data("om:origin", m.origin)}
         ${data("om:confirmed", String(m.confirmed))}
+        ${data("om:depth", m.depth === null ? "" : String(m.depth))}
+        ${data("om:notes", m.notes)}
+        ${data("om:links", JSON.stringify(m.links))}
+        ${data("om:extra", JSON.stringify(m.extra))}
         ${data("om:modified", m.updatedAt)}
         ${data("om:collections", JSON.stringify(extras.collections(m)))}
       </ExtendedData>
@@ -162,6 +169,20 @@ function names(json: string | undefined): string[] {
     return [];
   }
 }
+/** Depth as OpenMarks writes it: metres, or blank for none. */
+const metres = (s: string | undefined) => (s && s.trim() && Math.abs(Number(s)) <= 9000 ? Number(s) : null);
+const webLinks = (all: unknown): string[] => (Array.isArray(all) ? all.filter((l): l is string => typeof l === "string" && l.length <= 2000 && /^https?:\/\/[^\s/]+\S*$/i.test(l) && URL.canParse(l)).slice(0, 50) : []);
+function details(json: string | undefined): Detail[] {
+  try {
+    const v: unknown = JSON.parse(json || "[]");
+    return Array.isArray(v) ? v.flatMap((d: Partial<Detail> | null) => (typeof d?.name === "string" && d.name.trim() && typeof d.value === "string" ? [{ name: d.name.trim().slice(0, 100), value: d.value.trim().slice(0, 2000) }] : [])).slice(0, 100) : [];
+  } catch {
+    return [];
+  }
+}
+const list = (json: string | undefined): unknown => {
+  try { return JSON.parse(json || "[]"); } catch { return []; }
+};
 const isoDate = (s: string) => (s && !Number.isNaN(Date.parse(s)) ? new Date(s).toISOString() : undefined);
 const ENTITY: Record<string, string> = { amp: "&", lt: "<", gt: ">", quot: '"', apos: "'", nbsp: " " };
 const htmlToText = (s: string) =>
@@ -206,6 +227,9 @@ export function parseImport(bytes: Uint8Array): { marks: ImportedMark[]; ignored
         description: ext ? childText(ext, "description") : htmlToText(desc),
         origin: ext ? childText(ext, "origin") : childText(w, "src"),
         confirmed: ext ? childText(ext, "confirmed") === "true" : null, collections: [], photos: [],
+        // Only depths below the surface: other apps write the height of the land, or of the receiver.
+        depth: Number(childText(w, "ele")) < 0 ? metres(String(-Number(childText(w, "ele")))) : ext && childText(w, "ele") ? metres(String(-Number(childText(w, "ele")) || 0)) : null,
+        notes: ext ? childText(ext, "notes").slice(0, 10000) : "", links: webLinks(kids(w, "link").map((l) => l.getAttribute("href"))), extra: ext ? details(childText(ext, "extra")) : [],
         createdAt: isoDate(childText(w, "time")), updatedAt: ext && isoDate(childText(ext, "modified")),
       });
     }
@@ -241,6 +265,7 @@ export function parseImport(bytes: Uint8Array): { marks: ImportedMark[]; ignored
         description: ours ? data.get("om:description") ?? "" : htmlToText(html),
         origin: data.get("om:origin") ?? "",
         confirmed: ours ? data.get("om:confirmed") === "true" : null,
+        depth: metres(data.get("om:depth")), notes: (data.get("om:notes") ?? "").slice(0, 10000), links: webLinks(list(data.get("om:links"))), extra: details(data.get("om:extra")),
         createdAt: isoDate(kids(p, "TimeStamp").map((t) => childText(t, "when"))[0] ?? ""),
         updatedAt: isoDate(data.get("om:modified") ?? ""),
       });

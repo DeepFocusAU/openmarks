@@ -185,7 +185,19 @@ export const phoneApi: Api = {
   saveMark: (m, id) => changed(library.saveMark(m, id)),
   deleteMark: (id) => changed(library.deleteMark(id)),
   bulk: (c) => changed(library.bulk(c)),
-  saveCollection: async (name, description, id) => ({ id: await changed(library.saveCollection(name, description, id)) }),
+  async copyMarks(ids, collection) {
+    return { ids: await changed(library.copy(ids, collection, async (kind, from, to) => {
+      const read = async (path: string) => {
+        const r = await fetch(path).catch(() => null);
+        if (!r?.ok) throw new ApiError(0, "Some photos or documents aren't on this phone yet. Connect to your OpenMarks website and try again.");
+        return r.blob();
+      };
+      if (kind === "documents") return handOver(await read(`/api/documents/${from}`), `documents/${to}`);
+      await handOver(await read(`/api/photos/${from}?size=thumb`), `photos/${to}.thumb`);
+      return handOver(await read(`/api/photos/${from}`), `photos/${to}.jpg`);
+    })) };
+  },
+  saveCollection: async (c, id) => ({ id: await changed(library.saveCollection(c, id)) }),
   deleteCollection: (id) => changed(library.deleteCollection(id)),
   async addPhoto(mark, file) {
     const { image, thumb } = await shrink(file);

@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import type { Collection, Mark, Sharing } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { collectionSharedWith } from "./Share.tsx";
+import { isLight, symbolUrl } from "./symbols.ts";
 import { Dialog, Icon, Problem } from "./ui.tsx";
 
 interface Props {
@@ -20,7 +21,7 @@ export function Collections({ collections, marks, onShow, onExport, onShare, sha
     const who = c.owner ? null : collectionSharedWith(c.id, sharing);
     return (
       <li key={c.id} className="collection">
-        <button type="button" className="item" onClick={() => onShow(c)}><span className="name">{c.name}<small>{inside.length} {inside.length === 1 ? "mark" : "marks"}{c.owner && `, from ${c.owner}`}{c.description && `, ${c.description}`}</small>{who && <small>Shared with {who === "Everyone" ? "everyone" : who}</small>}</span></button>
+        <button type="button" className="item" onClick={() => onShow(c)}>{c.color && <i className="swatch" style={{ background: c.color }} />}<span className="name">{c.name}<small>{inside.length} {inside.length === 1 ? "mark" : "marks"}{c.owner && `, from ${c.owner}`}{c.description && `, ${c.description}`}</small>{who && <small>Shared with {who === "Everyone" ? "everyone" : who}</small>}</span></button>
         <button type="button" className="icon-btn" aria-label={c.owner || c.isDefault ? `Link to ${c.name}` : `Share ${c.name}`} onClick={() => onShare(c)}><Icon name="share" /></button>
         {inside.length > 0 && <button type="button" className="icon-btn" aria-label={`Export ${c.name}`} onClick={() => onExport(c, inside)}><Icon name="download" /></button>}
         {!c.isDefault && !c.owner && <button type="button" className="icon-btn" aria-label={`Edit ${c.name}`} onClick={() => setEditing(c)}><Icon name="edit" /></button>}
@@ -44,6 +45,8 @@ export function Collections({ collections, marks, onShow, onExport, onShare, sha
 function Editor({ collection, onClose, onChanged }: { collection: Collection | null; onClose: () => void; onChanged: () => Promise<void> }) {
   const [name, setName] = useState(collection?.name ?? "");
   const [description, setDescription] = useState(collection?.description ?? "");
+  const [color, setColor] = useState(collection?.color ?? null);
+  const [labelColor, setLabelColor] = useState(collection?.labelColor ?? null);
   const [problem, setProblem] = useState<string | null>(null);
   const run = async (fn: () => Promise<unknown>) => {
     try {
@@ -56,9 +59,17 @@ function Editor({ collection, onClose, onChanged }: { collection: Collection | n
   };
   return (
     <Dialog title={collection ? "Edit collection" : "New collection"} onClose={onClose}>
-      <form className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); void run(() => api.saveCollection(name, description, collection?.id)); }}>
+      <form className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); void run(() => api.saveCollection({ name, description, color, labelColor }, collection?.id)); }}>
         <label className="field"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} autoFocus /></label>
         <label className="field"><span>Description</span><textarea rows={2} value={description} onChange={(e) => setDescription(e.target.value)} maxLength={2000} /></label>
+        <fieldset className="field"><legend>Colours on the chart</legend>
+          <div className="colours">
+            <ColourPick label="Symbols" value={color} fallback="#0a66c2" onChange={setColor} />
+            <ColourPick label="Names" value={labelColor} fallback="#0b2233" onChange={setLabelColor} />
+            <p className="sample"><img src={symbolUrl("wreck", true, 28, color)} alt="" width={28} height={28} /><span style={labelColor ? { color: labelColor, textShadow: `0 0 3px ${isLight(labelColor) ? "#0b2233" : "#fff"}` } : { color: "#0b2233" }}>Example mark</span></p>
+          </div>
+          <small>The usual colours show the type of each mark. The shape of the symbol always does.</small>
+        </fieldset>
         <Problem text={problem} />
         <div className="row">
           <button className="btn primary">{collection ? "Save collection" : "Create collection"}</button>
@@ -67,5 +78,14 @@ function Editor({ collection, onClose, onChanged }: { collection: Collection | n
         {collection && <small>Deleting a collection keeps its marks. Any that belong nowhere else move to Unsorted.</small>}
       </form>
     </Dialog>
+  );
+}
+
+function ColourPick({ label, value, fallback, onChange }: { label: string; value: string | null; fallback: string; onChange: (v: string | null) => void }) {
+  return (
+    <div className="row">
+      <label><input type="color" value={value ?? fallback} onChange={(e) => onChange(e.target.value)} />{label}<small>{value ? "" : "Usual colour"}</small></label>
+      {value && <button type="button" className="link" onClick={() => onChange(null)}>Use the usual colour</button>}
+    </div>
   );
 }

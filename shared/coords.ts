@@ -1,3 +1,5 @@
+import { parseUtm } from "./utm.ts";
+
 /** DDM is degrees and decimal minutes, as most GPS units show. DD is signed decimal degrees, as apps and spreadsheets use. */
 export type CoordFormat = "ddm" | "dd";
 
@@ -52,6 +54,8 @@ export function parsePosition(input: string): { lat: number; lng: number } | nul
     // After minutes, "14s S" is seconds then south, but "14S, 151" is just south.
     .replace(/('\s*\d+(?:\.\d+)?)\s*s(?=\s*(?:[NS]|[EW]\s*$))/gi, "$1\" ")
     .replace(/\s+/g, " ").trim();
+  const utm = parseUtm(input);
+  if (utm) return utm;
   const tries: [string, string][] = [];
   const add = (a?: string, b?: string) => {
     if (a && b) tries.push([a, b]);
