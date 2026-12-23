@@ -763,7 +763,16 @@ final class App
     private function depthTile(): null
     {
         // Tile addresses carry the layer version, so they can be kept for good.
-        $this->send(...$this->layers()->depthTile(...$this->tileAt(0, $this->layers()->maxzoom())));
+        $at = $this->tileAt(0, $this->layers()->maxzoom());
+        [$type, $tile] = $this->layers()->depthTile(...$at);
+        $this->send($type, $tile);
+        if ($type === 'image/png') {
+            // The person has their tile by now. This makes it half the size for whoever is next.
+            if (function_exists('fastcgi_finish_request')) fastcgi_finish_request();
+            elseif (function_exists('litespeed_finish_request')) litespeed_finish_request();
+            else flush();
+            $this->layers()->shrink(...$at);
+        }
         return null;
     }
     private function tileOrNothing(?string $tile, string $cache): null

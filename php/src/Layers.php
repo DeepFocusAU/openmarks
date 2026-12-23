@@ -364,23 +364,34 @@ final class Layers
         foreach (new \RecursiveIteratorIterator(new \RecursiveDirectoryIterator($root, \FilesystemIterator::SKIP_DOTS), \RecursiveIteratorIterator::LEAVES_ONLY, \RecursiveIteratorIterator::CATCH_GET_CHILD) as $f) {
             if ($over()) return $count;
             $file = $f->getPathname();
-            if (!preg_match('~/\d+$~D', $file) || @file_get_contents($file, false, null, 0, 4) !== "\x89PNG") continue;
             $since = microtime(true);
-            $im = @imagecreatefromstring((string) @file_get_contents($file));
-            if (!$im) continue;
-            if (!imageistruecolor($im)) imagepalettetotruecolor($im);
-            ob_start();
-            $made = imagewebp($im, null, IMG_WEBP_LOSSLESS);
-            $small = ob_get_clean();
-            if (!$made || !str_starts_with($small, 'RIFF')) continue;
-            $when = filemtime($file);
-            saveFile($file, $small);
-            // Kept at its own age, so that the oldest are still the first to go.
-            if ($when) @touch($file, $when);
+            if (!preg_match('~/\d+$~D', $file) || !$this->repack($file)) continue;
             $count['packed']++;
             $rest($since);
         }
         return ['done' => true] + $count;
+    }
+    /** Repacks a tile that has just been sent as PNG, for the next time it's asked for. Skipped while another one is being repacked. */
+    public function shrink(int $z, int $x, int $y): void
+    {
+        $lock = @fopen("$this->cache/shrinking", 'c');
+        if ($lock && flock($lock, LOCK_EX | LOCK_NB)) $this->repack("$this->cache/depth/$this->version/$z/$x/$y");
+    }
+    /** Replaces a kept PNG tile with lossless WebP. False when it isn't a PNG, or can't be repacked. */
+    private function repack(string $file): bool
+    {
+        if (@file_get_contents($file, false, null, 0, 4) !== "\x89PNG") return false;
+        $im = picture((string) @file_get_contents($file));
+        if (!$im) return false;
+        ob_start();
+        $made = imagewebp($im, null, IMG_WEBP_LOSSLESS);
+        $small = ob_get_clean();
+        if (!$made || !str_starts_with($small, 'RIFF')) return false;
+        $when = filemtime($file);
+        saveFile($file, $small);
+        // Kept at its own age, so that the oldest are still the first to go.
+        if ($when) @touch($file, $when);
+        return true;
     }
     private function draw(int $z, int $x, int $y): string
     {
