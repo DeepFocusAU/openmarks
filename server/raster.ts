@@ -1,3 +1,4 @@
+import { DEPTH_UNITS, type DepthUnit } from "../shared/types.ts";
 import { fromFile, type GeoTIFF, type GeoTIFFImage } from "geotiff";
 import proj4 from "proj4";
 import { Blocks, needsRetiling, retile } from "./retile.ts";
@@ -36,6 +37,8 @@ export interface RasterOptions {
   epsg?: number;
   /** For files that store depth as a positive number. */
   positiveDepths?: boolean;
+  /** Metres, unless this says otherwise. */
+  unit?: DepthUnit;
   /** A copy made by `rearrange`, to read from instead of the file itself. */
   blocks?: string;
 }
@@ -51,7 +54,8 @@ export class Raster {
   private inverse: [number, number, number, number, number, number];
   private noData: number | null;
   private palette: number[] | null;
-  private sign: number;
+  /** Turns what the file holds into metres, upwards. */
+  private scale: number;
   private blocks: Blocks | null;
 
   private constructor(tiff: GeoTIFF, image: GeoTIFFImage, info: RasterInfo, m: number[], opts: RasterOptions, palette: number[] | null) {
@@ -61,7 +65,7 @@ export class Raster {
     this.noData = image.getGDALNoData();
     this.palette = palette;
     this.blocks = opts.blocks ? new Blocks(opts.blocks) : null;
-    this.sign = opts.positiveDepths ? -1 : 1;
+    this.scale = (opts.positiveDepths ? -1 : 1) * DEPTH_UNITS[opts.unit ?? "m"];
     const [a, b, c, d, e, f] = m as [number, number, number, number, number, number];
     const det = a * e - b * d;
     this.inverse = [e / det, -b / det, (b * f - c * e) / det, -d / det, a / det, (c * d - a * f) / det];
@@ -182,13 +186,13 @@ export class Raster {
     }
 
     const src = new Float32Array(w * h);
-    const band = bands[0]!, noData = this.noData, sign = this.sign;
+    const band = bands[0]!, noData = this.noData, { scale } = this;
     let known = false;
     for (let i = 0; i < src.length; i++) {
       const v = band[i]!;
-      if (v === noData || !believable(v)) src[i] = NaN;
+      if (v === noData || !believable(v * scale * Math.sign(scale))) src[i] = NaN;
       else {
-        src[i] = v * sign;
+        src[i] = v * scale;
         known = true;
       }
     }

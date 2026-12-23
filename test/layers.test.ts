@@ -74,6 +74,10 @@ describe("loading GeoTIFFs", () => {
     await load(await depthTiff({}, 1), { positiveDepths: true });
     expect((await layers.sample([middle(10, 10)]))[0]!.elevation).toBeCloseTo(-20, 1);
   });
+  test("turns centimetres into metres", async () => {
+    await load(await depthTiff({}, -100), { unit: "cm" });
+    expect((await layers.sample([middle(10, 10)]))[0]!.elevation).toBeCloseTo(-20, 1);
+  });
   test("reads metric grids, asking for the system when the file doesn't name one", async () => {
     const nameless = { GeographicTypeGeoKey: undefined, GTModelTypeGeoKey: 1, ModelPixelScale: [50, 50, 0], ModelTiepoint: [0, 0, 0, 345000, 6250000, 0] };
     await load(await depthTiff(nameless));

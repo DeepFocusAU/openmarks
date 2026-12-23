@@ -73,7 +73,7 @@ export async function convert(input: string, output: string, opts: ConvertOption
   rmSync(partial, { force: true });
   const db = new Database(partial);
   const threads = Math.max(1, Math.min(6, availableParallelism() - 1, blocks.length));
-  const pool = new Pool(threads, { path: input, opts: { epsg: opts.epsg, positiveDepths: opts.positiveDepths, blocks: head ? copy : undefined }, z, n });
+  const pool = new Pool(threads, { path: input, opts: { epsg: opts.epsg, positiveDepths: opts.positiveDepths, unit: opts.unit, blocks: head ? copy : undefined }, z, n });
   try {
     db.pragma("journal_mode = OFF");
     db.pragma("synchronous = OFF");

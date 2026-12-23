@@ -1,6 +1,8 @@
 import { DOMParser, type Element } from "@xmldom/xmldom";
 import { strFromU8, strToU8, unzipSync, zipSync, type Zippable } from "fflate";
-import { MARK_TYPES, type Detail, type Mark, type MarkInput, type MarkType } from "./types.ts";
+import { formatPosition } from "./coords.ts";
+import { utmText } from "./utm.ts";
+import { MARK_TYPES, type Collection, type Detail, type Mark, type MarkInput, type MarkType } from "./types.ts";
 import { HttpError } from "./errors.ts";
 
 const NS = "https://openmarks.app/ns/1";
@@ -52,49 +54,79 @@ ${wpts.join("\n")}
 }
 
 export interface ExportExtras {
-  /** Collection names for a mark, so that importing the file again can restore them. */
-  collections: (m: Mark) => string[];
+  /** The collections a mark is in, so that importing the file again can restore them. The first is the folder it goes in. */
+  collections: (m: Mark) => Pick<Collection, "name" | "color" | "labelColor">[];
   photo: (id: number) => { mime: string; image: Uint8Array };
 }
 const EXTENSION: Record<string, string> = { "image/jpeg": "jpg", "image/png": "png", "image/webp": "webp" };
 const photoPath = (id: number, mime: string) => `files/photo-${id}.${EXTENSION[mime] ?? "jpg"}`;
 
+/** A copy to pass on without photos or web addresses, including any inside its text. */
+export function withoutLinks(m: Mark): Mark {
+  const plain = (s: string) => s.replace(/\b(?:https?:\/\/|www\.)[^\s<>"']+/gi, "").replace(/[ \t]+$/gm, "").replace(/\n{3,}/g, "\n\n").trim();
+  return { ...m, description: plain(m.description), notes: plain(m.notes), origin: plain(m.origin), links: [], photoIds: [], extra: m.extra.map((d) => ({ name: d.name, value: plain(d.value) })) };
+}
+
+/** KML writes colours as alpha, blue, green, red. */
+const kmlColor = (hex: string) => `ff${hex.slice(5, 7)}${hex.slice(3, 5)}${hex.slice(1, 3)}`;
+
+/** The card Google Earth opens for a mark. Styles are inline, because it ignores style sheets. */
+function card(m: Mark, photos: string[]): string {
+  const utm = utmText(m.lat, m.lng), lines = (s: string) => esc(s).replace(/\n/g, "<br/>");
+  const row = (name: string, value: string) => `<tr><td style="color:#9fb6c6;padding:2px 12px 2px 0;vertical-align:top">${esc(name)}</td><td style="padding:2px 0">${value}</td></tr>`;
+  return `<div style="width:360px;background:#0e2a3f;color:#fff;font-family:Arial,sans-serif;font-size:14px;line-height:1.45;padding:14px">${
+    photos.map((src) => `<img src="${src}" width="360" style="margin-bottom:10px"/>`).join("")}${
+    m.description && `<p style="margin:0 0 10px">${lines(m.description)}</p>`}${
+    m.notes && `<p style="margin:0 0 10px;padding:8px 10px;background:#1d4562"><b>Notes</b><br/>${lines(m.notes)}</p>`}<table style="color:#fff;font-size:14px">${[
+    row("Position", esc(formatPosition(m.lat, m.lng, "ddm"))), utm ? row("UTM", utm) : "",
+    m.depth === null ? "" : row("Depth", `${m.depth} m`), row("Type", esc(m.type)), row("Confirmed", m.confirmed ? "Yes" : "No"),
+    m.origin && row("Origin", esc(m.origin)), ...m.extra.map((d) => row(d.name, lines(d.value))),
+    ...m.links.map((l) => row("Link", `<a style="color:#8fd0ff" href="${esc(l)}">${esc(l)}</a>`)),
+  ].join("")}</table></div>`;
+}
+
 export function toKml(title: string, marks: Mark[], extras: ExportExtras, withPhotos = false): string {
-  const styles = MARK_TYPES.map((t) => `    <Style id="${t.replace(" ", "-")}">
-      <IconStyle><color>${KML_COLOR[t]}</color><scale>1.1</scale><Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon><hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle>
-    </Style>`);
   const data = (name: string, value: string) => `<Data name="${name}"><value>${esc(value)}</value></Data>`;
-  // Google Earth reads the description as HTML.
-  const balloon = (m: Mark) =>
-    [
-      ...(withPhotos ? m.photoIds.map((id) => `<img src="${photoPath(id, extras.photo(id).mime)}" width="400"/>`) : []),
-      esc(fullDescription(m)).replace(/\n/g, "<br/>"),
-    ].join("<br/>");
-  const places = marks.map((m) => `    <Placemark>
-      <name>${esc(m.name)}</name>
-      <description>${esc(balloon(m))}</description>
-      <TimeStamp><when>${esc(m.createdAt)}</when></TimeStamp>
-      <styleUrl>#${m.type.replace(" ", "-")}</styleUrl>
-      <ExtendedData>
-        ${data("om:type", m.type)}
-        ${data("om:description", m.description)}
-        ${data("om:origin", m.origin)}
-        ${data("om:confirmed", String(m.confirmed))}
-        ${data("om:depth", m.depth === null ? "" : String(m.depth))}
-        ${data("om:notes", m.notes)}
-        ${data("om:links", JSON.stringify(m.links))}
-        ${data("om:extra", JSON.stringify(m.extra))}
-        ${data("om:modified", m.updatedAt)}
-        ${data("om:collections", JSON.stringify(extras.collections(m)))}
-      </ExtendedData>
-      <Point><coordinates>${m.lng.toFixed(7)},${m.lat.toFixed(7)}</coordinates></Point>
-    </Placemark>`);
+  const styles = new Map<string, string>(), folders = new Map<string, string[]>();
+  for (const m of marks) {
+    const inside = extras.collections(m), pin = inside.find((c) => c.color)?.color, label = inside.find((c) => c.labelColor)?.labelColor;
+    const color = pin ? kmlColor(pin) : KML_COLOR[m.type], style = `pin-${color}${label ? `-${kmlColor(label)}` : ""}`;
+    styles.set(style, `    <Style id="${style}">
+      <IconStyle><color>${color}</color><scale>1.1</scale><Icon><href>https://maps.google.com/mapfiles/kml/paddle/wht-blank.png</href></Icon><hotSpot x="0.5" y="0" xunits="fraction" yunits="fraction"/></IconStyle>${label ? `
+      <LabelStyle><color>${kmlColor(label)}</color></LabelStyle>` : ""}
+      <BalloonStyle><bgColor>ff3f2a0e</bgColor><textColor>ffffffff</textColor><text><![CDATA[<h2 style="color:#fff;font-family:Arial,sans-serif;margin:14px 14px 0">$[name]</h2>$[description]]]></text></BalloonStyle>
+    </Style>`);
+    const place = `      <Placemark>
+        <name>${esc(m.name)}</name>
+        <description>${esc(card(m, withPhotos ? m.photoIds.map((id) => photoPath(id, extras.photo(id).mime)) : []))}</description>
+        <TimeStamp><when>${esc(m.createdAt)}</when></TimeStamp>
+        <styleUrl>#${style}</styleUrl>
+        <ExtendedData>
+          ${data("om:type", m.type)}
+          ${data("om:description", m.description)}
+          ${data("om:origin", m.origin)}
+          ${data("om:confirmed", String(m.confirmed))}
+          ${data("om:depth", m.depth === null ? "" : String(m.depth))}
+          ${data("om:notes", m.notes)}
+          ${data("om:links", JSON.stringify(m.links))}
+          ${data("om:extra", JSON.stringify(m.extra))}
+          ${data("om:modified", m.updatedAt)}
+          ${data("om:collections", JSON.stringify(inside.map((c) => c.name)))}
+        </ExtendedData>
+        <Point><coordinates>${m.lng.toFixed(7)},${m.lat.toFixed(7)}</coordinates></Point>
+      </Placemark>`;
+    const folder = inside[0]?.name ?? "Unsorted";
+    folders.set(folder, [...(folders.get(folder) ?? []), place]);
+  }
   return `<?xml version="1.0" encoding="UTF-8"?>
 <kml xmlns="http://www.opengis.net/kml/2.2">
   <Document>
     <name>${esc(title)}</name>
-${styles.join("\n")}
+${[...styles.values()].join("\n")}
+${[...folders].map(([name, places]) => `    <Folder>
+      <name>${esc(name)}</name>
 ${places.join("\n")}
+    </Folder>`).join("\n")}
   </Document>
 </kml>
 `;

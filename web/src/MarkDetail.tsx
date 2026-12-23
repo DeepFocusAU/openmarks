@@ -1,6 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { formatPosition, type CoordFormat } from "../../shared/coords.ts";
-import { formatUtm, toUtm } from "../../shared/utm.ts";
+import { utmText } from "../../shared/utm.ts";
 import type { Collection, DepthSample, ChartLayer, Mark } from "../../shared/types.ts";
 import { api } from "./api.ts";
 import { depthText } from "./settings.ts";
@@ -37,7 +37,7 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
   const [dropping, setDropping] = useState<number | null>(null);
   const [copied, setCopied] = useState(false);
   const viewer = useRef<HTMLDialogElement>(null);
-  const position = formatPosition(mark.lat, mark.lng, coords), utm = toUtm(mark.lat, mark.lng);
+  const position = formatPosition(mark.lat, mark.lng, coords), utm = utmText(mark.lat, mark.lng);
 
   useEffect(() => {
     const abort = new AbortController();
@@ -97,7 +97,7 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
           </button>
           <FormatToggle coords={coords} onChange={onCoords} />
         </div>
-        {utm && <p className="mono hint">UTM {formatUtm(utm)}</p>}
+        {utm && <p className="mono hint">UTM {utm}</p>}
         {mark.depth !== null && <p className="depth-line"><strong>{mark.depth} m</strong><small>Recorded depth</small></p>}
         {sources.length > 0 && <p className="depth-line"><strong>{depth ? depthText(depth.elevation) : "…"}</strong>{source && <small>{source.name}</small>}</p>}
         {mark.photoIds.length > 0 && (

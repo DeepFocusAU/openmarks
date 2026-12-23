@@ -2,7 +2,7 @@ import * as maplibregl from "maplibre-gl";
 import workerUrl from "maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url";
 import mlcontour from "maplibre-contour";
 import type * as GeoJSON from "geojson";
-import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as MlMap, RasterDEMSourceSpecification, StyleSpecification } from "maplibre-gl";
+import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as MlMap, RasterDEMSourceSpecification, RasterSourceSpecification, StyleSpecification } from "maplibre-gl";
 import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { isLight, symbolUrl } from "./symbols.ts";
@@ -18,6 +18,9 @@ const EMPTY = { type: "FeatureCollection" as const, features: [] };
 export const PALETTES = {
   chart: ["#d9f1ec", "#aedde3", "#7fc3d8", "#4fa3c8", "#2f7fb0", "#215d92", "#18406f", "#102a4c"],
   relief: ["#c8321f", "#ee7d2f", "#f6c945", "#a6d25c", "#3fb68b", "#2a8fc4", "#3b52a8", "#4a2272"],
+  viridis: ["#fde725", "#a0da39", "#4ac16d", "#1fa187", "#277f8e", "#365c8d", "#46327e", "#440154"],
+  turbo: ["#a11201", "#e4460a", "#fb8022", "#d3e835", "#5dfc6f", "#1bd0d5", "#4686fb", "#30123b"],
+  jet: ["#800000", "#ff2000", "#ff9f00", "#dfff20", "#60ff9f", "#009fff", "#0020ff", "#000080"],
   contrast: ["#fffbe0", "#ffe27a", "#8fd694", "#2fa7a0", "#1b6f9c", "#203a7d", "#1a1446", "#07040f"],
 } as const;
 export type Palette = keyof typeof PALETTES;
@@ -41,22 +44,49 @@ function highlightColor([from, to]: [number, number]): ExpressionSpecification {
   return ["interpolate", ["linear"], ["elevation"], bottom - 0.02, CLEAR, bottom, HIGHLIGHT, top, HIGHLIGHT, top + 0.02, CLEAR] as unknown as ExpressionSpecification;
 }
 
-export type Density = "off" | "fewer" | "normal" | "more";
+export type Backdrop = "chart" | "satellite" | "ocean";
+/** Pictures that can go under the depths, lowest first. All are free to use with the credit given. */
+const BACKDROPS: Record<Exclude<Backdrop, "chart">, Omit<RasterSourceSpecification, "type">[]> = {
+  satellite: [
+    { tiles: ["https://tiles.maps.eox.at/wmts/1.0.0/s2cloudless_3857/default/g/{z}/{y}/{x}.jpg"], tileSize: 256, maxzoom: 14,
+      attribution: '<a href="https://cloudless.eox.at" target="_blank" rel="noopener">EOxCloudless</a> by EOX IT Services GmbH (Contains modified Copernicus Sentinel data 2016 &amp; 2017)' },
+    { tiles: ["https://maps.six.nsw.gov.au/arcgis/rest/services/public/NSW_Imagery/MapServer/tile/{z}/{y}/{x}"], tileSize: 256, minzoom: 10, maxzoom: 19, bounds: [140.9, -37.6, 153.8, -28.1],
+      attribution: '<a href="https://www.spatial.nsw.gov.au" target="_blank" rel="noopener">© NSW Spatial Services</a> (CC BY)' },
+  ],
+  ocean: [
+    { tiles: ["https://wms.gebco.net/mapserv?service=WMS&version=1.1.1&request=GetMap&layers=gebco_latest&styles=&srs=EPSG:3857&format=image/jpeg&width=256&height=256&bbox={bbox-epsg-3857}"], tileSize: 256, maxzoom: 9,
+      attribution: 'Imagery reproduced from the <a href="https://www.gebco.net" target="_blank" rel="noopener">GEBCO Grid</a>, GEBCO Compilation Group' },
+  ],
+};
+const isBackdrop = (id: string) => id.startsWith("backdrop-");
+
+export type Density = "off" | "fewer" | "normal" | "more" | "custom";
 /** Metres between lines, and between the heavier labelled lines, from each zoom level in. */
-const SPACING: Record<Exclude<Density, "off">, Record<number, [number, number]>> = {
+const SPACING: Record<Exclude<Density, "off" | "custom">, Record<number, [number, number]>> = {
   fewer: { 4: [2000, 4000], 7: [500, 1000], 9: [100, 500], 10: [50, 200], 11: [20, 100], 12: [10, 50], 14: [5, 20], 15: [2, 10] },
   normal: { 4: [1000, 5000], 6: [500, 1000], 8: [100, 500], 9: [50, 200], 10: [20, 100], 11: [10, 50], 12: [5, 25], 13: [5, 20], 14: [2, 10], 15: [1, 5] },
   more: { 4: [500, 1000], 6: [200, 1000], 8: [50, 200], 9: [20, 100], 10: [10, 50], 11: [5, 25], 12: [2, 10], 13: [1, 5], 15: [0.5, 5] },
 };
 
+/** The spacing a person asked for. Further out, it's multiplied until the lines no longer merge into a solid colour. */
+function ownSpacing(step: number): Record<number, [number, number]> {
+  return Object.fromEntries(Object.entries(SPACING.more).map(([zoom, [least]]) => {
+    const k = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].find((k) => k * step >= least / 5) ?? 10000;
+    return [zoom, [k * step, k * step * 5]];
+  }));
+}
+
 export interface LayerSettings {
   shading: boolean;
+  backdrop: Backdrop;
   relief: boolean;
   /** From 0 to 100. */
   reliefStrength: number;
   /** Compass bearing the light comes from. */
   light: number;
   contours: Density;
+  /** Metres between lines, when the density is "custom". */
+  contourStep: number;
   labels: boolean;
   highlight: boolean;
   highlightRange: [number, number];
@@ -188,7 +218,7 @@ export class Chart {
 
     const layers = map.getStyle().layers;
     const water = layers.findIndex((l) => l.id === "water");
-    const above = layers[water + 1]?.id, under = layers.find((l) => l.type === "symbol")?.id;
+    const above = layers.slice(water + 1).find((l) => !isBackdrop(l.id))?.id, under = layers.find((l) => l.type === "symbol")?.id;
     const hasDepth = status.layers.some((l) => l.kind === "depth");
     if (hasDepth) this.addDepth(status, above);
     // Images go over the depth colours, under the contour lines. The first listed is the finest, so it goes on top.
@@ -209,8 +239,9 @@ export class Chart {
       }, under);
   }
 
+  private step = 5;
   private contourTiles = () => [this.dem!.contourProtocolUrl({
-    thresholds: SPACING[this.density === "off" ? "normal" : this.density], contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 0,
+    thresholds: this.density === "custom" ? ownSpacing(this.step) : SPACING[this.density === "off" ? "normal" : this.density], contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 0,
   })];
 
   private addDepth(status: LayerStatus, above: string | undefined) {
@@ -234,6 +265,23 @@ export class Chart {
       layout: { "line-join": "round" },
       paint: { "line-color": "#0d2f4b", "line-opacity": ["match", ["get", "level"], 1, 0.62, 0.32], "line-width": ["match", ["get", "level"], 1, 1.2, 0.6] },
     });
+  }
+
+  private backdrop: Backdrop = "chart";
+  private setBackdrop(kind: Backdrop) {
+    const { map } = this;
+    if (kind === this.backdrop) return;
+    this.backdrop = kind;
+    const layers = map.getStyle().layers;
+    for (const { id } of layers.filter((l) => isBackdrop(l.id))) map.removeLayer(id), map.removeSource(id);
+    const above = layers.slice(layers.findIndex((l) => l.id === "water") + 1).find((l) => !isBackdrop(l.id))?.id;
+    if (kind !== "chart") BACKDROPS[kind].forEach((source, i) => {
+      const id = `backdrop-${kind}-${i}`;
+      map.addSource(id, { type: "raster", ...source });
+      map.addLayer({ id, type: "raster", source: id }, above);
+    });
+    // Woods, suburbs and buildings would cover the picture.
+    for (const l of layers) if (l.type === "fill" && /^(landcover|landuse|building|road_area|aeroway-area)/.test(l.id)) map.setLayoutProperty(l.id, "visibility", kind === "chart" ? "visible" : "none");
   }
 
   private tilted = false;
@@ -443,6 +491,7 @@ export class Chart {
   setLayers(s: LayerSettings) {
     const { map } = this;
     const show = (id: string, on: boolean) => map.setLayoutProperty(id, "visibility", on ? "visible" : "none");
+    this.setBackdrop(s.backdrop);
     if (map.getLayer("depth-shading")) {
       show("depth-shading", s.shading);
       show("depth-highlight", s.highlight);
@@ -452,9 +501,12 @@ export class Chart {
       map.setPaintProperty("depth-relief", "hillshade-exaggeration", ["interpolate", ["linear"], ["zoom"], 6, 0.55 * k, 12, k, 16, k]);
       map.setPaintProperty("depth-relief", "hillshade-illumination-direction", s.light);
       show("depth-contours", s.contours !== "off");
+      // Open sea is nearly black from above.
+      map.setPaintProperty("depth-contours", "line-color", s.backdrop === "satellite" && !s.shading ? "#d9f1ec" : "#0d2f4b");
       show("depth-labels", s.contours !== "off");
-      if (s.contours !== "off" && s.contours !== this.density) {
+      if (s.contours !== "off" && (s.contours !== this.density || (s.contours === "custom" && s.contourStep !== this.step))) {
         this.density = s.contours;
+        this.step = s.contourStep;
         (map.getSource("contours") as maplibregl.VectorTileSource).setTiles(this.contourTiles());
       }
     }
@@ -465,7 +517,8 @@ export class Chart {
     }
     // The whole map is dimmed at night, so names switch to light on dark to stay readable.
     for (const id of ["marks", "depth-labels"]) if (map.getLayer(id)) {
-      const ink = s.night ? "#fff" : id === "marks" ? "#0b2233" : "#0d2f4b", halo = s.night ? "rgba(0,0,0,.85)" : id === "marks" ? "rgba(255,255,255,.92)" : "rgba(255,255,255,.8)";
+      const pale = s.night || (s.backdrop === "satellite" && !s.shading && id === "depth-labels");
+      const ink = pale ? "#fff" : id === "marks" ? "#0b2233" : "#0d2f4b", halo = pale ? "rgba(0,0,0,.85)" : id === "marks" ? "rgba(255,255,255,.92)" : "rgba(255,255,255,.8)";
       map.setPaintProperty(id, "text-color", ["coalesce", ["get", "label"], ink]);
       map.setPaintProperty(id, "text-halo-color", ["coalesce", ["get", "halo"], halo]);
     }

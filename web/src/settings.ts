@@ -5,6 +5,8 @@ import type { LayerSettings, Palette } from "./chart.ts";
 
 export interface Settings extends LayerSettings {
   coords: CoordFormat;
+  /** Shows UTM as well in the position bar. */
+  utm: boolean;
   unit: DistanceUnit;
   palette: Palette;
   /** Depths the colours are spread over: all, those on screen (which brings out low reef), or a chosen range. */
@@ -12,8 +14,8 @@ export interface Settings extends LayerSettings {
   colourRange: [number, number];
 }
 const DEFAULTS: Settings = {
-  shading: true, palette: "chart", colours: "all", colourRange: [0, 40], relief: true, reliefStrength: 60, light: 315, contours: "normal", labels: true,
-  highlight: false, highlightRange: [0, 10], exaggeration: 4, images: {}, night: false, coords: "ddm", unit: "nm",
+  shading: true, palette: "chart", colours: "all", colourRange: [0, 40], backdrop: "chart", relief: true, reliefStrength: 60, light: 315, contours: "normal", contourStep: 5, labels: true,
+  highlight: false, highlightRange: [0, 10], exaggeration: 4, images: {}, night: false, coords: "ddm", utm: false, unit: "nm",
 };
 
 export function load<T extends object>(key: string, fallback: T): T {
