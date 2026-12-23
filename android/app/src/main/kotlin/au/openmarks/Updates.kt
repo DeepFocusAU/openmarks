@@ -62,7 +62,7 @@ class Updates(private val app: App) {
 
     /** Downloads and checks the new version, then gives it to Android, which may ask before it installs. */
     @Synchronized
-    fun install(saved: () -> Unit) {
+    fun install(page: String, saved: () -> Unit) {
         val next = latest()?.takeIf { it.code > BuildConfig.VERSION_CODE } ?: throw IllegalStateException("This is already the newest version.")
         if (!sound(next)) fetch(next)
         val inside = app.packageManager.getPackageArchiveInfo(apk.path, 0)
@@ -87,7 +87,7 @@ class Updates(private val app: App) {
             }
             // Android closes the app when it replaces it, so whatever is still being saved goes first.
             saved()
-            prefs.edit().putBoolean("installing", true).commit()
+            prefs.edit().putBoolean("installing", true).putString("page", page).putInt("from", BuildConfig.VERSION_CODE).commit()
             val answer = Intent(app, UpdateReceiver::class.java).setAction(UpdateReceiver.ANSWER)
             val flags = PendingIntent.FLAG_UPDATE_CURRENT or if (Build.VERSION.SDK_INT >= 31) PendingIntent.FLAG_MUTABLE else 0
             session.commit(PendingIntent.getBroadcast(app, 0, answer, flags).intentSender)
@@ -160,10 +160,18 @@ class Updates(private val app: App) {
         app.event("update", JSONObject().put("installing", false).put("problem", problem ?: JSONObject.NULL))
     }
 
+    /** The page's own settings from just before an update, once. WebView writes them down late, so the newest are lost when Android closes the app. */
+    fun page(): String? {
+        val text = prefs.getString("page", null) ?: return null
+        val updated = prefs.getInt("from", 0) < BuildConfig.VERSION_CODE
+        prefs.edit().remove("page").remove("from").commit()
+        return text.takeIf { updated }
+    }
+
     /** An app can't reopen itself after an update, so this offers to. */
     fun replaced() {
         val asked = prefs.getBoolean("installing", false)
-        prefs.edit().clear().commit()
+        prefs.edit().remove("installing").commit()
         apk.delete()
         if (!asked) return
         val notes = app.getSystemService(NotificationManager::class.java)

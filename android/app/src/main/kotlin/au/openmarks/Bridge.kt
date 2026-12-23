@@ -26,6 +26,10 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
     @JavascriptInterface
     fun textScale() = activity.resources.configuration.fontScale
 
+    /** See Updates.page. */
+    @JavascriptInterface
+    fun settingsBeforeUpdate() = app.updates.page()
+
     @JavascriptInterface
     fun call(id: Int, method: String, args: String) {
         val on = if (method.startsWith("library.") || method.startsWith("file.") || method == "signOut") files else pool
@@ -100,7 +104,7 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
         "open" -> open(a.getLong("id"), a.getString("name"), a.getString("mime"))
         "update.check" -> app.updates.check()
         // False if Android's switch for it is off.
-        "update.install" -> app.updates.allowed().also { if (it) app.updates.install { files.submit {}.get() } }
+        "update.install" -> app.updates.allowed().also { if (it) app.updates.install(a.getString("page")) { files.submit {}.get() } }
         "update.allow" -> activity.startActivity(app.updates.settings())
         "maps.list" -> app.downloads.list()
         "maps.size" -> app.downloads.size(a.getJSONArray("bounds"))

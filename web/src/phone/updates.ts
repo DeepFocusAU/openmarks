@@ -47,7 +47,7 @@ export const updates = {
     progress = 0;
     now("downloading");
     try {
-      if (!(await native<boolean>("update.install"))) now("asking");
+      if (!(await native<boolean>("update.install", { page: JSON.stringify(localStorage) }))) now("asking");
     } catch (e) {
       now("idle", (e as Error).message);
     }
