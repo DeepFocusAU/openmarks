@@ -16,7 +16,7 @@ import type { Loader } from "./loader.ts";
 import { parseImport, toGpx, toKml, toKmz, withoutLinks, type ExportExtras } from "../shared/exchange.ts";
 import { addPeopleRoutes, adminOnly, INVITE_DAYS, inviteStore } from "./people.ts";
 import { addShareRoutes, PUBLIC_ROUTES } from "./shares.ts";
-import { addSyncRoutes, deviceStore } from "./sync.ts";
+import { addSyncRoutes, deviceStore, sendIfChanged } from "./sync.ts";
 import { checkDocument, DOCUMENT_BYTES, documentHeaders } from "./documents.ts";
 import { preparePhoto } from "./photos.ts";
 import { projection } from "./raster.ts";
@@ -351,7 +351,8 @@ export function buildApp(opts: { store: Store; layers: Layers; loader: Loader; w
     return { ok: true };
   });
 
-  app.get("/api/marks", async (req) => store.listMarks(req.user.id));
+  // The longest answer the map waits for, so a browser that has it already isn't sent it again.
+  app.get("/api/marks", async (req, reply) => sendIfChanged(req, reply, store.listMarks(req.user.id)));
   app.post("/api/marks", async (req) => store.getMark(req.user.id, store.createMark(req.user.id, readMark(req.body))));
   app.put("/api/marks/:id", async (req) => {
     store.updateMark(req.user.id, param(req), readMark(req.body));
