@@ -59,7 +59,7 @@ Caddy gets the HTTPS certificate. Everything you create is in `data/`. A copy of
 
 ### Offer the Android app
 
-To let people download the Android app from their account window, make a folder called `android` beside the website's `index.html`. Put your signed `.apk` in it, with a `latest.json` such as `{"version": "1.0", "file": "OpenMarks-1.0.apk", "size": 3440355}`. Anyone who knows the address can download the file, but the app shows nothing without a login. Without the folder, nothing is offered.
+To let people download the Android app from their account window, make a folder called `android` beside the website's `index.html`. Put your signed `.apk` in it, with a `latest.json` such as `{"version": "1.5", "file": "OpenMarks-1.5.apk", "size": 3440355, "code": 6, "sha256": "..."}`. `code` is the app's `versionCode`, and `sha256` is the file's checksum. Phones read this file to offer updates, so for a new version put the `.apk` there first and change `latest.json` last. Anyone who knows the address can download the file, but the app shows nothing without a login. Without the folder, nothing is offered.
 
 ## Who can use it
 

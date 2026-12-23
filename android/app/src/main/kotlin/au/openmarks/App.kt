@@ -12,6 +12,7 @@ class App : Application() {
     lateinit var charts: Charts private set
     lateinit var downloads: Downloads private set
     lateinit var files: Files private set
+    lateinit var updates: Updates private set
     /** The page on screen, if there is one. */
     @Volatile var bridge: Bridge? = null
 
@@ -22,6 +23,7 @@ class App : Application() {
         charts = Charts(store, site)
         downloads = Downloads(this)
         files = Files(File(filesDir, "files").apply { mkdirs() }, site)
+        updates = Updates(this)
         Executors.newSingleThreadExecutor().apply { execute { runCatching { store.trim() } }; shutdown() }
     }
     fun event(name: String, value: Any) { bridge?.event(name, value) }
