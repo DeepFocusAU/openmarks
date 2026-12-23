@@ -335,8 +335,8 @@ final class Layers
      * Draws the tiles that people wait for most, which are those where a fine survey meets a coarser one, down to `$deepest`.
      * Every drawn tile is also kept as lossless WebP, half the size of the PNG it's first sent as. Stops after about `$seconds`,
      * and carries on from there the next time. HostGator restricts an account, with all its sites, that uses more than 25% of the
-     * processor for 90 seconds, and ends any program after 120 seconds of processor time. So this rests for nine times as long as
-     * it works, and stops by itself before that.
+     * processor for 90 seconds, so this rests for nine times as long as it works. It also ended every run after about five
+     * minutes, however little the run used, so keep runs shorter than that and don't start them in a loop.
      * @return array{drawn: int, packed: int, done: bool}
      */
     public function prepare(int $deepest, int $seconds): array

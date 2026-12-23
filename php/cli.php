@@ -39,7 +39,7 @@ switch ($argv[1] ?? '') {
         set_time_limit(0);
         $lock = fopen("$data/tiles.lock", 'c');
         if (!flock($lock, LOCK_EX | LOCK_NB)) exit("Already running.\n");
-        $minutes = max(1, (int) ($argv[2] ?? 10));
+        $minutes = max(1, (int) ($argv[2] ?? 4));
         $layers = new Layers("$data/depth", "$data/cache");
         $r = $layers->prepare(max(0, min(24, (int) ($argv[3] ?? 13))), $minutes * 60);
         echo "Drew {$r['drawn']} tiles and made {$r['packed']} smaller. ", $r['done'] ? 'All done.' : 'More to do: run it again.', "\n";
