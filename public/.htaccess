@@ -16,6 +16,7 @@ RewriteRule ^(index|download)\.php$ - [R=404,L]
 RewriteRule ^\.(?!well-known/) - [R=404,L]
 
 AddType application/vnd.android.package-archive .apk
+AddType application/manifest+json .webmanifest
 # Phones and the download page look here for the newest version.
 <FilesMatch "^latest\.json$">
   Header set Cache-Control no-cache
@@ -24,7 +25,7 @@ AddType application/vnd.android.package-archive .apk
 # A compressed copy sits beside each script and style sheet.
 RewriteCond %{HTTP:Accept-Encoding} \bbr\b
 RewriteCond %{DOCUMENT_ROOT}/$1.br -f
-RewriteRule ^(assets/.+\.(?:m?js|css))$ /$1.br [END]
+RewriteRule ^((?:app/)?assets/.+\.(?:m?js|css))$ /$1.br [END]
 <FilesMatch "\.m?js\.br$">
   ForceType text/javascript
   Header set Content-Encoding br
@@ -54,6 +55,6 @@ Header always set Strict-Transport-Security "max-age=31536000"
   Header set Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org https://tiles.maps.eox.at https://maps.six.nsw.gov.au https://wms.gebco.net; connect-src 'self' blob: https://tiles.openfreemap.org https://tiles.maps.eox.at https://maps.six.nsw.gov.au https://wms.gebco.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
   Header set Cache-Control no-cache
 </FilesMatch>
-<If "%{REQUEST_URI} =~ m#^/assets/#">
+<If "%{REQUEST_URI} =~ m#^/(?:app/)?assets/#">
   Header set Cache-Control "public, max-age=31536000, immutable"
 </If>
