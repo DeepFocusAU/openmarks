@@ -6,7 +6,9 @@ namespace OpenMarks;
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/start.php';
 $data = getenv('DATA_DIR') ?: __DIR__ . '/data';
-const KEEP_BACKUPS = 7;
+/** The last backup of each day is kept for this many days, so several made in one day don't push out the older ones. */
+const KEEP_DAYS = 7;
+const KEEP_RECENT = 3;
 
 switch ($argv[1] ?? '') {
     case 'backup':
@@ -16,7 +18,10 @@ switch ($argv[1] ?? '') {
         $file = "$dir/openmarks-" . gmdate('Y-m-d\THis') . '.db';
         run(connect("$data/openmarks.db"), 'VACUUM INTO ?', [$file]);
         chmod($file, 0600);
-        foreach (array_slice(array_reverse(glob("$dir/openmarks-*.db")), KEEP_BACKUPS) as $old) unlink($old);
+        $all = array_reverse(glob("$dir/openmarks-*.db"));
+        $days = [];
+        foreach ($all as $f) $days[substr(basename($f), 0, 20)] ??= $f;
+        foreach (array_diff($all, array_slice($all, 0, KEEP_RECENT), array_slice($days, 0, KEEP_DAYS)) as $old) unlink($old);
         echo "Saved $file\n";
         break;
     case 'adopt':
