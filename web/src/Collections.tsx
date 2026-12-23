@@ -71,7 +71,7 @@ function Editor({ collection, onClose, onChanged }: { collection: Collection | n
           <small>The usual colours show the type of each mark. The shape of the symbol always does.</small>
         </fieldset>
         <Problem text={problem} />
-        <div className="row">
+        <div className="row collection-end">
           <button className="btn primary">{collection ? "Save collection" : "Create collection"}</button>
           {collection && <button type="button" className="btn danger-text" onClick={() => run(() => api.deleteCollection(collection.id))}>Delete collection</button>}
         </div>
@@ -85,7 +85,7 @@ function ColourPick({ label, value, fallback, onChange }: { label: string; value
   return (
     <div className="row">
       <label><input type="color" value={value ?? fallback} onChange={(e) => onChange(e.target.value)} />{label}<small>{value ? "" : "Usual colour"}</small></label>
-      {value && <button type="button" className="link" onClick={() => onChange(null)}>Use the usual colour</button>}
+      {value && <button type="button" className="link" onClick={() => onChange(null)} aria-label={`Use the usual colour for ${label.toLowerCase()}`}>Reset</button>}
     </div>
   );
 }

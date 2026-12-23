@@ -16,8 +16,8 @@
 .select-bar header { display: flex; align-items: center; gap: 10px; }
 .select-bar header p { flex: 1; min-width: 0; margin: 0; }
 .select-bar header small { display: block; }
-.select-bar .row { flex-wrap: wrap; gap: 6px; }
-.select-bar .btn { padding: 0 11px; }
+.select-bar .row { gap: 6px; }
+.select-bar .btn { flex: 1; padding: 0 8px; }
 .select-bar .btn[aria-pressed=true] { background: var(--deep); border-color: var(--deep); color: #fff; }
 .draw-box { position: absolute; z-index: 1; border: 2px dashed var(--accent); background: rgb(176 18 123 / .12); pointer-events: none; }
 
@@ -38,3 +38,22 @@
 .colours input[type=color] { width: 56px; min-height: 40px; padding: 3px; flex: none; }
 .colours .sample { display: flex; align-items: center; gap: 8px; padding: 10px 12px; border-radius: 8px; background: #a9cfe0; font-weight: 500; }
 .files { margin: 0; padding: 0; list-style: none; }
+/* While something is drawn, a small map is kept as clear as it can be. */
+.draw-bar .btn { min-height: 38px; }
+@container chart (max-width: 480px) { .select-bar .btn .icon { display: none; } .overlay:has(.draw-bar) .tools { display: none; } }
+@container chart (max-height: 420px) {
+  .overlay:has(.select-bar) :is(.status, .tools, .panel-toggle) { display: none; }
+  .select-bar { padding: 4px 10px 8px; gap: 2px; }
+  .draw-bar { padding: 6px 10px; }
+  .select-bar header small:not(.news) { display: none; }
+  .draw-bar { grid-template-columns: minmax(0, 1fr) auto; align-items: center; }
+}
+@media (max-height: 480px) {
+  .view-foot.bulk { gap: 6px; padding-top: 6px; }
+  .bulk .count { min-height: 0; }
+  .bulk .selects { display: flex; overflow-x: auto; }
+  .bulk .selects select { flex: 0 0 7.500rem; }
+}
+/* The box around the buttons can be wider than they are once they take a second column, so only they are painted. */
+.tools { background: none; box-shadow: none; filter: drop-shadow(0 2px 6px rgb(11 34 51 / .28)); }
+.collection-end { flex-wrap: wrap; }

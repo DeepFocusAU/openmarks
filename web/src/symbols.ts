@@ -25,7 +25,7 @@ export const isLight = (hex: string) => {
 export function symbolSvg(type: MarkType, confirmed: boolean, size = 32, own?: string | null): string {
   const { draw } = GLYPHS[type], color = own ?? GLYPHS[type].color, light = isLight(color);
   // A pale colour needs a dark symbol, and a dark edge to show against the white.
-  const edge = light ? "#26323d" : color, ink = confirmed ? (light ? "#26323d" : "#fff") : edge, base = confirmed ? color : "#fff";
+  const edge = light ? "#26323d" : color, ink = confirmed ? (light ? "#26323d" : "#fff") : edge, base = confirmed || light ? color : "#fff";
   return `<svg xmlns="http://www.w3.org/2000/svg" width="${size}" height="${size}" viewBox="0 0 32 32" fill="none">
     <circle cx="16" cy="16" r="15" fill="#fff"/>
     <circle cx="16" cy="16" r="12.600" fill="${base}" stroke="${confirmed || !light ? color : edge}" stroke-width="2" ${confirmed ? "" : 'stroke-dasharray="3.400 2.200"'}/>
