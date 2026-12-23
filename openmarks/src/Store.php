@@ -114,7 +114,8 @@ SQL;
     public function __construct(string $path)
     {
         $this->db = connect($path);
-        if (!one($this->db, "SELECT 1 FROM sqlite_master WHERE name = 'facts'") || !one($this->db, "SELECT 1 FROM facts WHERE name = 'library'") || !$this->hasColumn('admin') || !$this->hasTable('documents') || !$this->hasTable('public_links') || !$this->hasColumn('token', 'invites')) $this->prepare();
+        if (!one($this->db, "SELECT 1 FROM sqlite_master WHERE name = 'facts'") || !one($this->db, "SELECT 1 FROM facts WHERE name = 'library'") || !$this->hasColumn('admin') || !$this->hasTable('documents') || !$this->hasTable('public_links') || !$this->hasColumn('token', 'invites')
+            || !$this->hasColumn('depth', 'marks') || !$this->hasColumn('color', 'collections')) $this->prepare();
     }
     private function hasColumn(string $name, string $table = 'users'): bool
     {
@@ -134,6 +135,9 @@ SQL;
             $this->db->exec('CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users(google_id) WHERE google_id IS NOT NULL');
             // Invites made before their links could be shown again have no token here.
             if (!$this->hasColumn('token', 'invites')) $this->db->exec('ALTER TABLE invites ADD COLUMN token TEXT');
+            if (!$this->hasColumn('depth', 'marks')) $this->db->exec("ALTER TABLE marks ADD COLUMN depth REAL; ALTER TABLE marks ADD COLUMN notes TEXT NOT NULL DEFAULT '';
+                ALTER TABLE marks ADD COLUMN links TEXT NOT NULL DEFAULT '[]'; ALTER TABLE marks ADD COLUMN extra TEXT NOT NULL DEFAULT '[]'");
+            if (!$this->hasColumn('color', 'collections')) $this->db->exec('ALTER TABLE collections ADD COLUMN color TEXT; ALTER TABLE collections ADD COLUMN label_color TEXT');
             // The first login made is the owner's.
             $this->db->exec('UPDATE users SET admin = 1 WHERE id = (SELECT min(id) FROM users) AND NOT EXISTS (SELECT 1 FROM users WHERE admin = 1)');
             $id = bin2hex(random_bytes(16));
@@ -219,8 +223,8 @@ SQL;
 
     public function listCollections(int $user): array
     {
-        return array_map(fn($c) => ['id' => $c['id'], 'name' => $c['name'], 'description' => $c['description'], 'isDefault' => (bool) $c['is_default']],
-            all($this->db, 'SELECT id, name, description, is_default FROM collections WHERE user_id = ? ORDER BY is_default, name', [$user]));
+        return array_map(fn($c) => ['id' => $c['id'], 'name' => $c['name'], 'description' => $c['description'], 'color' => $c['color'], 'labelColor' => $c['label_color'], 'isDefault' => (bool) $c['is_default']],
+            all($this->db, 'SELECT id, name, description, color, label_color, is_default FROM collections WHERE user_id = ? ORDER BY is_default, name', [$user]));
     }
     private function uniqueName(callable $fn): mixed
     {
@@ -231,18 +235,26 @@ SQL;
             throw $e;
         }
     }
-    public function createCollection(int $user, string $name, string $description): int
+    public function createCollection(int $user, array $c): int
     {
-        return $this->uniqueName(fn() => transaction($this->db, function () use ($user, $name, $description) {
+        return $this->uniqueName(fn() => transaction($this->db, function () use ($user, $c) {
             $id = $this->nextId('collections');
-            run($this->db, 'INSERT INTO collections (id, user_id, name, description) VALUES (?, ?, ?, ?)', [$id, $user, $name, $description]);
+            run($this->db, 'INSERT INTO collections (id, user_id, name, description, color, label_color) VALUES (?, ?, ?, ?, ?, ?)', [$id, $user, $c['name'], $c['description'], $c['color'] ?? null, $c['labelColor'] ?? null]);
             return $id;
         }));
     }
-    public function updateCollection(int $user, int $id, string $name, string $description): void
+    /** Colours left out stay as they are. */
+    public function updateCollection(int $user, int $id, array $c): void
     {
-        $n = $this->uniqueName(fn() => run($this->db, 'UPDATE collections SET name = ?, description = ? WHERE id = ? AND user_id = ? AND is_default = 0', [$name, $description, $id, $user])->rowCount());
+        [$set, $values] = self::given($c, ['name' => 'name', 'description' => 'description', 'color' => 'color', 'labelColor' => 'label_color']);
+        $n = $this->uniqueName(fn() => run($this->db, "UPDATE collections SET $set WHERE id = ? AND user_id = ? AND is_default = 0", [...$values, $id, $user])->rowCount());
         if (!$n) throw new HttpError(404, "That collection can't be changed.");
+    }
+    /** What a change sets, without the fields it leaves out. `$columns` gives the column for each field. */
+    private static function given(array $change, array $columns): array
+    {
+        $there = array_filter($columns, fn($field) => array_key_exists($field, $change), ARRAY_FILTER_USE_KEY);
+        return [implode(', ', array_map(fn($c) => "$c = ?", $there)), array_map(fn($field) => is_array($change[$field]) ? json($change[$field]) : $change[$field], array_keys($there))];
     }
     private function defaultCollection(int $user): int
     {
@@ -301,6 +313,7 @@ SQL;
         return array_map(fn($r) => [
             'id' => $r['id'], 'name' => $r['name'], 'type' => $r['type'], 'lat' => (float) $r['lat'], 'lng' => (float) $r['lng'], 'description' => $r['description'],
             'origin' => $r['origin'], 'confirmed' => (bool) $r['confirmed'], 'createdAt' => $r['created_at'], 'updatedAt' => $r['updated_at'],
+            'depth' => $r['depth'] === null ? null : (float) $r['depth'], 'notes' => $r['notes'], 'links' => json_decode($r['links'], true), 'extra' => json_decode($r['extra'], true),
             'collectionIds' => $cols[$r['id']] ?? [], 'photoIds' => $pics[$r['id']] ?? [], 'documents' => $docs[$r['id']] ?? [],
         ], all($this->db, "SELECT m.* FROM marks m WHERE $which ORDER BY m.name COLLATE NOCASE"));
     }
@@ -319,7 +332,7 @@ SQL;
     public function listSharedCollections(int $user): array
     {
         return array_map(fn($c) => [...$c, 'isDefault' => false], all($this->db,
-            'SELECT c.id, c.name, c.description, u.username AS owner FROM collections c JOIN users u ON u.id = c.user_id WHERE c.id IN (' . self::sharedCollections($user) . ') ORDER BY c.name'));
+            'SELECT c.id, c.name, c.description, c.color, c.label_color AS labelColor, u.username AS owner FROM collections c JOIN users u ON u.id = c.user_id WHERE c.id IN (' . self::sharedCollections($user) . ') ORDER BY c.name'));
     }
     public function getMark(int $user, int $id): array
     {
@@ -330,19 +343,33 @@ SQL;
         return transaction($this->db, function () use ($user, $m, $createdAt, $updatedAt) {
             $created = $createdAt ?? iso();
             $id = $this->nextId('marks');
-            run($this->db, 'INSERT INTO marks (id, user_id, name, type, lat, lng, description, origin, confirmed, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
-                [$id, $user, $m['name'], $m['type'], $m['lat'], $m['lng'], $m['description'], $m['origin'], $m['confirmed'], $created, $updatedAt ?? $created]);
+            run($this->db, 'INSERT INTO marks (id, user_id, name, type, lat, lng, description, origin, confirmed, created_at, updated_at, depth, notes, links, extra) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+                [$id, $user, $m['name'], $m['type'], $m['lat'], $m['lng'], $m['description'], $m['origin'], $m['confirmed'], $created, $updatedAt ?? $created,
+                    $m['depth'] ?? null, $m['notes'] ?? '', json($m['links'] ?? []), json($m['extra'] ?? [])]);
             $this->setCollections($user, $id, $m['collectionIds']);
             return $id;
         });
     }
+    /** Depth, notes, links and extra details left out stay as they are. */
     public function updateMark(int $user, int $id, array $m): void
     {
         transaction($this->db, function () use ($user, $id, $m) {
-            $n = run($this->db, 'UPDATE marks SET name=?, type=?, lat=?, lng=?, description=?, origin=?, confirmed=?, updated_at=? WHERE id = ? AND user_id = ?',
-                [$m['name'], $m['type'], $m['lat'], $m['lng'], $m['description'], $m['origin'], $m['confirmed'], iso(), $id, $user])->rowCount();
+            $fields = ['name', 'type', 'lat', 'lng', 'description', 'origin', 'confirmed', 'depth', 'notes', 'links', 'extra'];
+            [$set, $values] = self::given($m, array_combine($fields, $fields));
+            $n = run($this->db, "UPDATE marks SET $set, updated_at = ? WHERE id = ? AND user_id = ?", [...$values, iso(), $id, $user])->rowCount();
             if (!$n) throw new HttpError(404, 'That mark no longer exists.');
             $this->setCollections($user, $id, $m['collectionIds']);
+        });
+    }
+    /** A second mark like the first, with its own copies of the photos and documents. Without a collection, it joins the same ones. */
+    public function copyMark(int $user, int $id, ?int $collection = null): int
+    {
+        return transaction($this->db, function () use ($user, $id, $collection) {
+            $m = $this->getMark($user, $id);
+            $made = $this->createMark($user, [...$m, 'name' => copyName($m['name']), 'collectionIds' => $collection === null ? $m['collectionIds'] : [$collection]]);
+            foreach ($m['photoIds'] as $p) run($this->db, 'INSERT INTO photos (id, mark_id, mime, image, thumb) SELECT ?, ?, mime, image, thumb FROM photos WHERE id = ?', [$this->nextId('photos'), $made, $p]);
+            foreach ($m['documents'] as $d) run($this->db, 'INSERT INTO documents (id, mark_id, name, mime, size, data) SELECT ?, ?, name, mime, size, data FROM documents WHERE id = ?', [$this->nextId('documents'), $made, $d['id']]);
+            return $made;
         });
     }
     public function deleteMark(int $user, int $id): void

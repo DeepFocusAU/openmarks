@@ -56,7 +56,57 @@ function readMark(array $b): array
         'name' => required($b['name'] ?? null, 200, 'Name'), 'type' => $b['type'], 'lat' => (float) $b['lat'], 'lng' => (float) $b['lng'],
         'description' => text($b['description'] ?? null, 10000, 'Description'), 'origin' => text($b['origin'] ?? null, 500, 'Origin'),
         'confirmed' => ($b['confirmed'] ?? null) === true, 'collectionIds' => idList($b['collectionIds'] ?? []),
+        // Left out when the request does, because older versions of the app don't know about them.
+        ...(array_key_exists('depth', $b) ? ['depth' => readDepth($b['depth'])] : []), ...(array_key_exists('notes', $b) ? ['notes' => text($b['notes'], 10000, 'Notes')] : []),
+        ...(array_key_exists('links', $b) ? ['links' => readLinks($b['links'])] : []), ...(array_key_exists('extra', $b) ? ['extra' => readExtra($b['extra'])] : []),
     ];
+}
+function readDepth(mixed $v): ?float
+{
+    if ($v === null) return null;
+    if (!(is_int($v) || is_float($v)) || !($v >= -9000 && $v <= 12000)) throw new HttpError(400, 'Depth must be a number of metres, up to 12000.');
+    return (float) $v;
+}
+/** Only pages: a link such as javascript: would run in the reader's browser. */
+function isWebLink(string $link): bool
+{
+    if (!preg_match('~^https?://[^\s/]+~i', $link)) return false;
+    $host = parse_url($link, PHP_URL_HOST);
+    return is_string($host) && $host !== '' && !preg_match('/[\x00-\x20#%<>?@\\\\^|]/', $host) && parse_url($link, PHP_URL_PORT) !== false;
+}
+/** @return string[] */
+function readLinks(mixed $v): array
+{
+    if (!is_array($v) || !array_is_list($v) || count($v) > 50) throw new HttpError(400, 'A mark can have up to 50 web links.');
+    return array_map(function ($l) {
+        $link = required($l, 2000, 'Web link');
+        if (!isWebLink($link)) throw new HttpError(400, '“' . mb_substr($link, 0, 80) . "” isn't a web address. Start it with https://");
+        return $link;
+    }, $v);
+}
+/** @return array{name: string, value: string}[] */
+function readExtra(mixed $v): array
+{
+    if (!is_array($v) || !array_is_list($v) || count($v) > 100) throw new HttpError(400, 'A mark can have up to 100 extra details.');
+    return array_map(fn($d) => [
+        'name' => required(is_array($d) ? $d['name'] ?? null : null, 100, 'The name of an extra detail'), 'value' => text(is_array($d) ? $d['value'] ?? null : null, 2000, 'An extra detail'),
+    ], $v);
+}
+/** @return array<string, ?string> */
+function readCollection(array $b): array
+{
+    $color = function (mixed $v): ?string {
+        if ($v !== null && !(is_string($v) && preg_match('/^#[0-9a-f]{6}$/iD', $v))) throw new HttpError(400, "That colour isn't valid.");
+        return $v === null ? null : strtolower($v);
+    };
+    return [
+        'name' => required($b['name'] ?? null, 100, 'Name'), 'description' => text($b['description'] ?? null, 2000, 'Description'),
+        ...(array_key_exists('color', $b) ? ['color' => $color($b['color'])] : []), ...(array_key_exists('labelColor', $b) ? ['labelColor' => $color($b['labelColor'])] : []),
+    ];
+}
+function copyName(string $name): string
+{
+    return mb_convert_encoding(mb_strcut(mb_convert_encoding($name, 'UTF-16LE', 'UTF-8'), 0, 390, 'UTF-16LE'), 'UTF-8', 'UTF-16LE') . '-copy';
 }
 
 function nowMs(): int
@@ -95,7 +145,7 @@ function hashToken(string $token): string
 }
 function json(mixed $v): string
 {
-    return json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
+    return json_encode($v, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_UNESCAPED_LINE_TERMINATORS | JSON_THROW_ON_ERROR | JSON_INVALID_UTF8_SUBSTITUTE);
 }
 
 /** Metres between two [longitude, latitude] pairs. */
