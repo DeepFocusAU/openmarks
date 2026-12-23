@@ -638,8 +638,9 @@ final class App
         $marks = array_values(array_filter([...$this->store->listMarks($this->id()), ...$this->store->listSharedMarks($this->id())], fn($m) => isset($wanted[$m['id']])));
         if (!$marks) throw new HttpError(400, 'There are no marks to export.');
         $title = text($b['title'] ?? null, 200, 'Title') ?: 'OpenMarks';
-        $names = array_column(array_filter([...$this->store->listCollections($this->id()), ...$this->store->listSharedCollections($this->id())], fn($c) => !$c['isDefault']), 'name', 'id');
-        $collections = fn(array $m) => array_values(array_filter(array_map(fn($id) => $names[$id] ?? null, $m['collectionIds']), fn($n) => $n !== null));
+        if (($b['withoutLinks'] ?? null) === true) $marks = array_map(Exchange::withoutLinks(...), $marks);
+        $named = array_column(array_filter([...$this->store->listCollections($this->id()), ...$this->store->listSharedCollections($this->id())], fn($c) => !$c['isDefault']), null, 'id');
+        $collections = fn(array $m) => array_values(array_filter(array_map(fn($id) => $named[$id] ?? null, $m['collectionIds'])));
         if ($format === 'gpx') $this->send('application/gpx+xml', Exchange::gpx($title, $marks), 'no-store');
         elseif ($format === 'kml') $this->send('application/vnd.google-earth.kml+xml', Exchange::kml($title, $marks, $collections), 'no-store');
         else {
