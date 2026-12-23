@@ -400,14 +400,21 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   }, [cursor, sources]);
 
   // And under the person, read again only once they've moved a little.
+  const reading = useRef(false);
   const [below, setHere] = useState<{ at: LngLat; depth: DepthSample | null } | null>(null);
   useEffect(() => {
     const at = whereabouts.fix?.at ?? null;
     if (!at) return setHere(null);
-    if (!movedOn(below?.at ?? null, at)) return;
-    setHere({ at, depth: below?.depth ?? null });
-    if (sources.length) api.depth([at]).then(([d]) => setHere((old) => (old?.at === at ? { at, depth: d! } : old)), () => {});
+    // One question at a time, so that on a fast boat a slow answer still gets shown.
+    if (reading.current || !sources.length || !movedOn(below?.at ?? null, at)) return;
+    reading.current = true;
+    api.depth([at]).then(([d]) => setHere({ at, depth: d! }), () => {}).finally(() => { reading.current = false; });
   }, [whereabouts.fix, sources]);
+  useEffect(() => {
+    if (basemap) return;
+    const wait = setTimeout(() => setBasemap(true), 10_000);
+    return () => clearTimeout(wait);
+  }, [basemap]);
   const stopSelecting = () => {
     setPicked(null);
     setDraw(null);

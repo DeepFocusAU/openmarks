@@ -4,6 +4,8 @@ The same interface as the website, inside an app that works without a connection
 
 The website is the master copy. Changes made on the phone are kept there until it's in reach, then sent. Different edits to the same mark are combined. Where both changed the same thing, the website's version is kept and the app tells you what yours was. `docs/sync.md` has the details.
 
+The arrow button shows where you are. It uses the phone's own receiver, so it works without a connection, and it is off while the app is in the background.
+
 You sign in once, with a username and password or with Google. Google sign-in opens the website in the phone's browser, because Google refuses to work inside apps. The phone stays signed in until you sign out on it, sign it out from the website's account menu, or change your password.
 
 ## Build it
