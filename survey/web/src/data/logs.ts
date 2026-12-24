@@ -1,3 +1,4 @@
+import { HEIGHT } from "./heights.ts";
 import { Mosaic, track, type Track } from "./mosaic.ts";
 import { converter, metresAt } from "./project.ts";
 import type { Log } from "./sonar.ts";
@@ -79,5 +80,3 @@ export async function sides(log: Log, epsg: number, o: { swap: boolean; layback:
     },
   };
 }
-/** The column that measuring a shadow needs. */
-export const HEIGHT = "Sonar above the seabed (m)";

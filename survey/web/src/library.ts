@@ -99,7 +99,8 @@ export class Library {
   }
   get targets(): Target[] {
     if (this.sorted) return this.sorted;
-    const keyed = Array.from(this.seen.values(), (t) => [t.name.toLowerCase(), t] as const);
+    // So that 2 comes before 10.
+    const keyed = Array.from(this.seen.values(), (t) => [t.name.toLowerCase().replace(/\d+/g, (n) => n.padStart(6, "0")), t] as const);
     keyed.sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : a[1].id - b[1].id));
     return (this.sorted = keyed.map((k) => k[1]));
   }

@@ -22,12 +22,14 @@ import type { Target, TargetFields } from "../../shared/types.ts";
 import { AccountDialog } from "./Account.tsx";
 import { CategoryTree } from "./CategoryTree.tsx";
 import { applyFilter, NO_FILTER, type Filter } from "./filter.ts";
+import { FindTargets } from "./FindTargets.tsx";
 import { FilterDialog } from "./FilterDialog.tsx";
 import type { Change } from "./library.ts";
 import { hashOf, linkOf, takeLink, type Link } from "./links.ts";
 import { LoadDialog } from "./LoadDialog.tsx";
 import { useLoads } from "./loader.ts";
 import { asMark, chartMark, drawnIn, Glyphs, Mark1, measured, pathOf } from "./looks.tsx";
+import { MeasureMore } from "./MeasureMore.tsx";
 import { SurveyChart } from "./map/chart.ts";
 import type { PointInfo } from "./map/worker.ts";
 import { chartHas, library as kept, useLibrary } from "./store.ts";
@@ -39,7 +41,7 @@ import { TargetList } from "./TargetList.tsx";
 addEventListener("hashchange", () => { if (inviteIn(location.hash)) location.reload(); });
 export const App = () => <Gate onSignedOut={() => { early = null; }}>{(user, out) => <Workspace key={user.username} username={user.username} admin={!!user.admin} canEdit={(user as { canEdit?: boolean }).canEdit !== false} onSignedOut={out} />}</Gate>;
 
-type View = { name: "targets" | "surveys" | "categories" } | { name: "target"; id: number } | { name: "form"; id: number | null; position: LngLat; start: Partial<TargetFields> } | { name: "survey"; id: number } | { name: "survey-form"; id: number | null; drawn: LngLat[] | null };
+type View = { name: "targets" | "surveys" | "categories" } | { name: "target"; id: number } | { name: "form"; id: number | null; position: LngLat; start: Partial<TargetFields> } | { name: "survey"; id: number } | { name: "find"; id: number; data: number } | { name: "survey-form"; id: number | null; drawn: LngLat[] | null };
 type Popup = { at: LngLat; depth: DepthSample | null; surveys: number[]; point: PointInfo | null };
 type Open = { name: "export"; title: string; targets: Target[] } | { name: "publish"; targets: Target[] } | { name: "import" } | { name: "filters" } | { name: "goto" } | { name: "phone" } | { name: "account"; note?: string; connect?: boolean } | { name: "load"; survey: number } | { name: "link"; link: Link; title: string } | { name: "missing"; kind: Link["kind"] } | null;
 /** The shape being drawn can also be a survey's boundary. */
@@ -90,6 +92,10 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   /** What was last done, for as long as it can be undone from here. */
   const [last, setLast] = useState<{ text: string; batches: number[]; made?: number[] } | null>(null);
   const [moveProblem, setMoveProblem] = useState<string | null>(null);
+  /** Possible targets on the map, and the one that was pressed. */
+  const [finds, setFinds] = useState<{ at: LngLat; on: boolean }[]>([]), [found, setFound] = useState<number | null>(null);
+  /** Whether the line being measured goes around an area. */
+  const [closed, setClosed] = useState(false);
   const [popup, setPopup] = useState<Popup | null>(null);
   const pointer = useRef<Pointer>(() => {});
   const [layersOpen, setLayersOpen] = useState(false);
@@ -166,7 +172,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   const hidden = useHidden(username, targets, "opensurvey"), visible = useMemo(() => (hidden.ids.size ? shown.filter((t) => !hidden.ids.has(t.id)) : shown), [shown, hidden.ids]);
   const chosen = useMemo(() => (picked ? shown.filter((t) => picked.has(t.id)) : []), [shown, picked]);
   const openTarget = view.name === "target" || (view.name === "form" && view.id !== null) ? library.get(view.id!) ?? null : null;
-  const openSurvey = view.name === "survey" || (view.name === "survey-form" && view.id !== null) ? library.surveys.get(view.id!) ?? null : null;
+  const openSurvey = view.name === "survey" || view.name === "find" || (view.name === "survey-form" && view.id !== null) ? library.surveys.get(view.id!) ?? null : null;
   const draft = view.name === "form" ? view.position : null, ranged = settings.colours === "all" ? null : scale;
   const marks = useMemo(() => new WeakMap<Target, ReturnType<typeof chartMark>>(), [library.version, categories]);
 
@@ -174,11 +180,13 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   useEffect(() => {
     if (!ready) return;
     if (view.name === "target" && !openTarget) setView({ name: "targets" });
-    if (view.name === "survey" && !openSurvey) setView({ name: "surveys" });
+    if ((view.name === "survey" && !openSurvey) || (view.name === "find" && !library.datasets.has(view.data))) setView({ name: "surveys" });
   }, [ready, view, openTarget, openSurvey]);
   useEffect(() => { chart?.setMarks((openTarget && !shown.includes(openTarget) && !hidden.ids.has(openTarget.id) ? [...visible, openTarget] : visible).map((t) => { let m = marks.get(t); if (!m) marks.set(t, (m = chartMark(t, categories))); return m; })); }, [chart, shown, visible, hidden.ids, openTarget, marks]);
   useEffect(() => { chart?.setPicked(chosen.filter((t) => !hidden.ids.has(t.id)).slice(0, 5000).map(asMark)); }, [chart, chosen, hidden.ids]);
-  useEffect(() => { chart?.setZones([...(filter.near ? [circle(filter.near.at, filter.near.km * 1000)] : []), ...(filter.area ? [filter.area] : []), ...(draw && draw.path.length > 2 ? [draw.path] : []), ...(view.name === "survey-form" && view.drawn ? [view.drawn] : [])]); }, [chart, filter.near, filter.area, draw, view]);
+  useEffect(() => { chart?.setZones([...(filter.near ? [circle(filter.near.at, filter.near.km * 1000)] : []), ...(filter.area ? [filter.area] : []), ...(draw && draw.path.length > 2 ? [draw.path] : []), ...(measure && closed && measure.length > 2 ? [measure] : []), ...(view.name === "survey-form" && view.drawn ? [view.drawn] : [])]); }, [chart, filter.near, filter.area, draw, view, measure, closed]);
+  useEffect(() => { chart?.setFinds(finds, found); }, [chart, finds, found]);
+  useEffect(() => { if (!measure || measure.length < 3) setClosed(false); }, [measure]);
   useEffect(() => { chart?.setSelected(view.name === "target" && openTarget ? asMark(openTarget) : null); }, [chart, view.name, openTarget]);
   useEffect(() => { chart?.setDraft(draft ?? popup?.at ?? null); }, [chart, draft, popup?.at]);
   useEffect(() => { chart?.setMeasure(draw?.path ?? measure ?? []); }, [chart, measure, draw]);
@@ -223,6 +231,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   }, [chart, settings.palette, settings.colours, settings.colourRange, settings.colours === "view" && viewCount, padding, status.version, data]);
   useEffect(() => { chart?.setScale(scale); }, [chart, scale, status.version]);
 
+  const depths = useMemo(() => data.filter((d) => d.kind === "depth" && d.facts.maxzoom > 0 && (mapped.shown[d.id] ?? 100) > 0).sort((a, b) => a.facts.spacing - b.facts.spacing), [data, mapped.shown]);
   const reading = useRef(false), [below, setHere] = useState<{ at: LngLat; depth: DepthSample | null } | null>(null);
   useEffect(() => {
     const at = whereabouts.fix?.at ?? null;
@@ -313,6 +322,13 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     const box = bounds ?? (xs.length ? [xs, ys].flatMap((v) => [v.reduce((a, b) => Math.min(a, b))]).concat([xs, ys].flatMap((v) => [v.reduce((a, b) => Math.max(a, b))])) as [number, number, number, number] : null);
     if (box) requestAnimationFrame(() => chart?.fit([{ lng: box[0], lat: box[1] }, { lng: box[2], lat: box[3] }], padding(), 18));
   };
+  // A survey's first data comes into view when it has been loaded.
+  const had = useRef<{ id: number; sets: number } | null>(null);
+  useEffect(() => {
+    const now = view.name === "survey" && openSurvey ? { id: openSurvey.id, sets: data.filter((d) => d.surveyId === openSurvey.id).length } : null;
+    if (now && had.current?.id === now.id && !had.current.sets && now.sets) fitSurvey(now.id);
+    had.current = now;
+  }, [view, data]);
   const showCategory = (id: number) => {
     setFilter({ ...NO_FILTER, category: id });
     stopSelecting();
@@ -363,6 +379,8 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     if (draw) return draw.shape === "area" ? setDraw({ ...draw, path: [...draw.path, p] }) : undefined;
     if (view.name === "form") return setView({ ...view, position: p });
     if (view.name === "survey-form") return;
+    const one = view.name === "find" ? chart?.findAt(p) ?? null : null;
+    if (one !== null) return setFound(one);
     if (t && canEdit && (picked || shift)) {
       const next = new Set(picked);
       if (!next.delete(t.id)) next.add(t.id);
@@ -403,6 +421,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     else if (picked) stopSelecting();
     else if (measure) setMeasure(null);
     else if (view.name === "form" && view.id !== null) setView({ name: "target", id: view.id });
+    else if (view.name === "find") setView({ name: "survey", id: view.id });
     else if (view.name === "survey" || view.name === "survey-form") setView({ name: "surveys" });
     else if (view.name !== "targets") setView({ name: "targets" });
     else if (sheet !== "low" && isPhone()) setSheet("low");
@@ -459,7 +478,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
             {draw ? <DrawBar draw={draw as Draw} onPath={(path) => setDraw({ ...draw, path })} onFinish={() => finish.current(draw.path)} onCancel={() => setDraw(null)} />
               : picked && <SelectBar count={chosen.length} moving={moving} moved={null} problem={moveProblem} onDraw={(shape) => startDraw({ shape, for: "select" })} onMoving={setMoving} onUndo={undo}
                 onActions={() => { setView({ name: "targets" }); setPanelOpen(true); if (isPhone()) setSheet("full"); }} onClear={() => setPicked(new Set())} onDone={stopSelecting} />}
-            {measure && <Measure path={measure} hasDepth unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)} />}
+            {measure && <Measure path={measure} hasDepth unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)}><MeasureMore path={measure} data={depths} closed={closed} onClosed={setClosed} /></Measure>}
           </div>
         </div>
         {layersOpen && (
@@ -486,7 +505,9 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
           onSaved={(id, batches) => { if (batches.length) setLast({ text: "Saved.", batches }); setView({ name: "target", id }); }} onCancel={() => setView(view.id ? { name: "target", id: view.id } : { name: "targets" })} />}
         {view.name === "surveys" && <SurveyList library={library} canEdit={canEdit} shown={mapped.shown} onShown={(s) => show({ shown: s })} onOpen={(s) => goSurvey(s.id)} onAdd={() => { setView({ name: "survey-form", id: null, drawn: null }); if (isPhone()) setSheet("full"); }} />}
         {view.name === "survey" && openSurvey && <SurveyDetail key={openSurvey.id} survey={openSurvey} library={library} canEdit={canEdit} shown={mapped.shown} onShown={(s) => show({ shown: s })} chart={ranged} onBack={() => setView({ name: "surveys" })} onEdit={() => setView({ name: "survey-form", id: openSurvey.id, drawn: null })} onLoad={() => setOpen({ name: "load", survey: openSurvey.id })} onFit={(b) => fitSurvey(openSurvey.id, b)}
-          onTargets={() => { setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} onAddTarget={() => startForm(centre(), null, { surveyId: openSurvey.id, source: openSurvey.organisation || openSurvey.person || openSurvey.name })} onLink={() => setOpen({ name: "link", link: { kind: "survey", id: openSurvey.id }, title: openSurvey.name })} onDeleted={() => setView({ name: "surveys" })} />}
+          onTargets={() => { setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} onAddTarget={() => startForm(centre(), null, { surveyId: openSurvey.id, source: openSurvey.organisation || openSurvey.person || openSurvey.name })} onLink={() => setOpen({ name: "link", link: { kind: "survey", id: openSurvey.id }, title: openSurvey.name })} onFind={(d) => { stopSelecting(); setFound(null); setView({ name: "find", id: openSurvey.id, data: d.id }); fitSurvey(openSurvey.id, d.facts.bounds); }} onDeleted={() => setView({ name: "surveys" })} />}
+        {view.name === "find" && openSurvey && library.datasets.has(view.data) && <FindTargets key={view.data} data={library.datasets.get(view.data)!} library={library} coords={settings.coords} at={found} onFinds={setFinds} onAt={(i, move) => { setFound(i); if (move && i !== null && finds[i]) chart?.goTo(finds[i].at, 17, padding()); }} onBack={() => setView({ name: "survey", id: openSurvey.id })}
+          onAdd={async (list) => { const made = await library.add(list); setLast({ text: `Added ${list.length === 1 ? "1 target" : `${list.length.toLocaleString("en-AU")} targets`}.`, batches: [], made }); setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} />}
         {view.name === "survey-form" && <SurveyForm key={view.id ?? "new"} survey={openSurvey} library={library} drawn={view.drawn} onDraw={() => startDraw({ shape: "area", for: "boundary" })} onSaved={(id) => goSurvey(id, false)} onCancel={() => setView(view.id ? { name: "survey", id: view.id } : { name: "surveys" })} />}
         {view.name === "categories" && <CategoryTree library={library} canEdit={canEdit} onShow={(f) => { setFilter({ ...NO_FILTER, ...f }); setView({ name: "targets" }); }} onLink={(c) => setOpen({ name: "link", link: { kind: "category", id: c.id }, title: c.name })} />}
       </aside>

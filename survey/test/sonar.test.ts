@@ -3,7 +3,7 @@ import { inspect, load, type Choices, type Job } from "../web/src/data/load.ts";
 import { readTide, spikes, tideAt } from "../web/src/data/correct.ts";
 import { metresAt, toWorld } from "../web/src/data/project.ts";
 import { decodeGrid, decodePoints, TILE, type Tile } from "../web/src/data/tiles.ts";
-import { BEGAN, humminbird, jsf, MIDDLE, nmea, place, sl, THING, xtf } from "./logs.ts";
+import { BEGAN, humminbird, jsf, MIDDLE, nmea, place, sl, THING, voyage, xtf } from "./logs.ts";
 
 const file = (name: string, data: string | Uint8Array) => ({ name, data: new Blob([data as BlobPart]) });
 function job() {
@@ -70,6 +70,10 @@ test("damage in the middle of a log doesn't lose the rest", async () => {
   // Frames say where they are in the file, and these still do.
   expect(l.facts.numbers!.count).toBe(whole.facts.numbers!.count);
 });
+test("a log too long to hold at once", async () => {
+  const { j, tiles } = job(), r = await load([file("a.sl2", sl(2, voyage(2, 8, 500)))], choices({ kind: "image", part: "sides" }), j);
+  expect(bright(tiles, r.facts.maxzoom, THING.e, THING.n)!).toBeGreaterThan(bright(tiles, r.facts.maxzoom, THING.e + 10, THING.n)! * 1.3);
+}, 20_000);
 test("how strongly the bottom echoes", async () => {
   const r = await load(logs.sl2, choices({ part: "echo", kind: "value" }), job().j);
   expect(r.facts.numbers!.mean).toBeGreaterThan(150);

@@ -23,6 +23,16 @@
 .data-set { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .data-set .name { flex: 1; min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; color: inherit; }
 .data-set .row { gap: 0; }
+.finds { display: grid; margin: 0 -14px; padding: 0; list-style: none; }
+.finds > li { display: flex; align-items: center; padding-left: 14px; border-top: 1px solid var(--hair); }
+.finds > li[aria-current] { background: var(--sunk); }
+.finds button { display: flex; flex: 1; min-width: 0; align-items: center; gap: 10px; min-height: 52px; padding: 6px 14px 6px 10px; border: 0; background: none; color: inherit; font: inherit; text-align: left; cursor: pointer; }
+.finds b { min-width: 1.5em; font-variant-numeric: tabular-nums; }
+.finds small { display: block; color: var(--muted); overflow-wrap: anywhere; }
+.tools-list .pair { align-items: end; }
+.tools-list .pair > .field { flex: 1; min-width: 0; }
+.tools-list .pair > .btn { flex: none; }
+.figures { display: grid; gap: 8px; }
 .ramp { height: 10px; border-radius: 5px; }
 .histogram { display: grid; gap: 4px; }
 .histogram svg { display: block; width: 100%; height: 60px; border-bottom: 1px solid var(--field); touch-action: pan-y; }

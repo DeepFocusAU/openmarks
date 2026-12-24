@@ -3,6 +3,7 @@ import { contents, sides, soundings } from "./logs.ts";
 import { boxOf, Gridder, hull, Outline, pyramid, shrink, shrinkPicture, spread, Squares, summary, surfaceZoom, usualGap, type Box, type Numbers } from "./surface.ts";
 import { converter, fromWorld, guessSystem, isDegrees, metresAt, readPrj } from "./project.ts";
 import { isAscii, openRaster, Warp, type Raster } from "./raster.ts";
+import { maker, Stored, type Get, type Kept, type Making } from "./stored.ts";
 import { readLog, systemOf, type System } from "./sonar.ts";
 import { DataError, guessRoles, readPoints, sniff, type Points, type Roles, type Table } from "./table.ts";
 import { encodeGrid, encodePoints, TILE, type Column, type Layer, type Tile } from "./tiles.ts";
@@ -39,6 +40,8 @@ export interface Choices extends Corrections {
   /** Its files are kept with something else that's loaded from them. */
   borrowed?: boolean;
 }
+/** Something to work out from data that's already loaded, instead of from files. */
+export interface Derive { from: Kept & { unit: string }; making: Making; made: string }
 export interface Facts {
   numbers: Numbers | null;
   unit: string;
@@ -57,6 +60,8 @@ export interface Facts {
   ignored: number;
   files: { name: string; size: number }[];
   corrected?: Corrected;
+  /** How it was worked out, when it didn't come from a file. */
+  made?: string;
 }
 export interface Result { facts: Facts; boundary: [number, number][][] }
 export interface Job {
@@ -245,13 +250,19 @@ async function raster(r: Raster, c: Choices, scale: number, about: About, job: J
     const minzoom = await pictures(w.z, w.tiles, w.box, (x, y) => w.picture(x, y), outline, job, 0);
     return { facts: { ...facts, numbers: null, minzoom, area: outline.covered }, boundary: outline.rings() };
   }
+  return gridded(w.tiles, w.z, w.box, (x, y) => w.values(x, y), c.kind === "depth" ? 0.01 : 0, facts, r.width * r.height, outline, job);
+}
+/** A surface that's already in squares. */
+async function gridded(tiles: [number, number][], z: number, box: Box, leaf: (x: number, y: number) => Float32Array | null | Promise<Float32Array | null>, fine: number, facts: Omit<Facts, "numbers" | "minzoom" | "area">, count: number | null, outline: Outline, job: Job): Promise<Result> {
   // The range isn't known until everything has been read, so a sample of each square is put aside for it.
-  const some: number[] = [], minzoom = await surface(w.tiles, w.z, w.box, (x, y) => w.values(x, y), outline, c.kind === "depth" ? 0.01 : 0, 0, job, (t) => {
+  const some: number[] = [], every = tiles.length > 400 ? 409 : 101;
+  let all = 0;
+  const minzoom = await surface(tiles, z, box, leaf, outline, fine, 0, job, (t) => {
     let low = Infinity, high = -Infinity;
-    const every = w.tiles.length > 400 ? 409 : 101;
     for (let i = 0; i < t.length; i++) {
       const v = t[i]!;
       if (v !== v) continue;
+      all++;
       if (v < low) low = v;
       if (v > high) high = v;
       if (i % every === 0) some.push(v);
@@ -259,5 +270,14 @@ async function raster(r: Raster, c: Choices, scale: number, about: About, job: J
     if (low <= high) some.push(low, high);
   });
   if (!some.length) throw new DataError("There are no measurements in this file.");
-  return { facts: { ...facts, numbers: { ...summary(Float32Array.from(some)), count: r.width * r.height }, minzoom, area: outline.covered }, boundary: outline.rings() };
+  return { facts: { ...facts, numbers: { ...summary(Float32Array.from(some)), count: count ?? all }, minzoom, area: outline.covered }, boundary: outline.rings() };
+}
+/** Makes a new surface from one that's kept, or from two. */
+export async function derive(d: Derive, get: (id: number) => Get, job: Job): Promise<Result> {
+  const s = new Stored(d.from, get(d.from.id)), other = d.making.make === "difference" ? new Stored(d.making.other, get(d.making.other.id)) : null, z = d.from.maxzoom, outline = new Outline(s.box, z);
+  job.progress("Looking at what there is", 0);
+  const facts = { files: [], epsg: 4326, unit: d.making.make === "slope" ? "°" : d.from.unit, columns: [], points: null, gap: null, ignored: 0, bounds: d.from.bounds, maxzoom: z, spacing: s.cell(z), made: d.made };
+  return gridded(await s.tiles(z), z, s.box, maker(s, other, d.making), d.making.make === "slope" ? 0.05 : d.from.unit === "m" ? 0.01 : 0, facts, null, outline, job).catch((e: Error) => {
+    throw d.making.make === "difference" && /no measurements/.test(e.message) ? new DataError("These two don't cover any of the same ground.") : e;
+  });
 }

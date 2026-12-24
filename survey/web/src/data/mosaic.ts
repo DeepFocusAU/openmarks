@@ -201,7 +201,9 @@ export class Mosaic {
       const last = want[end - 1]!, raw = new DataView(await files[b.file[first]!]!.slice(from, b.at[last]! + b.count[last]! * bytes).arrayBuffer());
       for (; k < end; k++) this.cache.set(want[k]!, this.lay(want[k]!, raw, b.at[want[k]!]! - from));
     }
-    while (this.cache.size > MOST + list.length) this.cache.delete(this.cache.keys().next().value!);
+    // The oldest go first, but never one that's needed now.
+    const now = new Set(list);
+    if (this.cache.size > MOST) for (const i of this.cache.keys()) if (!now.has(i) && this.cache.delete(i) && this.cache.size <= MOST) break;
   }
   private lay(i: number, raw: DataView, from: number): Float32Array {
     const { beams: b, sample } = this.log, n = b.count[i]!, bytes = SIZE[sample], range = b.range[i]!, size = Math.max(1, Math.ceil(this.reach(i) / this.cell)), sum = new Float32Array(size), hits = new Uint16Array(size), h = b.flat[i] ? 0 : this.high[i] || 0, s = b.side[i]! < 0 ? 0 : 1, outside = b.outside[i]! !== this.turned[s];
@@ -289,9 +291,7 @@ export class Mosaic {
         sum[i] = hits[i] = near[i] = 0;
       }
     };
-    const need = [...new Set(segs.flatMap((s) => [s.a, s.b]))];
-    for (let k = 0; k < need.length; k += MOST) await this.open(need.slice(k, k + MOST));
-    if (need.length > MOST) await this.open(need);
+    await this.open([...new Set(segs.flatMap((s) => [s.a, s.b]))]);
     let line = segs[0]!.line;
     for (const s of segs) {
       if (s.line !== line) merge(), (line = s.line);

@@ -50,7 +50,7 @@ export function drawnIn(d: Dataset, chart: DepthScale | null): { colours: readon
     return { colours: PALETTES[(look.palette ?? "") as keyof typeof PALETTES] ?? chart?.stops.map((s) => s.color) ?? PALETTES.relief, from: -top, to: -Math.max(bottom, top + 0.5) };
   }
   const reach = n.low < 0 && n.high > 0 ? Math.max(-n.low, n.high) : 0, [from, to] = look.range ?? (reach ? [-reach, reach] : [n.low, n.high]);
-  return { colours: (VALUE_PALETTES[look.palette ?? ""] ?? VALUE_PALETTES.both!).colours, from, to: to > from ? to : from + 1 };
+  return { colours: (VALUE_PALETTES[look.palette ?? (d.facts.unit === "°" ? "viridis" : "")] ?? VALUE_PALETTES.both!).colours, from, to: to > from ? to : from + 1 };
 }
 const round = (v: number, span: number) => (span < 1 ? v.toFixed(3) : span < 20 ? v.toFixed(1) : Math.round(v).toLocaleString("en-AU"));
 /** A measurement as people write it: depths as metres down, and anything else in its own unit. */

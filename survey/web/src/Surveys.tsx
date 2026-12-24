@@ -7,7 +7,7 @@ import type { Detail } from "../../../shared/types.ts";
 import { TECHNOLOGIES, type Survey, type SurveyFields, type Technology } from "../../shared/types.ts";
 import { SYSTEMS } from "./data/project.ts";
 import type { Dataset, Library } from "./library.ts";
-import { stop, useLoads } from "./loader.ts";
+import { make, stop, useLoads } from "./loader.ts";
 import { area, count, day, drawnIn, measured, TECHNOLOGY, VALUE_PALETTES } from "./looks.tsx";
 import { Files } from "./TargetDetail.tsx";
 
@@ -52,7 +52,8 @@ export function SurveyList({ library, canEdit, shown, onShown, onOpen, onAdd }: 
   );
 }
 
-export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, chart, onBack, onEdit, onLoad, onFit, onTargets, onAddTarget, onLink, onDeleted }: Common & {
+export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, chart, onBack, onEdit, onLoad, onFit, onTargets, onAddTarget, onLink, onFind, onDeleted }: Common & {
+  onFind: (d: Dataset) => void;
   survey: Survey; chart: DepthScale | null; onBack: () => void; onEdit: () => void; onLoad: () => void; onFit: (bounds?: [number, number, number, number]) => void; onTargets: () => void; onAddTarget: () => void; onLink: () => void; onDeleted: () => void;
 }) {
   const [asking, setAsking] = useState(false);
@@ -81,7 +82,7 @@ export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, char
             {l.state === "failed" ? <Problem text={l.error ?? null} /> : <><progress value={l.fraction} max={1} aria-label={`Loading ${l.name}`} /><small>{l.state === "waiting" ? "Waiting for the one before it" : `${l.step}, ${Math.floor(l.fraction * 100)}%`}. You can keep using the map, but keep this page open.</small></>}
           </div>
         ))}
-        {data.map((d) => <DataSet key={d.id} data={d} library={library} canEdit={canEdit} chart={chart} strength={shown[d.id] ?? 100} onStrength={(v) => onShown({ ...shown, [d.id]: v })} onFit={() => onFit(d.facts.bounds)} />)}
+        {data.map((d) => <DataSet key={d.id} data={d} library={library} canEdit={canEdit} chart={chart} strength={shown[d.id] ?? 100} onStrength={(v) => onShown({ ...shown, [d.id]: v })} onFit={() => onFit(d.facts.bounds)} onFind={() => onFind(d)} />)}
         {PHONE && <Keep data={data} />}
         {!data.length && !loads.length && <p className="hint">No survey data has been loaded.{canEdit && !PHONE && " Load soundings, depth grids, sonar mosaics or magnetometer readings to see them on the map."}</p>}
         {canEdit && !PHONE && <button type="button" className="btn" onClick={onLoad}><Icon name="upload" />Load survey data</button>}
@@ -100,8 +101,26 @@ export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, char
   );
 }
 
+/** Things to make from a data set, or to look for in it. */
+function Tools({ data: d, library, onFind }: { data: Dataset; library: Library; onFind: () => void }) {
+  const [radius, setRadius] = useState("30"), [other, setOther] = useState("");
+  const [w, s, e, n] = d.facts.bounds, others = [...library.datasets.values()].filter((o) => o.id !== d.id && o.kind === "depth" && o.state === "ready" && o.facts.maxzoom > 0 && o.facts.bounds[0] < e && o.facts.bounds[2] > w && o.facts.bounds[1] < n && o.facts.bounds[3] > s);
+  const chosen = others.find((o) => o.id === Number(other)), full = (o: Dataset) => `${library.surveys.get(o.surveyId)?.name}: ${o.name}`, r = Number(radius), name = d.name.slice(0, 150);
+  return (
+    <details className="more"><summary>Work with it</summary><div className="form tools-list">
+      <button type="button" className="btn" onClick={onFind}><Icon name="search" />Find possible targets</button>
+      <div className="row pair"><label className="field"><span>{d.kind === "depth" ? "Features smaller than, m" : "Swings shorter than, m"}</span><input value={radius} onChange={(ev) => setRadius(ev.target.value)} inputMode="decimal" /></label><button type="button" className="btn" disabled={!(r > 0)} onClick={() => make(`${name}, relief`, d, { make: "relief", radius: r }, `How far ${d.name} is from the average within ${r} m`)}>Show relief</button></div>
+      <small>{d.kind === "depth" ? "Takes slopes away, so that small things stand out." : "Takes the slow change of the background away."}</small>
+      {d.kind === "depth" && <><button type="button" className="btn" onClick={() => make(`${name}, slope`, d, { make: "slope" }, `How steep ${d.name} is, in degrees`)}>Show how steep it is</button>
+        {others.length > 0 && <div className="row pair"><label className="field"><span>Compare with</span><select value={other} onChange={(ev) => setOther(ev.target.value)}><option value="">Choose…</option>{others.map((o) => <option key={o.id} value={o.id}>{full(o)}</option>)}</select></label>
+          <button type="button" className="btn" disabled={!chosen} onClick={() => make(`${name}, change`, d, { make: "difference", other: chosen! }, `${d.name} less ${full(chosen!)}. Above zero, it's shallower here than there`)}>Show the difference</button></div>}</>}
+      <small>Each becomes a layer of its own in this survey.</small>
+    </div></details>
+  );
+}
+
 const KIND = { depth: "Depths", value: "Readings", image: "Picture" };
-function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit }: { data: Dataset; library: Library; canEdit: boolean; chart: DepthScale | null; strength: number; onStrength: (v: number) => void; onFit: () => void }) {
+function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit, onFind }: { onFind: () => void; data: Dataset; library: Library; canEdit: boolean; chart: DepthScale | null; strength: number; onStrength: (v: number) => void; onFit: () => void }) {
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const n = d.facts.numbers, look = drawnIn(d, chart), on = strength > 0, f = d.facts;
@@ -136,7 +155,9 @@ function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit
         <small>Everyone sees these colours.</small>
       </div></details>}
       {!(on && n && canEdit) && n && f.maxzoom > 0 && <i className="ramp" style={{ background: gradient }} />}
+      {canEdit && !PHONE && n && f.maxzoom > 0 && <Tools data={d} library={library} onFind={onFind} />}
       <details className="more"><summary>Files and details</summary><dl>
+        {f.made && <><dt>Shows</dt><dd>{f.made}.</dd></>}
         <dt>Kind</dt><dd>{KIND[d.kind]}</dd>
         <dt>Coordinates</dt><dd>{SYSTEMS.find((x) => x.epsg === f.epsg)?.name ?? `EPSG:${f.epsg}`}</dd>
         {f.maxzoom > 0 && f.points === null && <><dt>Cell size</dt><dd>{f.spacing < 1 ? `${Math.round(f.spacing * 100)} cm` : `${f.spacing.toFixed(1)} m`}</dd></>}
@@ -147,7 +168,7 @@ function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit
         {f.corrected?.spikes !== undefined && <><dt>Spikes</dt><dd>{f.corrected.spikes ? `${count(f.corrected.spikes, "point")} left out` : "None found"}</dd></>}
         {f.ignored > 0 && <><dt>Left out</dt><dd>{count(f.ignored, "line")} without a position</dd></>}
         <dt>Loaded</dt><dd>{day(d.createdAt)}{d.createdBy && ` by ${d.createdBy}`}, {fileSize(d.bytes)} kept</dd>
-        <dt>Originals</dt><dd>{!f.files.length && "Kept with the other data loaded from the same files."}{f.files.map((file, i) => <Fragment key={i}>{PHONE ? file.name : <a href={`/api/datasets/${d.id}/original/${i}`} download={file.name}>{file.name}</a>} <small>{fileSize(file.size)}</small><br /></Fragment>)}</dd>
+        <dt>Originals</dt><dd>{!f.files.length && (f.made ? "None, as it was worked out here." : "Kept with the other data loaded from the same files.")}{f.files.map((file, i) => <Fragment key={i}>{PHONE ? file.name : <a href={`/api/datasets/${d.id}/original/${i}`} download={file.name}>{file.name}</a>} <small>{fileSize(file.size)}</small><br /></Fragment>)}</dd>
       </dl></details>
     </section>
   );

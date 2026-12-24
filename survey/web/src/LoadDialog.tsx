@@ -60,7 +60,8 @@ export function LoadDialog({ survey, near, onClose }: { survey: Survey; near: Ln
     try {
       const l = await inspect(named, near, abort.signal);
       setLook(l);
-      setName(l.files[0]!.replace(/\.\w+$/, "").replace(/_/g, " ").slice(0, 200));
+      // The files in a Humminbird recording all have the same names, but its .DAT file and its folder don't.
+      setName((named.find((f) => /\.dat$/i.test(f.name))?.name ?? l.files[0]!.replace(/ B00\d\.son$/i, "")).replace(/\.\w+$/, "").replace(/_/g, " ").slice(0, 200));
       setEpsg(l.epsg);
       setKind(l.kind);
       setDown("down" in l && l.down);
@@ -151,7 +152,7 @@ export function LoadDialog({ survey, near, onClose }: { survey: Survey; near: Ln
               <Toggle label="Swap left and right" checked={swap} onChange={setSwap} />
               <label className="field"><span>Metres the sonar was behind its recorded position</span><input value={layback} onChange={(e) => setLayback(e.target.value)} inputMode="decimal" placeholder="0" /></label>
             </div></details>}
-            {(look.form === "points" || corrects) && <details><summary>If the surface has holes, or fills in too much</summary><label className="field"><span>Join points up to this many metres apart</span><input value={gap} onChange={(e) => setGap(e.target.value)} inputMode="decimal" placeholder="Worked out from the points" /></label></details>}
+            {(look.form === "points" || corrects) && <details className="more"><summary>If the surface has holes, or fills in too much</summary><div className="form"><label className="field"><span>Join points up to this many metres apart</span><input value={gap} onChange={(e) => setGap(e.target.value)} inputMode="decimal" placeholder="Worked out from the points" /></label></div></details>}
           </>
         )}
         <Problem text={problem} />

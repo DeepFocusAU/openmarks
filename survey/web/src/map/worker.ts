@@ -2,6 +2,7 @@ import mlcontour from "maplibre-contour";
 import { combine, depthsAt, type Grid, type Survey, TILE, tilesIn } from "../../../../shared/depths.ts";
 import { decode, Lru, picture } from "../../../../web/src/heights.ts";
 import { answer, type Call } from "../rpc.ts";
+import { HEIGHT } from "../data/heights.ts";
 import { decodeGrid, decodePoints, type Column, type PointTile } from "../data/tiles.ts";
 import { colourAt, paint, patch, ramp, unstep } from "./draw.ts";
 import { pointTile, type Dot } from "./mvt.ts";
@@ -75,7 +76,7 @@ const here = (z: number, x: number, y: number) => visible().filter((d) => d.minz
   .sort((a, b) => Number(a.top) - Number(b.top) || ORDER[a.kind] - ORDER[b.kind] || b.spacing - a.spacing);
 
 async function view({ z, x, y }: { z: number; x: number; y: number }, { abort }: Call): Promise<ImageBitmap | null> {
-  const list = here(z, x, y);
+  const list = here(z, x, y), paints = ramps;
   if (!list.length) return null;
   const canvas = new OffscreenCanvas(TILE, TILE), g = canvas.getContext("2d")!, one = new OffscreenCanvas(TILE, TILE), og = one.getContext("2d")!;
   const cell = (40075016.7 / 2 ** z / TILE) * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / 2 ** z))));
@@ -99,7 +100,7 @@ async function view({ z, x, y }: { z: number; x: number; y: number }, { abort }:
     }
     // Values have no height, so their spread of colours stands in for one.
     const span = Math.abs(d.to - d.from) || 1;
-    og.putImageData(paint(p, { ramp: ramps.get(d.id)!, from: d.from, to: d.to, relief: scene.relief, light: scene.light, cell, height: d.kind === "depth" ? Math.min(6, Math.max(1, cell / 6 + 1)) : (cell * 15) / span }), 0, 0);
+    og.putImageData(paint(p, { ramp: paints.get(d.id)!, from: d.from, to: d.to, relief: scene.relief, light: scene.light, cell, height: d.kind === "depth" ? Math.min(6, Math.max(1, cell / 6 + 1)) : (cell * 15) / span }), 0, 0);
     g.drawImage(one, 0, 0);
   });
   return any ? canvas.transferToImageBitmap() : null;
@@ -136,9 +137,9 @@ reset();
 const pointsOf = (d: Drawn, x: number, y: number) => held(dots, `${d.id}/${x}/${y}`, () => get(url(d, "points", d.points!, x, y)).then((b) => b && decodePoints(b)));
 /** The points in a square of the map. Each knows which data set, tile and place in it to look for the rest of its details. */
 async function points({ z, x, y }: { z: number; x: number; y: number }): Promise<ArrayBuffer> {
-  const out: Dot[] = [];
+  const out: Dot[] = [], paints = ramps;
   await had(visible().filter((d) => d.points !== null && z >= d.points && inside(d.bounds, z, x, y)).map(async (d) => {
-    const up = z - d.points!, k = 2 ** up, tx = Math.floor(x / k), ty = Math.floor(y / k), t = await pointsOf(d, tx, ty), r = ramps.get(d.id)!;
+    const up = z - d.points!, k = 2 ** up, tx = Math.floor(x / k), ty = Math.floor(y / k), t = await pointsOf(d, tx, ty), r = paints.get(d.id)!;
     if (!t) return null;
     for (let i = 0; i < t.count; i++) {
       const px = t.x[i]! * k - (x - tx * k), py = t.y[i]! * k - (y - ty * k);
@@ -161,7 +162,35 @@ async function point({ s, x, y, i }: { s: number; x: number; y: number; i: numbe
   };
 }
 
+export interface Shadow { height: number; high: number; set: number }
+/**
+ * How tall something is from the shadow behind it in a side scan picture. The sonar's own height, the shadow's end and the thing make two triangles of the same shape.
+ * The ping that saw it is the one the line points straight back to.
+ */
+async function shadow({ a, b }: { a: [number, number]; b: [number, number] }): Promise<Shadow | null> {
+  const cos = Math.cos((a[1] * Math.PI) / 180) * 111_320, flat = (p: [number, number]): [number, number] => [(p[0] - a[0]) * cos, (p[1] - a[1]) * 110_950], [bx, by] = flat(b), long = Math.hypot(bx, by);
+  if (!(long > 0.1 && long < 300)) return null;
+  let best: Shadow | null = null, least = Infinity;
+  for (const d of visible().filter((d) => d.kind === "image" && d.points !== null)) {
+    const k = d.columns.findIndex((c) => c.name === HEIGHT), n = 2 ** d.points!, reach = 300 / cos / 360, at = (p: [number, number]) => [(p[0] / 360 + 0.5) * n, (0.5 - Math.log(Math.tan(Math.PI / 4 + (p[1] * Math.PI) / 360)) / (2 * Math.PI)) * n] as const, [ax, ay] = at(a), r = reach * n;
+    if (k < 0) continue;
+    for (let y = Math.floor(ay - r); y <= Math.floor(ay + r); y++) for (let x = Math.floor(ax - r); x <= Math.floor(ax + r); x++) {
+      const t = inside(d.bounds, d.points!, x, y) ? await pointsOf(d, x, y).catch(() => null) : null;
+      if (t) for (let i = 0; i < t.count; i++) {
+        const lng = ((x + t.x[i]!) / n) * 360 - 180, lat = (Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + t.y[i]!)) / n))) * 180) / Math.PI, [px, py] = flat([lng, lat]), high = (t.columns[k] as Float32Array)[i]!;
+        // How far along the line and beside it the ping is. It has to be on the far side of the thing from the shadow.
+        const along = (px * bx + py * by) / long, beside = Math.abs(px * by - py * bx) / long, back = -along;
+        if (!(back > 0) || !(high > 0) || beside > 2 + back * 0.05) continue;
+        const score = beside + back * 0.02;
+        if (score < least) (least = score), (best = { set: d.id, high, height: (high * long) / (back + long) });
+      }
+    }
+  }
+  return best;
+}
+
 answer({
+  shadow,
   scene(next: Scene) {
     scene = next;
     ramps = new Map(next.sets.map((d) => [d.id, ramp(d.colours)]));

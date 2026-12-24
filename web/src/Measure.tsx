@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type PointerEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type PointerEvent, type ReactNode } from "react";
 import { bearing, distance, formatBearing, formatDistance, samplePath, type DistanceUnit, type LngLat } from "../../shared/geo.ts";
 import type { DepthSample } from "../../shared/types.ts";
 import { api } from "./api.ts";
@@ -13,10 +13,12 @@ interface Props {
   onPath: (p: LngLat[]) => void;
   onHover: (p: LngLat | null) => void;
   onClose: () => void;
+  /** Shown under the figures. */
+  children?: ReactNode;
 }
 const SAMPLES = 240;
 
-export function Measure({ path, hasDepth, unit, onUnit, onPath, onHover, onClose }: Props) {
+export function Measure({ path, hasDepth, unit, onUnit, onPath, onHover, onClose, children }: Props) {
   const samples = useMemo(() => samplePath(path, SAMPLES), [path]);
   const [depths, setDepths] = useState<DepthSample[] | null>(null);
   useEffect(() => {
@@ -45,6 +47,7 @@ export function Measure({ path, hasDepth, unit, onUnit, onPath, onHover, onClose
       {path.length > 1 && hasDepth && (depths && depths.length === samples.length
         ? <Profile samples={samples} depths={depths} total={total} unit={unit} onHover={onHover} corners={legs.slice(0, -1).reduce<number[]>((a, l) => [...a, (a.at(-1) ?? 0) + l.length], [])} />
         : <div className="profile loading">Reading depths…</div>)}
+      {children}
     </section>
   );
 }

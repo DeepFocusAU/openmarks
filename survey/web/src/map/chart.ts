@@ -6,7 +6,7 @@ import type { DepthSample, LayerStatus } from "../../../../shared/types.ts";
 import { Chart, EMPTY, iconId, ownSpacing, SPACING, type ChartEvents, type ChartMark, type LayerSettings } from "../../../../web/src/chart.ts";
 import type { Ring } from "../../../shared/types.ts";
 import { caller } from "../rpc.ts";
-import type { PointInfo, Scene } from "./worker.ts";
+import type { PointInfo, Scene, Shadow } from "./worker.ts";
 
 /** The OpenMarks chart, with surveys, their points and very many targets on it. */
 const worker = caller(() => new Worker(new URL("./worker.ts", import.meta.url), { type: "module" }));
@@ -21,6 +21,8 @@ for (const [scheme, method] of [["survey-view", "view"], ["survey-dem", "dem"], 
 
 /** Reads depths off the surveys being shown. */
 export const surveyDepths = (points: LngLat[]) => worker.ask<DepthSample[]>("depths", { at: points });
+
+export const shadowOf = (a: LngLat, b: LngLat) => worker.ask<Shadow | null>("shadow", { a, b });
 
 export interface Outline { id: number; name: string; color: string; rings: Ring[]; /** Whether its data shows, which a tint would discolour. */ drawn: boolean }
 
@@ -101,6 +103,9 @@ export class SurveyChart extends Chart {
     // Far out, a hundred thousand symbols would hide the map, and each other.
     map.addLayer({ id: "dots", type: "circle", source: "marks", maxzoom: 11, paint: { "circle-color": COLOUR, "circle-stroke-color": "#fff", "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 1.8, 8, 3, 11, 5.5], "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 4, 0.3, 8, 0.8, 11, 1.4] } }, "marks");
     map.setLayerZoomRange("marks", 11, 24);
+    map.addSource("finds", { type: "geojson", data: EMPTY });
+    map.addLayer({ id: "finds", type: "circle", source: "finds", paint: { "circle-color": "rgba(255,255,255,.05)", "circle-radius": ["case", ["get", "now"], 17, 12], "circle-stroke-width": ["case", ["get", "now"], 4, 2.5], "circle-stroke-color": ["case", ["get", "on"], "#ff2e7e", "#5b6b78"] } });
+    map.addLayer({ id: "find-names", type: "symbol", source: "finds", minzoom: 13, layout: { "text-field": ["get", "n"], "text-font": ["Noto Sans Regular"], "text-size": 12, "text-anchor": "left", "text-offset": [1.4, 0] }, paint: { "text-color": "#0b2233", "text-halo-color": "#fff", "text-halo-width": 1.8 } });
     map.addSource("ghost", { type: "geojson", data: EMPTY });
     map.addLayer({ id: "ghost", type: "symbol", source: "ghost", layout: { "icon-image": ["get", "icon"], "icon-allow-overlap": true, "icon-ignore-placement": true } });
   }
@@ -123,6 +128,13 @@ export class SurveyChart extends Chart {
       const all = o.rings.flat(), xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
       return all.length ? [Chart.point([(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2], { name: o.name })] : [];
     })));
+  }
+  /** Rings things that may become targets. */
+  setFinds(list: { at: LngLat; on: boolean }[], now: number | null) {
+    this.set("finds", list.map((f, i) => Chart.point(f.at, { i, n: String(i + 1), on: f.on, now: i === now })));
+  }
+  findAt(at: LngLat): number | null {
+    return (this.under(this.map.project(at), ["finds"], 6)[0]?.properties.i as number | undefined) ?? null;
   }
   private under(p: { x: number; y: number }, layers: string[], pad = 0) {
     const there = layers.filter((l) => this.map.getLayer(l));

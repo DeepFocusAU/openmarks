@@ -1,5 +1,6 @@
 import { answer, type Call } from "../rpc.ts";
-import { inspect, load, type Choices, type Named } from "./load.ts";
+import { derive, inspect, load, type Choices, type Derive, type Job, type Named } from "./load.ts";
+import { figures, find, Stored, type Kept, type Search } from "./stored.ts";
 import { bundle, type Tile } from "./tiles.ts";
 
 /** Reads and works through survey files, however long it takes, while the page and the map carry on. */
@@ -22,9 +23,26 @@ let webp: Promise<boolean> | undefined;
 /** Safari can't write WebP, so there pictures are kept as PNG. */
 const canWebp = () => (webp ??= new OffscreenCanvas(1, 1).convertToBlob({ type: "image/webp" }).then((b) => b.type === "image/webp", () => false));
 
+const get = (id: number) => async (z: number, x: number, y: number) => {
+  const r = await fetch(`/tiles/survey/${id}/grid/${z}/${x}/${y}`);
+  if (r.status === 404 || r.status === 204) return null;
+  if (!r.ok) throw new Error("The survey's data couldn't be read. Try again.");
+  const b = new Uint8Array(await r.arrayBuffer());
+  return b.length ? b : null;
+};
+
 answer({
+  find: ({ of, search, readings }: { of: Kept; search: Search; readings: boolean }, { abort, tell }: Call) => find(new Stored(of, get(of.id)), search, readings, tell, () => abort.aborted),
+  /** For the finest survey that has something there. */
+  async figures({ of, ring, level }: { of: Kept[]; ring: [number, number][]; level: number | null }) {
+    for (const k of of) {
+      const f = await figures(new Stored(k, get(k.id)), ring, level);
+      if (f) return { id: k.id, ...f };
+    }
+    return null;
+  },
   inspect: ({ files, near }: { files: Named[]; near: [number, number] }) => inspect(files, near),
-  async load({ id, files, choices }: { id: number; files: Named[]; choices: Choices }, { abort, tell }: Call) {
+  async load({ id, files, choices, derived }: { id: number; files: Named[]; choices: Choices; derived?: Derive }, { abort, tell }: Call) {
     let waiting: Tile[] = [], size = 0, last = 0;
     const sending = new Set<Promise<void>>();
     let failed: Error | null = null;
@@ -42,7 +60,7 @@ answer({
       last = Date.now();
       tell({ step, fraction });
     };
-    const result = await load(files, choices, {
+    const job: Job = {
       progress: (step, f) => progress(step, f * 0.85),
       stopped: () => abort.aborted || failed !== null,
       async encode(picture, side) {
@@ -56,7 +74,8 @@ answer({
         size += tile[4].length;
         if (size > PACK || waiting.length > 200) await push();
       },
-    }).catch((e: Error) => { throw failed ?? e; });
+    };
+    const result = await (derived ? derive(derived, get, job) : load(files, choices, job)).catch((e: Error) => { throw failed ?? e; });
     await push();
     await Promise.all(sending);
     if (failed) throw failed;
