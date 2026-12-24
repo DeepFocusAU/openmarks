@@ -150,9 +150,9 @@ abstract class Server
         return $this->layers ??= new Layers($this->config['depthDir'] ?? $this->config['dataDir'] . '/depth', $this->config['dataDir'] . '/cache');
     }
     /** The request's JSON as an array, which is empty when there is none. */
-    protected function body(): array
+    protected function body(int $limit = 1 << 20): array
     {
-        $raw = $this->bytes(1 << 20);
+        $raw = $this->bytes($limit);
         if ($raw === '') return [];
         $v = json_decode($raw, true);
         if ($v === null && strtolower(trim($raw)) !== 'null') throw new HttpError(400, "That request couldn't be read.");
