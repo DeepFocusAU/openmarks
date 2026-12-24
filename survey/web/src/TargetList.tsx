@@ -137,7 +137,7 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
             <div className="row">
               {canEdit && <button type="button" className="btn primary" disabled={locked} onClick={() => setMoving(true)}>Move to…</button>}
               {canEdit && <button type="button" className="btn" disabled={locked} onClick={() => onPublish(chosen)}><Icon name="share" />Publish</button>}
-              <button type="button" className="btn" disabled={!chosen.length} onClick={() => onExport(chosen)}><Icon name="download" />Export</button>
+              <button type="button" className="icon-btn" aria-label="Export selected targets" title="Export" disabled={!chosen.length} onClick={() => onExport(chosen)}><Icon name="download" /></button>
               {canEdit && <button type="button" className="icon-btn" aria-label="Delete selected targets" disabled={locked} onClick={() => setAsking(true)}><Icon name="trash" /></button>}
             </div>
           </>
@@ -158,8 +158,8 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
 
 /** Moves targets to another category. What they brought with them stays on them. */
 export function MoveDialog({ targets, library, busy, problem, onMove, onClose }: { targets: Target[]; library: Library; busy: boolean; problem: string | null; onMove: (set: Change["set"], where: string) => Promise<void>; onClose: () => void }) {
-  const { categories } = library, same = <K extends keyof Target>(k: K) => (targets.every((t) => t[k] === targets[0]![k]) ? targets[0]![k] : null);
-  const [place, setPlace] = useState<Place>({ categoryId: same("categoryId"), groupId: same("groupId"), kindId: same("kindId") });
+  const { categories } = library, same = <K extends keyof Target>(k: K) => (targets.every((t) => t[k] === targets[0]![k]) ? targets[0]![k] : undefined);
+  const [place, setPlace] = useState<Partial<Place>>({ categoryId: same("categoryId"), groupId: same("groupId"), kindId: same("kindId") });
   const [ranking, setRanking] = useState<number | null>(null);
   const [source, setSource] = useState("");
   const main = categories.get(place.categoryId ?? 0), blank = targets.filter((t) => !t.source).length, unranked = targets.filter((t) => !t.ranking).length;
@@ -168,14 +168,15 @@ export function MoveDialog({ targets, library, busy, problem, onMove, onClose }:
       <form className="form" onSubmit={(e) => {
         e.preventDefault();
         const cleared = main && /not wreck|clear/i.test(main.name);
-        void onMove({ ...place, ...(ranking !== null && { ranking }), ...(source.trim() && { source: source.trim() }), ...(cleared && { notWreck: true }) }, main?.name ?? "no category");
+        const chosen = Object.fromEntries(Object.entries(place).filter(([, v]) => v !== undefined));
+        void onMove({ ...chosen, ...(ranking !== null && { ranking }), ...(source.trim() && { source: source.trim() }), ...(cleared && { notWreck: true }) }, main?.name ?? "no category");
       }}>
         <CategoryPick place={place} categories={categories} onChange={setPlace} />
         <p className="hint">Each keeps its source, ranking, survey and what was first recorded about it.</p>
         {main?.second === "source" && blank > 0 && <label className="field"><span>Source for the {blank === targets.length ? "targets" : `${blank} without one`}</span><input value={source} onChange={(e) => setSource(e.target.value)} disabled={blank !== targets.length} maxLength={500} placeholder={blank === targets.length ? "A place, person or survey" : "Select those alone to set it"} /></label>}
         {main?.third === "ranking" && unranked === targets.length && <label className="field"><span>Ranking</span><RankingSelect value={ranking ?? 0} onChange={setRanking} /></label>}
         <Problem text={problem} />
-        <button className="btn primary" disabled={busy}>{busy ? "Moving…" : "Move"}</button>
+        <button className="btn primary" disabled={busy || place.categoryId === undefined}>{busy ? "Moving…" : "Move"}</button>
       </form>
     </Dialog>
   );

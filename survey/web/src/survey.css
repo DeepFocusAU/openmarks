@@ -58,3 +58,11 @@
 .panel-head nav { gap: 18px; }
 .panel-head { overflow: hidden; }
 @media (max-width: 360px) { .panel-head nav { gap: 13px; } .panel-head nav button { font-size: 1rem; } }
+
+/* A target's buttons, and those for a selection, stay on one line in a narrow panel. */
+.panel { container: panel / inline-size; }
+@container panel (max-width: 21.25rem) {
+  .view-foot .row, .view-foot.row { gap: 6px; }
+  .view-foot .row:has(> .icon-btn) .btn .icon, .view-foot.row:has(> .icon-btn) .btn .icon { display: none; }
+  .view-foot .row .btn, .view-foot.row .btn { padding-inline: 7px; }
+}

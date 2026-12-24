@@ -71,7 +71,7 @@ function OpenMarks({ start }: { start: boolean }) {
   return (
     <section className="form people" aria-label="OpenMarks">
       <h3>OpenMarks</h3>
-      {link.url ? <div className="row"><span>Publishes to {link.username}<small>{link.url.replace(/^https?:\/\//, "")}</small></span><button type="button" className="link" disabled={busy} onClick={() => attempt(() => askJson("DELETE", "/api/openmarks"))}>Disconnect</button></div>
+      {link.url ? <div className="row"><span>Publishes to {link.username} at <small>{link.url.replace(/^https?:\/\//, "")}</small></span><button type="button" className="link" disabled={busy} onClick={() => attempt(() => askJson("DELETE", "/api/openmarks"))}>Disconnect</button></div>
         : !open ? <><small>Targets can be published to an OpenMarks website as marks, in collections.</small><button type="button" className="btn" onClick={() => setOpen(true)}>Connect OpenMarks</button></>
           : <form className="form" onSubmit={(e: FormEvent) => { e.preventDefault(); void attempt(() => askJson("POST", "/api/openmarks", { ...f, url: /^https?:\/\//i.test(f.url) ? f.url : `https://${f.url}` })); }}>
             <label className="field"><span>Address of OpenMarks</span><input value={f.url} onChange={(e) => setF({ ...f, url: e.target.value })} inputMode="url" autoCapitalize="none" spellCheck={false} placeholder="marks.example.com" required /></label>
