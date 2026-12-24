@@ -14,7 +14,7 @@ if (IPHONE) serveTiles();
 const STYLE_URL = "https://tiles.openfreemap.org/styles/positron";
 const LAND = "#efe6cf";
 const PLAIN_STYLE: StyleSpecification = { version: 8, sources: {}, layers: [{ id: "background", type: "background", paint: { "background-color": "#dde2e4" } }] };
-const EMPTY = { type: "FeatureCollection" as const, features: [] };
+export const EMPTY = { type: "FeatureCollection" as const, features: [] };
 
 /** Shallow to deep, evenly spaced over the depth range being shown. */
 export const PALETTES = {
@@ -64,14 +64,14 @@ const isBackdrop = (id: string) => id.startsWith("backdrop-");
 
 export type Density = "off" | "fewer" | "normal" | "more" | "custom";
 /** Metres between lines, and between the heavier labelled lines, from each zoom level in. */
-const SPACING: Record<Exclude<Density, "off" | "custom">, Record<number, [number, number]>> = {
+export const SPACING: Record<Exclude<Density, "off" | "custom">, Record<number, [number, number]>> = {
   fewer: { 4: [2000, 4000], 7: [500, 1000], 9: [100, 500], 10: [50, 200], 11: [20, 100], 12: [10, 50], 14: [5, 20], 15: [2, 10] },
   normal: { 4: [1000, 5000], 6: [500, 1000], 8: [100, 500], 9: [50, 200], 10: [20, 100], 11: [10, 50], 12: [5, 25], 13: [5, 20], 14: [2, 10], 15: [1, 5] },
   more: { 4: [500, 1000], 6: [200, 1000], 8: [50, 200], 9: [20, 100], 10: [10, 50], 11: [5, 25], 12: [2, 10], 13: [1, 5], 15: [0.5, 5] },
 };
 
 /** The spacing a person asked for. Further out, it's multiplied until the lines no longer merge into a solid colour. */
-function ownSpacing(step: number): Record<number, [number, number]> {
+export function ownSpacing(step: number): Record<number, [number, number]> {
   return Object.fromEntries(Object.entries(SPACING.more).map(([zoom, [least]]) => {
     const k = [1, 2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000, 5000, 10000].find((k) => k * step >= least / 5) ?? 10000;
     return [zoom, [k * step, k * step * 5]];
@@ -100,7 +100,7 @@ export interface LayerSettings {
 export type Padding = { top: number; bottom: number; left: number; right: number };
 /** A mark as it's drawn, with any colours its collection gives it. */
 export type ChartMark = Mark & { color?: string | null; label?: string | null };
-const iconId = (m: ChartMark) => `${m.type}-${m.confirmed}${m.color ? `-${m.color}` : ""}`;
+export const iconId = (m: ChartMark) => `${m.type}-${m.confirmed}${m.color ? `-${m.color}` : ""}`;
 
 export interface ChartEvents {
   move: (p: LngLat | null) => void;
@@ -181,10 +181,13 @@ export class Chart {
     });
   }
 
-  private markAt(point: maplibregl.Point): number | null {
-    if (!this.map.getLayer("marks")) return null;
+  /** The layers whose marks can be pressed. */
+  protected pressable = ["marks"];
+  protected markAt(point: maplibregl.Point): number | null {
+    const layers = this.pressable.filter((l) => this.map.getLayer(l));
+    if (!layers.length) return null;
     const pad = matchMedia("(pointer: coarse)").matches ? 14 : 3;
-    const hits = this.map.queryRenderedFeatures([[point.x - pad, point.y - pad], [point.x + pad, point.y + pad]], { layers: ["marks"] });
+    const hits = this.map.queryRenderedFeatures([[point.x - pad, point.y - pad], [point.x + pad, point.y + pad]], { layers });
     let best: number | null = null, bestDistance = Infinity;
     for (const f of hits) {
       const p = this.map.project((f.geometry as GeoJSON.Point).coordinates as LngLat);
@@ -206,9 +209,9 @@ export class Chart {
   }
 
   private attribution: maplibregl.AttributionControl | null = null;
-  private dem: InstanceType<typeof mlcontour.DemSource> | null = null;
+  protected dem: InstanceType<typeof mlcontour.DemSource> | null = null;
   private imageIds: string[] = [];
-  private density: Density = "normal";
+  protected density: Density = "normal";
 
   /** Puts the depth and image layers on the map, replacing any from before. */
   setSources(status: LayerStatus) {
@@ -230,7 +233,7 @@ export class Chart {
     const layers = map.getStyle().layers;
     const water = layers.findIndex((l) => l.id === "water");
     const above = layers.slice(water + 1).find((l) => !isBackdrop(l.id))?.id, under = layers.find((l) => l.type === "symbol")?.id;
-    const hasDepth = status.layers.some((l) => l.kind === "depth");
+    const hasDepth = this.alwaysDepth || status.layers.some((l) => l.kind === "depth");
     if (hasDepth) this.addDepth(status, above);
     // Images go over the depth colours, under the contour lines. The first listed is the finest, so it goes on top.
     for (const l of status.layers.filter((l) => l.kind === "image").reverse()) {
@@ -250,27 +253,36 @@ export class Chart {
       }, under);
   }
 
-  private step = 5;
-  private contourTiles = () => [this.dem!.contourProtocolUrl({
-    thresholds: this.density === "custom" ? ownSpacing(this.step) : SPACING[this.density === "off" ? "normal" : this.density], contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 1,
+  /** What OpenSurvey does differently, because its own surveys join the depths and are finer than the chart. */
+  protected alwaysDepth = false;
+  protected contourZoom = 15;
+  /** Zooms where contour lines follow every sample. */
+  protected close = (z: number): boolean => z === 14;
+  protected manager: InstanceType<typeof mlcontour.DemSource>["manager"] | null = IPHONE ? contourManager : null;
+  protected terrain = (s: RasterDEMSourceSpecification): RasterDEMSourceSpecification => s;
+
+  protected step = 5;
+  protected thresholds = () => (this.density === "custom" ? ownSpacing(this.step) : SPACING[this.density === "off" ? "normal" : this.density]);
+  protected contourTiles = () => [this.dem!.contourProtocolUrl({
+    thresholds: this.thresholds(), contourLayer: "contours", elevationKey: "ele", levelKey: "level", overzoom: 1,
   })];
 
-  private addDepth(status: LayerStatus, above: string | undefined) {
+  protected addDepth(status: LayerStatus, above: string | undefined) {
     const { map } = this;
     const { maxzoom } = status, url = `${location.origin}/tiles/depth/{z}/{x}/{y}.webp?v=${status.version}`;
     // Each tile's lines also need the tiles around it. On a phone without a connection those may be outside the downloaded area, so it does without.
-    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, sparse: PHONE, worker: !IPHONE, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
-    if (IPHONE) this.dem.manager = contourManager;
+    this.dem = new mlcontour.DemSource({ url, encoding: "terrarium", maxzoom, sparse: PHONE, worker: !this.manager, cacheSize: 120, timeoutMs: 60_000, id: `depth-${status.version}` });
+    if (this.manager) this.dem.manager = this.manager;
     const { contourProtocolV4, contourProtocolId } = this.dem;
     maplibregl.addProtocol(contourProtocolId, (request, abort) => {
       // Up close the lines use every sample, so small rocks keep theirs. Further out, half as many look the same and need far fewer tiles.
-      const close = request.url.startsWith(`${contourProtocolId}://14/`);
+      const close = this.close(Number(request.url.slice(contourProtocolId.length + 3).split("/")[0]));
       return contourProtocolV4(close ? { ...request, url: request.url.replace("overzoom=1", "overzoom=0") } : request, abort);
     });
     const source: RasterDEMSourceSpecification = { type: "raster-dem", encoding: "terrarium", tileSize: 512, maxzoom, tiles: [url] };
     // Colours, shading and 3D sample tiles differently, so each needs its own copy of the source.
-    for (const id of ["depth", "relief", "terrain"]) map.addSource(id, source);
-    map.addSource("contours", { type: "vector", maxzoom: 15, tiles: this.contourTiles() });
+    for (const id of ["depth", "relief", "terrain"]) map.addSource(id, id === "terrain" ? this.terrain(source) : source);
+    map.addSource("contours", { type: "vector", maxzoom: this.contourZoom, tiles: this.contourTiles() });
     const add = (l: LayerSpecification) => map.addLayer(l, above);
     add({ id: "depth-shading", type: "color-relief", source: "depth", paint: { "color-relief-color": reliefColor(depthScale("chart", null)) } });
     add({ id: "depth-highlight", type: "color-relief", source: "depth", layout: { visibility: "none" }, paint: { "color-relief-color": highlightColor([0, 10]) } });
@@ -326,7 +338,7 @@ export class Chart {
     }
   }
 
-  private addOverlays() {
+  protected addOverlays() {
     const { map } = this;
     for (const id of ["marks", "zones", "picked", "selected", "measure", "measure-points", "draft"]) map.addSource(id, { type: "geojson", data: EMPTY });
     const magenta = "#b0127b";
@@ -354,9 +366,8 @@ export class Chart {
   private images = new Set<string>();
   /** Draws the symbols of marks whose collection has its own colour, the first time each is needed. */
   private async addColours(marks: ChartMark[]) {
-    await Promise.all(marks.map(async (m) => {
-      const id = iconId(m);
-      if (!m.color || this.images.has(id)) return;
+    const needed = new Map(marks.flatMap((m) => (m.color && !this.images.has(iconId(m)) ? [[iconId(m), m] as const] : [])));
+    await Promise.all([...needed].map(async ([id, m]) => {
       this.images.add(id);
       const img = new Image(64, 64);
       img.src = symbolUrl(m.type, m.confirmed, 64, m.color);
@@ -365,17 +376,17 @@ export class Chart {
     }));
   }
 
-  private set(source: string, features: GeoJSON.Feature[]) {
+  protected set(source: string, features: GeoJSON.Feature[]) {
     (this.map.getSource(source) as GeoJSONSource | undefined)?.setData({ type: "FeatureCollection", features });
   }
-  private static point = (p: LngLat, properties = {}): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "Point", coordinates: p } });
+  protected static point = (p: LngLat, properties = {}): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "Point", coordinates: p } });
 
-  private shown: ChartMark[] = [];
+  protected shown: ChartMark[] = [];
   setMarks(marks: ChartMark[]) {
     this.shown = marks;
     void this.addColours(marks).then(() => { if (this.shown === marks) this.drawMarks(); });
   }
-  private drawMarks(moved?: { id: number; to: LngLat }) {
+  protected drawMarks(moved?: { id: number; to: LngLat }) {
     this.set("marks", this.shown.map((m) => Chart.point(m.id === moved?.id ? moved.to : [m.lng, m.lat], {
       id: m.id, name: m.name, icon: iconId(m), ...(m.label && { label: m.label, halo: isLight(m.label) ? "rgba(11,34,51,.9)" : "rgba(255,255,255,.92)" }),
     })));

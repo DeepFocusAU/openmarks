@@ -1,7 +1,7 @@
 import type { MarkType } from "../../shared/types.ts";
 
 /** Each type has its own shape as well as its own colour, so neither has to be read alone. */
-const GLYPHS: Record<MarkType, { color: string; draw: string }> = {
+export const GLYPHS: Record<MarkType, { color: string; draw: string }> = {
   // Diver-down flag
   "dive site": { color: "#c8281e", draw: `<path d="M9.500 9h13v10.500h-13zM9.500 9v15" stroke="INK" stroke-width="1.800" fill="INK"/><path d="M10 9.600 22 19" stroke="BASE" stroke-width="2.600"/>` },
   // Stepped reef

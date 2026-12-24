@@ -1,4 +1,5 @@
 import type { ItemKind } from "../../shared/types.ts";
+import { brand } from "./brand.ts";
 
 /** The mark or collection that a web address opens, such as /#mark=12. */
 export interface Target { kind: ItemKind; id: number }
@@ -25,7 +26,7 @@ export function forgetApp() {
   if (appChallenge(location.hash)) history.replaceState(null, "", location.pathname);
 }
 /** Names the app itself, so that Android can't hand the code to another one. */
-export const appLink = (code: string) => `intent://signed-in?code=${code}#Intent;scheme=openmarks;package=au.openmarks;end`;
+export const appLink = (code: string) => `intent://signed-in?code=${code}#Intent;scheme=${brand.scheme};package=${brand.package};end`;
 
 /** Kept for the tab, because signing in with Google leaves the page and comes back without the address. */
 const KEY = "openmarks.target";

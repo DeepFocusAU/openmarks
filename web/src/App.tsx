@@ -1,65 +1,32 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { formatPosition } from "../../shared/coords.ts";
 import { circle, inside, type LngLat } from "../../shared/geo.ts";
-import { type Collection, type DepthSample, type GoogleOutcome, type Me, type LayerStatus, type Mark } from "../../shared/types.ts";
-import { api, ApiError, setSignedOutHandler } from "./api.ts";
+import { type Collection, type DepthSample, type LayerStatus, type Mark } from "../../shared/types.ts";
+import { api } from "./api.ts";
 import { leaving } from "./back.ts";
 import { Chart, depthScale, loadStyle, type Padding } from "./chart.ts";
 import { ChartPanel } from "./ChartPanel.tsx";
 import { Collections } from "./Collections.tsx";
 import { AccountDialog, ExportDialog, ImportDialog, LayerDialog } from "./Dialogs.tsx";
-import { appChallenge, appLink, forgetApp, hashOf, publicToken, takeTarget, targetOf, type Target, waitingApp } from "./links.ts";
+import { appChallenge, hashOf, publicToken, takeTarget, targetOf, type Target } from "./links.ts";
 import { GoToDialog } from "./GoTo.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { LocationButton, movedOn, useLocation } from "./Location.tsx";
 import { applyFilter, NO_FILTER, oneCollection, type Filter } from "./filter.ts";
 import { FilterDialog } from "./Filters.tsx";
+import { Gate, invited, inviteIn, news, oldNews } from "./SignIn.tsx";
 import { MarkList } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
-import { watchBrowserSignIn } from "./phone/api.ts";
 import { PhoneDialog, SyncButton, UpdateNotice } from "./phone/Phone.tsx";
+import { SheetHandle, type Sheet } from "./Sheet.tsx";
 import { DrawBar, SelectBar, type Draw } from "./Select.tsx";
 import { markSharedWith, NO_SHARING, ShareDialog } from "./Share.tsx";
 import { PublicPage } from "./Public.tsx";
 import { HiddenContext, useHidden } from "./Visibility.tsx";
 import { Readout, type Pointer } from "./Readout.tsx";
 import { depthText, load, store, useSettings } from "./settings.ts";
-import { CollectionsContext, Dialog, FormatToggle, GoogleLogo, Icon, isPhone, lookOf, Problem } from "./ui.tsx";
-
-const OUTCOMES: Record<GoogleOutcome, string> = {
-  connected: "Google is connected. You can now sign in with it.",
-  unconnected: "That Google account isn't connected to a login here. Sign in with your password and connect it from your account menu, or ask for an invite link.",
-  uninvited: "That invite link has been used, cancelled or has expired. Ask for a new one.",
-  off: "Your access has been turned off. Ask whoever invited you.",
-  taken: "That Google account is already connected to a different login.",
-  cancelled: "Google sign-in was cancelled.",
-  expired: "That Google sign-in took too long. Try again.",
-  offline: "Google couldn't be reached. Check the internet connection, or use your password.",
-  secret: "Google didn't accept the secret in google.json. Create a new one and replace the file.",
-  failed: "Google didn't complete the sign-in. Try again, or use your password.",
-};
-/** Set when the page was opened by coming back from Google, until the person has been told. */
-let returned = (() => {
-  const code = new URLSearchParams(location.search).get("google");
-  if (code === null || leaving) return null;
-  history.replaceState(null, "", location.pathname);
-  return code in OUTCOMES ? (code as GoogleOutcome) : null;
-})();
-
-/** An invite travels after the # so that it's never sent to, or logged by, any server on the way. */
-const inviteIn = (hash: string) => new URLSearchParams(hash.slice(1)).get("invite");
-/** Kept for the tab, because reloading, going back or a failed trip to Google would otherwise lose it, and with it the only way in. */
-const INVITE = "openmarks.invite";
-const invited = inviteIn(location.hash) ?? sessionStorage.getItem(INVITE);
-if (invited) sessionStorage.setItem(INVITE, invited);
-/** Set when the invite this tab opened turned out to be used or ended, so that a refusal by Google sign-in can say so. */
-const CLOSED = "openmarks.invite-closed";
-if (invited) sessionStorage.removeItem(CLOSED);
-function forgetInvite() {
-  sessionStorage.removeItem(INVITE);
-  if (inviteIn(location.hash)) history.replaceState(null, "", location.pathname);
-}
+import { CollectionsContext, Dialog, FormatToggle, Icon, isPhone, lookOf, Problem } from "./ui.tsx";
 
 /** A public link shows its one mark, whether or not the person has a login. */
 const viewing = publicToken(location.hash);
@@ -84,152 +51,15 @@ let early = (() => {
   return all;
 })();
 
-function Private() {
-  const [user, setUser] = useState<Me | null | undefined>(undefined);
-  const [invite, setInvite] = useState(invited);
-  const [app, setApp] = useState(PHONE ? null : waitingApp);
-  const load = () => api.me().then((me) => { forgetInvite(); sessionStorage.removeItem(CLOSED); setUser(me); }, () => { early = null; setUser(null); });
-  useEffect(() => {
-    setSignedOutHandler(() => setUser(null));
-    void load();
-  }, []);
-  if (user === undefined) return null;
-  if (user === null && invite) return <Join token={invite} onDone={load} onSignIn={() => setInvite(null)} />;
-  if (user && app) return <SignInApp challenge={app} username={user.username} onOther={() => void api.logout().finally(() => setUser(null))} onClose={() => { forgetApp(); setApp(null); }} />;
-  return user === null ? <SignIn onDone={load} forApp={!!app} /> : <Workspace key={user.username} username={user.username} admin={!!user.admin} onSignedOut={() => setUser(null)} />;
-}
-
-/** Shown in the phone's browser, when the Android app sent the person here to sign in. */
-function SignInApp({ challenge, username, onOther, onClose }: { challenge: string; username: string; onOther: () => void; onClose: () => void }) {
-  const [link, setLink] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
-  const [busy, setBusy] = useState(false);
-  return (
-    <main className="sign-in">
-      <form className="form" onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setProblem(null);
-        try {
-          const to = appLink((await api.deviceCode(challenge)).code);
-          forgetApp();
-          setLink(to);
-          location.href = to;
-        } catch (err) {
-          setProblem((err as Error).message);
-        }
-        setBusy(false);
-      }}>
-        <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
-        {link ? <><p>You can go back to the app now.</p><a className="btn primary" href={link}>Open the app</a></> : (
-          <>
-            <p>Sign the Android app on this phone in as <b>{username}</b>? It stays signed in until you sign it out.</p>
-            <Problem text={problem} />
-            <button className="btn primary" disabled={busy}>Sign in the app</button>
-            <button type="button" className="btn" onClick={onOther}>Use a different login</button>
-          </>
-        )}
-        <button type="button" className="link" onClick={onClose}>Stay on the website</button>
-      </form>
-    </main>
-  );
-}
-
-function SignIn({ onDone, forApp = false }: { onDone: () => void; forApp?: boolean }) {
-  const [server, setServer] = useState(IPHONE ? location.origin : import.meta.env.VITE_SITE ?? "");
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [problem, setProblem] = useState<string | null>(!returned ? null : returned === "unconnected" && sessionStorage.getItem(CLOSED)
-    ? "The invite link you opened has already been used, or is no longer valid, so this Google account can't join with it. Ask for a new invite link." : OUTCOMES[returned]);
-  const [busy, setBusy] = useState(false);
-  const [google, setGoogle] = useState(false);
-  useEffect(() => { api.loginOptions().then((o) => setGoogle(o.google), () => {}); }, []);
-  useEffect(() => (PHONE ? watchBrowserSignIn({ start: () => { setProblem(null); setBusy(true); }, done: onDone, fail: (text) => { setProblem(text); setBusy(false); } }) : undefined), []);
-  return (
-    <main className="sign-in">
-      <form className="form" onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setProblem(null);
-        try {
-          await api.login(username, password, server);
-          // Someone who came to connect Google is taken straight to where they can. Other news is old by now.
-          if (returned !== "unconnected") returned = null;
-          onDone();
-        } catch (err) {
-          setProblem((err as Error).message);
-          setBusy(false);
-        }
-      }}>
-        <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
-        {forApp && <p>Sign in to OpenMarks here, and the app will be signed in too.</p>}
-        {PHONE && !IPHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder="marks.example.com" required /><small>If OpenMarks runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as 192.168.1.20:8080. You only sign in once.</small></label>}
-        <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus={!PHONE} /></label>
-        <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
-        <Problem text={problem} />
-        <button className="btn primary" disabled={busy}>{!busy ? "Sign in" : PHONE ? "Copying your marks…" : "Signing in…"}</button>
-        {google && <button type="button" className="btn google" disabled={busy} onClick={() => { setProblem(null); api.googleSignIn(undefined, server).catch((e: Error) => setProblem(e.message)); }}><GoogleLogo />Sign in with Google</button>}
-      </form>
-    </main>
-  );
-}
-
-function Join({ token, onDone, onSignIn }: { token: string; onDone: () => void; onSignIn: () => void }) {
-  const [username, setUsername] = useState("");
-  const [password, setPassword] = useState("");
-  const [state, setState] = useState<"checking" | "open" | "closed">("checking");
-  // Back from Google without a login. Whether the invite still works is checked again below.
-  const [problem, setProblem] = useState<string | null>(!returned || returned === "uninvited" ? null
-    : returned === "unconnected" ? "That Google account doesn't have a login here yet. Choose Join with Google to make one." : OUTCOMES[returned]);
-  const [busy, setBusy] = useState(false);
-  const [google, setGoogle] = useState(false);
-  useEffect(() => {
-    api.checkInvite(token).then(() => setState("open"), (e: Error) => {
-      if (e instanceof ApiError && e.status === 404) {
-        forgetInvite();
-        sessionStorage.setItem(CLOSED, "1");
-      }
-      setProblem(e.message);
-      setState("closed");
-    });
-    returned = null;
-    api.loginOptions().then((o) => setGoogle(o.google), () => {});
-  }, [token]);
-  return (
-    <main className="sign-in">
-      <form className="form" onSubmit={async (e) => {
-        e.preventDefault();
-        setBusy(true);
-        setProblem(null);
-        try {
-          await api.join(token, username, password);
-          onDone();
-        } catch (err) {
-          setProblem((err as Error).message);
-          setBusy(false);
-        }
-      }}>
-        <h1><img src="/icon.svg" alt="" width={44} height={44} />OpenMarks</h1>
-        {state === "open" && (
-          <>
-            <p>You've been invited to OpenMarks, a chart for your own marine GPS marks. Choose how you'll sign in.</p>
-            {google && <button type="button" className="btn google" disabled={busy} onClick={() => api.googleSignIn(token).catch((e: Error) => setProblem(e.message))}><GoogleLogo />Join with Google</button>}
-            <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required maxLength={100} /></label>
-            <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={10} required /><small>At least 10 characters.</small></label>
-          </>
-        )}
-        <Problem text={problem} />
-        {state === "open" && <button className="btn primary" disabled={busy}>{busy ? "Joining…" : "Join"}</button>}
-        <button type="button" className="link" onClick={onSignIn}>I already have a login</button>
-      </form>
-    </main>
-  );
-}
+const Private = () => (
+  <Gate onSignedOut={() => { early = null; }}>
+    {(user, out) => <Workspace key={user.username} username={user.username} admin={!!user.admin} onSignedOut={out} />}
+  </Gate>
+);
 
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
 type Popup = { at: LngLat; depth: DepthSample | null };
 type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "filters" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | { name: "phone" } | { name: "share"; target: Target } | { name: "missing"; kind: Target["kind"] } | null;
-type Sheet = "low" | "half" | "full";
 
 const byName = (a: Mark, b: Mark) => a.name.localeCompare(b.name);
 /** Where this browser keeps which depth layers there were last time. */
@@ -246,8 +76,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const [view3d, setView3d] = useState(false);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
   const [view, setView] = useState<View>({ name: "marks" });
-  const [open, setOpen] = useState<Open>(returned && { name: "account", note: returned === "unconnected" ? undefined : OUTCOMES[returned] });
-  useEffect(() => { returned = null; }, []);
+  const [open, setOpen] = useState<Open>(() => news() && { name: "account", ...news() });
+  useEffect(oldNews, []);
   const [measure, setMeasure] = useState<LngLat[] | null>(null);
   const [picked, setPicked] = useState<Set<number> | null>(null);
   const [draw, setDraw] = useState<Draw | null>(null);
@@ -686,27 +516,5 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     </div>
     </HiddenContext>
     </CollectionsContext>
-  );
-}
-
-/** On a phone, the panel is a sheet that can be dragged or tapped between three heights. */
-function SheetHandle({ sheet, onSheet }: { sheet: Sheet; onSheet: (s: Sheet) => void }) {
-  const start = useRef<number | null>(null);
-  const order: Sheet[] = ["low", "half", "full"];
-  return (
-    <button type="button" className="sheet-handle" aria-label={sheet === "full" ? "Shrink the panel" : "Enlarge the panel"}
-      onPointerDown={(e) => { start.current = e.clientY; e.currentTarget.setPointerCapture(e.pointerId); }}
-      onPointerUp={(e) => {
-        const dy = start.current === null ? 0 : e.clientY - start.current;
-        start.current = null;
-        if (Math.abs(dy) < 12) return;
-        const next = order.indexOf(sheet) + (dy < 0 ? 1 : -1) * (Math.abs(dy) > innerHeight * 0.4 ? 2 : 1);
-        onSheet(order[Math.max(0, Math.min(2, next))]!);
-        e.currentTarget.dataset.dragged = "1";
-      }}
-      onClick={(e) => {
-        if (e.currentTarget.dataset.dragged) return void delete e.currentTarget.dataset.dragged;
-        onSheet(sheet === "low" ? "half" : sheet === "half" ? "full" : "low");
-      }}><span /></button>
   );
 }

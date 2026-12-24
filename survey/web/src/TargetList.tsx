@@ -1,0 +1,182 @@
+import { useCallback, useMemo, useRef, useState } from "react";
+import { formatPosition, type CoordFormat } from "../../../shared/coords.ts";
+import type { DistanceUnit } from "../../../shared/geo.ts";
+import { Dialog, Icon, Problem } from "../../../web/src/ui.tsx";
+import { radiusText } from "../../../web/src/Filters.tsx";
+import { OUTCOME_NAMES, OUTCOMES, RANKINGS, type Target } from "../../shared/types.ts";
+import { CategoryPick, mains, RankingSelect, type Place } from "./CategoryPick.tsx";
+import { levelName, NO_FILTER, second, third, type Filter } from "./filter.ts";
+import type { Change, Library } from "./library.ts";
+import { count, Mark1, pathOf } from "./looks.tsx";
+import { VirtualList } from "./VirtualList.tsx";
+
+export type Act = "move" | "publish" | "export";
+interface Props {
+  library: Library;
+  shown: Target[];
+  loading: boolean;
+  canEdit: boolean;
+  filter: Filter;
+  onFilter: (f: Filter) => void;
+  onFilters: () => void;
+  coords: CoordFormat;
+  unit: DistanceUnit;
+  picked: Set<number> | null;
+  onPicked: (p: Set<number> | null) => void;
+  chosen: Target[];
+  onOpen: (t: Target) => void;
+  onAdd: () => void;
+  onImport: () => void;
+  onExport: (t: Target[]) => void;
+  onPublish: (t: Target[]) => void;
+  /** Changes made together, which can be undone. */
+  onChange: (changes: Change[], done: string) => Promise<void>;
+}
+
+export function TargetList({ library, shown, loading, canEdit, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onPublish, onChange }: Props) {
+  const { categories, surveys } = library, total = library.targets.length;
+  const [asking, setAsking] = useState(false);
+  const [moving, setMoving] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<string | null>(null);
+  const patch = (p: Partial<Filter>) => onFilter({ ...filter, ...p });
+  const main = typeof filter.category === "number" ? categories.get(filter.category) : undefined;
+  // What there is to choose at the second and third level, of the targets in the category.
+  const [seconds, thirds] = useMemo(() => {
+    const a = new Set<string>(), b = new Set<string>();
+    if (main) for (const t of library.targets) if (t.categoryId === main.id) {
+      const s = second(t, main);
+      a.add(s);
+      if (filter.second === null || filter.second === s) b.add(third(t, main));
+    }
+    for (const [set, key] of [[a, filter.second], [b, filter.third]] as const) if (key !== null) set.add(key);
+    const list = (s: Set<string>) => [...s].map((k) => [k, levelName(k, categories)] as const).sort((x, y) => Number(x[0].length === 1) - Number(y[0].length === 1) || (x[0][0] === "r" ? y[0].localeCompare(x[0]) : x[1].localeCompare(y[1])));
+    return [list(a), list(b)];
+  }, [library.version, main, filter.second, filter.third]);
+  const chips: [string, Partial<Filter>][] = [
+    ...(filter.ranking !== null ? [[RANKINGS[filter.ranking], { ranking: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.result !== null ? [[filter.result === "cleared" ? "Not a wreck" : OUTCOME_NAMES[filter.result], { result: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.survey !== null ? [[filter.survey === "none" ? "Not from a survey" : surveys.get(filter.survey)?.name ?? "Deleted survey", { survey: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.source !== null ? [[filter.source || "No source", { source: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.near ? [[`Within ${radiusText(filter.near.km, unit)} of ${formatPosition(filter.near.at[1], filter.near.at[0], coords)}`, { near: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.area ? [["Inside the drawn area", { area: null }] as [string, Partial<Filter>]] : []),
+  ];
+  const toggle = (id: number) => {
+    const next = new Set(picked);
+    if (!next.delete(id)) next.add(id);
+    onPicked(next);
+  };
+  const latest = useRef({ onOpen, toggle });
+  latest.current = { onOpen, toggle };
+  const row = useCallback((t: Target) => {
+    const about = <><Mark1 target={t} categories={categories} /><span className="name"><span>{t.name}</span><small>{pathOf(t, categories)}</small></span></>;
+    return <li key={t.id} className="target">{picked
+      ? <label className="item"><input type="checkbox" checked={picked.has(t.id)} onChange={() => latest.current.toggle(t.id)} />{about}</label>
+      : <button type="button" className="item" onClick={() => latest.current.onOpen(t)}>{about}{t.publishedAt && <span className="published" title="In OpenMarks"><Icon name="share" /></span>}</button>}</li>;
+  }, [picked, categories, library.version]);
+
+  const n = count(chosen.length, "target"), locked = busy || !chosen.length || !canEdit;
+  const change = async (set: Change["set"], done: string) => {
+    setBusy(true);
+    setProblem(null);
+    try {
+      await onChange(chosen.map((t) => ({ id: t.id, set })), done);
+      setAsking(false);
+      setMoving(false);
+    } catch (e) {
+      setProblem((e as Error).message);
+    }
+    setBusy(false);
+  };
+
+  return (
+    <section className="view" aria-label="Targets">
+      <div className="filters">
+        <div className="search-row"><label className="search"><Icon name="search" /><input type="search" placeholder="Search targets" aria-label="Search targets" value={filter.text} onChange={(e) => patch({ text: e.target.value })} /></label>
+          <button type="button" className="btn" aria-pressed={chips.length > 0} onClick={onFilters}><Icon name="filter" />Filter</button></div>
+        <div className={main && thirds.length > 1 ? "selects" : "selects two"}>
+          <select aria-label="Category" value={filter.category ?? ""} onChange={(e) => patch({ category: e.target.value === "none" ? "none" : Number(e.target.value) || null, second: null, third: null })}>
+            <option value="">All categories</option>{mains(categories).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="none">No category</option>
+          </select>
+          {main && <select aria-label={main.second === "source" ? "Source" : "Group"} value={filter.second ?? ""} onChange={(e) => patch({ second: e.target.value || null, third: null })}>
+            <option value="">{main.second === "source" ? "All sources" : "All groups"}</option>{seconds.map(([k, name]) => <option key={k} value={k}>{name}</option>)}
+          </select>}
+          {main && thirds.length > 1 && <select aria-label={main.third === "ranking" ? "Ranking" : "Kind"} value={filter.third ?? ""} onChange={(e) => patch({ third: e.target.value || null })}>
+            <option value="">{main.third === "ranking" ? "All rankings" : "All kinds"}</option>{thirds.map(([k, name]) => <option key={k} value={k}>{name}</option>)}
+          </select>}
+        </div>
+        {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => patch(clear)}>{text}<Icon name="close" /></button>)}</div>}
+        <p className="count">
+          <span>{loading ? "Targets" : shown.length === total ? count(total, "target") : `${shown.length.toLocaleString("en-AU")} of ${count(total, "target")}`}</span>
+          {total > 0 && <button type="button" className="link" onClick={() => { onPicked(picked ? null : new Set()); setAsking(false); setProblem(null); }}>{picked ? "Done" : "Select"}</button>}
+          {!picked && shown.length > 0 && <button type="button" className="link" onClick={() => onExport(shown)}>Export</button>}
+          {picked && <button type="button" className="link" onClick={() => onPicked(new Set(chosen.length === shown.length ? [] : shown.map((t) => t.id)))}>{chosen.length === shown.length && shown.length ? "Clear" : "Select all"}</button>}
+        </p>
+      </div>
+      <VirtualList items={shown} row={row} top={filter} empty={loading ? "Loading the targets…" : total ? <>No targets match. <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
+        : canEdit ? "No targets yet. Add one on the map, or import a GPX, KML, KMZ or CSV file." : "No targets yet."} />
+      {(canEdit || picked) && <footer className={picked ? "view-foot bulk" : "view-foot row"}>
+        {!picked && <><button type="button" className="btn primary" onClick={onAdd}><Icon name="plus" />Add target</button><button type="button" className="btn" onClick={onImport}><Icon name="upload" />Import</button></>}
+        {picked && !asking && (
+          <>
+            <p className="count"><strong>{chosen.length.toLocaleString("en-AU")} selected</strong></p>
+            {canEdit && <div className="selects">
+              <select aria-label="Set result" value="" disabled={locked} onChange={(e) => {
+                const v = e.target.value;
+                void change(v === "cleared" ? { notWreck: true } : { outcome: (v === "none" ? "" : v) as Target["outcome"] }, `Changed the result of ${n}.`);
+              }}>
+                <option value="">Set result…</option>{OUTCOMES.map((o) => <option key={o} value={o || "none"}>{OUTCOME_NAMES[o]}</option>)}<option value="cleared">Not a wreck</option>
+              </select>
+              <select aria-label="Set ranking" value="" disabled={locked} onChange={(e) => change({ ranking: Number(e.target.value) }, `Ranked ${n} ${RANKINGS[Number(e.target.value)]!.toLowerCase()}.`)}>
+                <option value="">Set ranking…</option>{[4, 3, 2, 1, 0].map((r) => <option key={r} value={r}>{RANKINGS[r]}</option>)}
+              </select>
+              <select aria-label="Set survey" value="" disabled={locked} onChange={(e) => change({ surveyId: Number(e.target.value) || null }, `Changed the survey of ${n}.`)}>
+                <option value="">Set survey…</option><option value="none">None</option>{[...surveys.values()].sort((a, b) => a.name.localeCompare(b.name)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+              </select>
+            </div>}
+            <div className="row">
+              {canEdit && <button type="button" className="btn primary" disabled={locked} onClick={() => setMoving(true)}>Move to…</button>}
+              {canEdit && <button type="button" className="btn" disabled={locked} onClick={() => onPublish(chosen)}><Icon name="share" />Publish</button>}
+              <button type="button" className="btn" disabled={!chosen.length} onClick={() => onExport(chosen)}><Icon name="download" />Export</button>
+              {canEdit && <button type="button" className="icon-btn" aria-label="Delete selected targets" disabled={locked} onClick={() => setAsking(true)}><Icon name="trash" /></button>}
+            </div>
+          </>
+        )}
+        {picked && asking && (
+          <>
+            <p className="ask">Delete {n}? You can undo this straight afterwards.</p>
+            <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Keep them</button><button type="button" className="btn danger" disabled={busy} onClick={() => change({ deleted: true }, `Deleted ${n}.`)}>Delete {n}</button></div>
+          </>
+        )}
+        {busy && <p role="status" className="hint">Working…</p>}
+        <Problem text={problem} />
+      </footer>}
+      {moving && <MoveDialog targets={chosen} library={library} busy={busy} problem={problem} onClose={() => setMoving(false)} onMove={(set, where) => change(set, `Moved ${n} to ${where}.`)} />}
+    </section>
+  );
+}
+
+/** Moves targets to another category. What they brought with them stays on them. */
+export function MoveDialog({ targets, library, busy, problem, onMove, onClose }: { targets: Target[]; library: Library; busy: boolean; problem: string | null; onMove: (set: Change["set"], where: string) => Promise<void>; onClose: () => void }) {
+  const { categories } = library, same = <K extends keyof Target>(k: K) => (targets.every((t) => t[k] === targets[0]![k]) ? targets[0]![k] : null);
+  const [place, setPlace] = useState<Place>({ categoryId: same("categoryId"), groupId: same("groupId"), kindId: same("kindId") });
+  const [ranking, setRanking] = useState<number | null>(null);
+  const [source, setSource] = useState("");
+  const main = categories.get(place.categoryId ?? 0), blank = targets.filter((t) => !t.source).length, unranked = targets.filter((t) => !t.ranking).length;
+  return (
+    <Dialog title={`Move ${count(targets.length, "target")}`} onClose={onClose}>
+      <form className="form" onSubmit={(e) => {
+        e.preventDefault();
+        const cleared = main && /not wreck|clear/i.test(main.name);
+        void onMove({ ...place, ...(ranking !== null && { ranking }), ...(source.trim() && { source: source.trim() }), ...(cleared && { notWreck: true }) }, main?.name ?? "no category");
+      }}>
+        <CategoryPick place={place} categories={categories} onChange={setPlace} />
+        <p className="hint">Each keeps its source, ranking, survey and what was first recorded about it.</p>
+        {main?.second === "source" && blank > 0 && <label className="field"><span>Source for the {blank === targets.length ? "targets" : `${blank} without one`}</span><input value={source} onChange={(e) => setSource(e.target.value)} disabled={blank !== targets.length} maxLength={500} placeholder={blank === targets.length ? "A place, person or survey" : "Select those alone to set it"} /></label>}
+        {main?.third === "ranking" && unranked === targets.length && <label className="field"><span>Ranking</span><RankingSelect value={ranking ?? 0} onChange={setRanking} /></label>}
+        <Problem text={problem} />
+        <button className="btn primary" disabled={busy}>{busy ? "Moving…" : "Move"}</button>
+      </form>
+    </Dialog>
+  );
+}

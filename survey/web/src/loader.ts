@@ -1,0 +1,52 @@
+import { useSyncExternalStore } from "react";
+import type { Choices, Look, Named } from "./data/load.ts";
+import { library } from "./store.ts";
+import { askJson } from "./net.ts";
+import { caller } from "./rpc.ts";
+
+/** Survey files being worked on in the background, one after the other. */
+export interface Load { id: number; survey: number; name: string; state: "waiting" | "working" | "failed"; step: string; fraction: number; error?: string; files: Named[]; choices: Choices; dataset?: number; stop?: AbortController }
+let loads: Load[] = [], count = 0, busy = false;
+const watchers = new Set<() => void>(), worker = caller(() => new Worker(new URL("./data/worker.ts", import.meta.url), { type: "module" }));
+/** Files are looked at apart from the one being loaded, so choosing the next doesn't have to wait. */
+const looker = caller(() => new Worker(new URL("./data/worker.ts", import.meta.url), { type: "module" }));
+const set = (next: Load[]) => {
+  loads = next;
+  for (const w of watchers) w();
+};
+const patch = (id: number, p: Partial<Load>) => set(loads.map((l) => (l.id === id ? { ...l, ...p } : l)));
+export const useLoads = () => useSyncExternalStore((w) => (watchers.add(w), () => void watchers.delete(w)), () => loads);
+
+export const look = (files: Named[], near: [number, number], abort: AbortSignal) => looker.ask<Look>("inspect", { files, near }, { abort });
+export function start(survey: number, name: string, files: Named[], choices: Choices) {
+  set([...loads, { id: ++count, survey, name, state: "waiting", step: "Waiting", fraction: 0, files, choices }]);
+  void next();
+}
+async function next() {
+  const l = loads.find((l) => l.state === "waiting");
+  if (busy || !l) return;
+  busy = true;
+  const stop = new AbortController();
+  patch(l.id, { state: "working", step: "Starting", stop });
+  let made: number | undefined;
+  try {
+    made = (await askJson<{ id: number }>("POST", `/api/surveys/${l.survey}/datasets`, { name: l.name, kind: l.choices.kind })).id;
+    await worker.ask("load", { id: made, files: l.files, choices: l.choices }, { abort: stop.signal, tell: (p: { step: string; fraction: number }) => patch(l.id, p) });
+    set(loads.filter((x) => x.id !== l.id));
+    await library.refresh();
+  } catch (e) {
+    if (stop.signal.aborted) {
+      worker.end();
+      set(loads.filter((x) => x.id !== l.id));
+    } else patch(l.id, { state: "failed", error: (e as Error).message });
+    if (made) await library.deleteDataset(made).catch(() => {});
+  }
+  busy = false;
+  void next();
+}
+export const stop = (id: number) => {
+  const l = loads.find((l) => l.id === id);
+  if (l?.state === "working") l.stop?.abort();
+  else set(loads.filter((x) => x.id !== id));
+};
+addEventListener("beforeunload", (e) => { if (loads.some((l) => l.state !== "failed")) e.preventDefault(); });

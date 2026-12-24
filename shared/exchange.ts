@@ -149,6 +149,8 @@ export type ImportedMark = Omit<MarkInput, "collectionIds" | "type" | "confirmed
   createdAt?: string;
   updatedAt?: string;
   collections: string[];
+  /** The folders it was in, from the outermost in. Only in KML files that have some. */
+  folders?: string[];
   photos: Uint8Array[];
 };
 const MAX_XML = 50 * 2 ** 20;
@@ -181,6 +183,11 @@ const kids = (el: Element, name: string) =>
 const childText = (el: Element, name: string) => kids(el, name)[0]?.textContent?.trim() ?? "";
 const deep = (el: Element, name: string) => Array.from(el.getElementsByTagNameNS("*", name)) as Element[];
 
+function foldersOf(p: Element): { folders?: string[] } {
+  const out: string[] = [];
+  for (let up = p.parentNode as Element | null; up; up = up.parentNode as Element | null) if (up.localName === "Folder" && childText(up, "name")) out.unshift(childText(up, "name").slice(0, 200));
+  return out.length ? { folders: out } : {};
+}
 const base = (path: string) => path.split(/[\\/]/).pop()!.toLowerCase();
 
 function guessType(...hints: string[]): MarkType | null {
@@ -291,7 +298,7 @@ export function parseImport(bytes: Uint8Array): { marks: ImportedMark[]; ignored
         return file && !banners.has(base(path)) ? [file] : [];
       });
       add({
-        photos, collections: names(data.get("om:collections")),
+        photos, ...foldersOf(p), collections: names(data.get("om:collections")),
         name, lat: lat ?? NaN, lng: lng ?? NaN,
         type: ours ? guessType(data.get("om:type")!) : guessType(name),
         description: ours ? data.get("om:description") ?? "" : htmlToText(html),

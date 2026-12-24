@@ -230,7 +230,7 @@ final class Layers
     }
     public function maxzoom(): int
     {
-        return max(self::MIN_TOP_ZOOM, ...array_map(fn($s) => $s->info['maxzoom'], $this->depths()));
+        return max([self::MIN_TOP_ZOOM, ...array_map(fn($s) => $s->info['maxzoom'], $this->depths())]);
     }
     public function status(): array
     {

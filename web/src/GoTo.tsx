@@ -3,6 +3,7 @@ import { formatPosition, parseCoord, parsePosition, type CoordFormat } from "../
 import type { LngLat } from "../../shared/geo.ts";
 import type { Mark, Place } from "../../shared/types.ts";
 import { api } from "./api.ts";
+import { brand } from "./brand.ts";
 import { typeLabel } from "./symbols.ts";
 import { Dialog, FormatToggle, Icon, MarkSymbol, Problem } from "./ui.tsx";
 
@@ -15,10 +16,13 @@ interface Props {
   onGo: (p: LngLat) => void;
   onMark: (m: Mark) => void;
   onClose: () => void;
+  /** How to show what's found, when it isn't OpenMarks' own marks. */
+  look?: (m: Mark) => { icon: ReactNode; detail: string };
 }
 interface Result { key: string; icon: ReactNode; title: string; detail: string; go: () => void }
 
-export function GoToDialog({ marks, coords, onCoords, centre, onGo, onMark, onClose }: Props) {
+const markLook = (m: Mark) => ({ icon: <MarkSymbol mark={m} />, detail: `Your mark, ${typeLabel(m.type).toLowerCase()}` });
+export function GoToDialog({ marks, coords, onCoords, centre, onGo, onMark, onClose, look = markLook }: Props) {
   const [text, setText] = useState("");
   const [places, setPlaces] = useState<{ q: string; found: Place[]; problem?: string } | null>(null);
   const q = text.trim();
@@ -45,7 +49,7 @@ export function GoToDialog({ marks, coords, onCoords, centre, onGo, onMark, onCl
     const words = q.toLowerCase().split(/\s+/);
     const starts = (m: Mark) => (m.name.toLowerCase().startsWith(q.toLowerCase()) ? 0 : 1);
     for (const m of marks.filter((m) => words.every((w) => m.name.toLowerCase().includes(w))).sort((a, b) => starts(a) - starts(b)).slice(0, 5))
-      results.push({ key: `m${m.id}`, icon: <MarkSymbol mark={m} />, title: m.name, detail: `Your mark, ${typeLabel(m.type).toLowerCase()}`, go: () => { onMark(m); onClose(); } });
+      results.push({ key: `m${m.id}`, ...look(m), title: m.name, go: () => { onMark(m); onClose(); } });
     if (q.length > 1) for (const p of places?.found ?? []) results.push({ key: `p${p.lat},${p.lng},${p.kind}`, icon: <Icon name="place" />, title: p.name, detail: p.near ? `${p.kind} near ${p.near}` : p.kind, go: () => go([p.lng, p.lat]) });
   }
   const settled = at || q.length < 2 || places?.q === q;
@@ -53,7 +57,7 @@ export function GoToDialog({ marks, coords, onCoords, centre, onGo, onMark, onCl
   return (
     <Dialog title="Go to position" onClose={onClose}>
       <form className="form" onSubmit={(e) => { e.preventDefault(); if (settled) results[0]?.go(); }}>
-        <label className="field"><span>Find a mark, place or position</span><input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Long Reef, or 33 24.9 S 151 21 E" autoFocus autoComplete="off" /></label>
+        <label className="field"><span>Find a {brand.thing}, place or position</span><input type="search" value={text} onChange={(e) => setText(e.target.value)} placeholder="Long Reef, or 33 24.9 S 151 21 E" autoFocus autoComplete="off" /></label>
         {results.length > 0 && (
           <ul className="results">
             {results.map((r) => <li key={r.key}><button type="button" onClick={r.go}>{r.icon}<span>{r.title}<small>{r.detail}</small></span></button></li>)}

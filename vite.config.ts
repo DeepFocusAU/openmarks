@@ -8,7 +8,7 @@ import { build, type Plugin } from "vite";
 import react from "@vitejs/plugin-react";
 
 /** Saves a compressed copy beside each script and style sheet, which the server sends instead. */
-const compress = {
+export const compress = {
   name: "compress",
   writeBundle: ({ dir }: { dir?: string }) => {
     const assets = join(dir!, "assets");
@@ -17,13 +17,13 @@ const compress = {
 };
 
 /** Puts the place names inside the phone apps. It would unzip a .gz file by itself, so the name hides that. */
-const places = {
+export const places = {
   name: "places",
   writeBundle: ({ dir }: { dir?: string }) => copyFileSync("server/places/au.tsv.gz", join(dir!, "places.bin")),
 };
 
 /** Lets the browser ask who is signed in, and fetch the map's own worker, before the scripts have arrived. The app has no server to ask. */
-const preload: Plugin = {
+export const preload: Plugin = {
   name: "preload",
   transformIndexHtml: {
     order: "post",

@@ -10,6 +10,7 @@ export class ApiError extends Error {
   }
 }
 let onSignedOut = () => {};
+export const signedOut = () => onSignedOut();
 export const setSignedOutHandler = (fn: () => void) => void (onSignedOut = fn);
 
 async function send(method: string, url: string, body?: unknown, signal?: AbortSignal): Promise<Response> {

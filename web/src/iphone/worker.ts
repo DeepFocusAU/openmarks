@@ -1,5 +1,6 @@
 import type { ChartLayer } from "../../../shared/types.ts";
-import { contourTile, depths, forget, forgetSeen, heights, imageTile, land, picture, setLayers } from "./charts.ts";
+import { contourTile, depths, forget, forgetSeen, heights, imageTile, land, setLayers } from "./charts.ts";
+import { picture } from "../heights.ts";
 import * as db from "./db.ts";
 import * as downloads from "./downloads.ts";
 import { forgetFiles, keep, read, type Wanted, write } from "./files.ts";

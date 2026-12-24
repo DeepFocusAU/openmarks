@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { MARK_TYPES, type ChartLayer, type LayerStatus } from "../../shared/types.ts";
 import { PALETTES, type DepthScale, type Palette } from "./chart.ts";
 import type { Settings } from "./settings.ts";
@@ -17,6 +17,12 @@ interface Props {
   onRemove: (id: string) => Promise<void>;
   onZoomTo: (l: ChartLayer) => void;
   onClose: () => void;
+  /** Offers the depth settings even without a depth layer. OpenSurvey's own surveys have depths too. */
+  depths?: boolean;
+  /** Something to show first, and instead of the list of symbols. */
+  top?: ReactNode;
+  legend?: ReactNode;
+  names?: string;
 }
 const PALETTE_NAMES: Record<Palette, string> = { chart: "Chart", relief: "Rainbow", contrast: "Contrast", viridis: "Viridis", turbo: "Turbo", jet: "Jet" };
 const PRESETS: [string, [number, number]][] = [["Under 5 m", [0, 5]], ["5 to 18 m", [5, 18]], ["18 to 40 m", [18, 40]]];
@@ -41,13 +47,14 @@ function Metres({ value, onChange }: { value: number; onChange: (v: number) => v
     onBlur={(e) => { const n = e.target.valueAsNumber; if (n >= 0.5 && n <= 1000) onChange(n); else e.target.value = String(value); }} onKeyDown={(e) => e.key === "Enter" && e.currentTarget.blur()} />;
 }
 
-export function ChartPanel({ settings: s, change, scale, status, view3d, admin, onAdd, onRemove, onZoomTo, onClose }: Props) {
+export function ChartPanel({ settings: s, change, scale, status, view3d, admin, onAdd, onRemove, onZoomTo, onClose, depths, top, legend, names = "Mark names" }: Props) {
   const depthAt = (i: number) => `${+scale.stops.at(i)!.depth.toFixed(1)} m`;
-  const depth = status.layers.some((l) => l.kind === "depth");
+  const depth = depths || status.layers.some((l) => l.kind === "depth");
   return (
     <section className="card layers" aria-label="Chart layers">
       <header className="card-head"><h2>Chart</h2><button type="button" className="icon-btn" aria-label="Close chart layers" onClick={onClose}><Icon name="close" /></button></header>
       <Toggle label="Night mode" checked={s.night} onChange={(night) => change({ night })} />
+      {top}
       <fieldset>
         <p className="card-label">Background</p>
         <Segmented label="Background" value={s.backdrop} onChange={(backdrop) => change({ backdrop })} options={[["chart", "Chart"], ["satellite", "Satellite"], ["ocean", "Ocean"]]} />
@@ -100,7 +107,7 @@ export function ChartPanel({ settings: s, change, scale, status, view3d, admin, 
           </fieldset>
         </>
       )}
-      <fieldset>
+      {(!legend || status.layers.length > 0) && <fieldset>
         <p className="card-label">Depth surveys and images</p>
         {!status.layers.length && <p className="hint">{PHONE ? "None loaded yet. Add a GeoTIFF on the website to see depths." : "None loaded yet. Add a GeoTIFF to see depths."}</p>}
         <ul className="sources">
@@ -116,10 +123,10 @@ export function ChartPanel({ settings: s, change, scale, status, view3d, admin, 
           ))}
         </ul>
         {admin && <button type="button" className="btn" onClick={onAdd}><Icon name="plus" />Add GeoTIFF</button>}
-      </fieldset>
+      </fieldset>}
       <fieldset>
-        <Toggle label="Mark names" checked={s.labels} onChange={(labels) => change({ labels })} />
-        <ul className="legend">{MARK_TYPES.map((t) => <li key={t}><Symbol type={t} confirmed />{typeLabel(t)}</li>)}<li><Symbol type="other" confirmed={false} />Not confirmed</li></ul>
+        <Toggle label={names} checked={s.labels} onChange={(labels) => change({ labels })} />
+        {legend ?? <ul className="legend">{MARK_TYPES.map((t) => <li key={t}><Symbol type={t} confirmed />{typeLabel(t)}</li>)}<li><Symbol type="other" confirmed={false} />Not confirmed</li></ul>}
       </fieldset>
       <fieldset>
         <p className="card-label">Position format</p>
