@@ -19,7 +19,7 @@ import { addShareRoutes, PUBLIC_ROUTES } from "./shares.ts";
 import { addSyncRoutes, deviceStore, sendIfChanged } from "./sync.ts";
 import { checkDocument, DOCUMENT_BYTES, documentHeaders } from "./documents.ts";
 import { preparePhoto } from "./photos.ts";
-import { projection } from "./raster.ts";
+import { projection } from "../shared/projections.ts";
 
 const SESSION_DAYS = 30;
 const COOKIE = "openmarks_session";

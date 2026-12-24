@@ -9,7 +9,7 @@ import { beforeEach, describe, expect, test } from "vitest";
 import { Layers } from "../server/layers.ts";
 import { Loader } from "../server/loader.ts";
 import { Blocks, needsRetiling, retile } from "../server/retile.ts";
-import { projection } from "../server/raster.ts";
+import { projection } from "../shared/projections.ts";
 import { decodeTerrarium } from "../server/terrarium.ts";
 
 const W = 60, H = 40;
