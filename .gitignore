@@ -10,6 +10,7 @@ __pycache__/
 *.mbtiles
 php-errors.log
 android/web/
+android/survey/web/
 .gradle/
 build/
 local.properties

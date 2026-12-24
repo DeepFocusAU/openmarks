@@ -1,3 +1,4 @@
+import { Keep } from "./phone/Keep.tsx";
 import { Fragment, useMemo, useState, type FormEvent } from "react";
 import { Icon, Problem, Slider } from "../../../web/src/ui.tsx";
 import { fileSize } from "../../../web/src/MarkDetail.tsx";
@@ -80,6 +81,7 @@ export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, char
           </div>
         ))}
         {data.map((d) => <DataSet key={d.id} data={d} library={library} canEdit={canEdit} chart={chart} strength={shown[d.id] ?? 100} onStrength={(v) => onShown({ ...shown, [d.id]: v })} onFit={() => onFit(d.facts.bounds)} />)}
+        {PHONE && <Keep data={data} />}
         {!data.length && !loads.length && <p className="hint">No survey data has been loaded.{canEdit && !PHONE && " Load soundings, depth grids, sonar mosaics or magnetometer readings to see them on the map."}</p>}
         {canEdit && !PHONE && <button type="button" className="btn" onClick={onLoad}><Icon name="upload" />Load survey data</button>}
         {s.notes && <section aria-label="Notes"><h3>Notes</h3><p className="description">{s.notes}</p></section>}

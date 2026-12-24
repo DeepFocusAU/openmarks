@@ -40,7 +40,7 @@ const target = (r: Row): Target => ({
 const chunks = <T>(list: T[], n = MANY) => Array.from({ length: Math.ceil(list.length / n) }, (_, i) => list.slice(i * n, (i + 1) * n));
 const same = (a: unknown, b: unknown) => a === b || (typeof a === "object" && JSON.stringify(a) === JSON.stringify(b));
 
-export type Phase = "idle" | "syncing" | "offline" | "failed";
+export type Phase = "idle" | "syncing" | "offline" | "signedOut" | "failed";
 export class Library {
   /** As the server last said. */
   private base = new Map<number, Target>();
@@ -318,7 +318,7 @@ export class Library {
       await this.fetch();
       [this.phase, this.message, this.syncedAt] = ["idle", null, Date.now()];
     } catch (e) {
-      [this.phase, this.message] = [this.net.passing(e) ? "offline" : "failed", (e as Error).message];
+      [this.phase, this.message] = [this.net.passing(e) ? "offline" : (e as { status?: number }).status === 401 ? "signedOut" : "failed", (e as Error).message];
     }
     this.fetching = null;
     this.changed();

@@ -16,6 +16,8 @@ android {
         targetSdk = 36
         versionCode = 7
         versionName = "1.6"
+        // What the code shared with OpenSurvey calls this app.
+        for ((name, value) in mapOf("NAME" to "OpenMarks", "SCHEME" to "openmarks", "THINGS" to "marks", "PORT" to "8080")) buildConfigField("String", name, "\"$value\"")
     }
     buildFeatures { buildConfig = true }
     sourceSets["main"].assets.srcDir(web)

@@ -9,7 +9,7 @@ export default defineConfig(({ mode }) => ({
   plugins: [react(), ...(mode === "phone" ? [places] : [compress, preload])],
   worker: { format: "es" },
   build: {
-    outDir: mode === "phone" ? "../android/web" : "../dist", emptyOutDir: true, chunkSizeWarningLimit: 2500,
+    outDir: mode === "phone" ? "../../android/survey/web" : "../dist", emptyOutDir: true, chunkSizeWarningLimit: 2500,
     rolldownOptions: { treeshake: { moduleSideEffects: (id: string) => !id.includes("/src/iphone/") && (mode === "phone" || !id.includes("/web/src/phone/")) } },
   },
 }));

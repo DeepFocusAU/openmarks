@@ -2,8 +2,9 @@ import { toGpx, toKml, toKmz, withoutLinks } from "../../../shared/exchange.ts";
 import { documentKind } from "../../../shared/documents.ts";
 import { findPlaces, readPlaces, type PlaceList } from "../../../shared/places.ts";
 import type { DepthSample, ImportResult, LayerStatus, Mark } from "../../../shared/types.ts";
+import { brand } from "../brand.ts";
 import { ApiError, fileName, importQuery, type Api } from "../api.ts";
-import { Library, type Reply } from "./library.ts";
+import { Library, type Reply, type SyncStatus } from "./library.ts";
 import { maps, onAreaDone } from "./maps.ts";
 import { handOver, native, onNative } from "./native.ts";
 import { shrink } from "./pictures.ts";
@@ -11,6 +12,8 @@ import { shrink } from "./pictures.ts";
 export interface Account { server: string; username: string }
 let account: Account | null = null;
 export const currentAccount = () => account;
+/** Finds out who this phone is signed in as. */
+export const findAccount = async () => (account = await native<Account | null>("account"));
 
 export const library = new Library({
   load: () => native<string | null>("library.load"),
@@ -18,6 +21,14 @@ export const library = new Library({
   http: (method, path, send) => native<Reply>("http", { method, path, ...send }),
 });
 
+/** The copy kept on this phone, as the sign-in and the phone's window see it. OpenSurvey puts its own database here. */
+export const syncing = {
+  open: () => library.open(),
+  sync: () => library.sync(),
+  status: (): SyncStatus => library.status,
+  dismiss: (id: number) => library.dismiss(id),
+  watch: (fn: () => void) => watchSync(fn),
+};
 const dataWatchers = new Set<() => void>(), syncWatchers = new Set<() => void>();
 const watch = (set: Set<() => void>) => (fn: () => void) => {
   set.add(fn);
@@ -52,7 +63,7 @@ library.onChange = (data) => {
 let soon: ReturnType<typeof setTimeout> | undefined;
 const syncSoon = (wait = 800) => {
   clearTimeout(soon);
-  soon = setTimeout(() => void library.sync(), wait);
+  soon = setTimeout(() => void syncing.sync(), wait);
 };
 let started = false;
 function keepInStep() {
@@ -85,11 +96,11 @@ interface SignInReply { status: number; error: string | null; account: Account |
 export const signIn = async (server: string, username: string, password: string) => accept(await native<SignInReply>("signIn", { server, username, password }), server);
 async function accept(r: SignInReply, server: string): Promise<Account> {
   if (!r.account) {
-    if (r.status === 0) throw new ApiError(0, `Can't reach OpenMarks at ${server}. ${IPHONE ? "Check your connection and try again." : "Check the address, that OpenMarks is running, and that this phone is on the same Wi-Fi."}`);
-    throw new ApiError(r.status, r.error ?? (r.status === 401 ? "That username and password don't match." : "That address isn't an OpenMarks website, or it needs an update first."));
+    if (r.status === 0) throw new ApiError(0, `Can't reach ${brand.name} at ${server}. ${IPHONE ? "Check your connection and try again." : "Check the address, that ${brand.name} is running, and that this phone is on the same Wi-Fi."}`);
+    throw new ApiError(r.status, r.error ?? (r.status === 401 ? "That username and password don't match." : `That address isn't an ${brand.name} website, or it needs an update first.`));
   }
   account = r.account;
-  await library.sync();
+  await syncing.sync();
   return account;
 }
 /** Google refuses to work inside an app, so its sign-in happens on the website, in the phone's browser. */
@@ -102,9 +113,9 @@ export function watchBrowserSignIn(on: { start: () => void; done: () => void; fa
     if (!live || !(await native<boolean>("browserSignIn.back"))) return;
     on.start();
     try {
-      if (!account) await library.open();
+      if (!account) await syncing.open();
       await finishBrowser();
-      if (!library.status.syncedAt) throw new ApiError(0, library.status.message ?? "Signed in, but your marks couldn't be copied yet. Try again.");
+      if (!syncing.status().syncedAt) throw new ApiError(0, syncing.status().message ?? `Signed in, but your ${brand.thing}s couldn't be copied yet. Try again.`);
       on.done();
     } catch (e) {
       on.fail((e as Error).message);
@@ -117,7 +128,7 @@ export function watchBrowserSignIn(on: { start: () => void; done: () => void; fa
 /** Points the app at a new address for the same website. The sign-in moves with it. */
 export async function changeServer(server: string) {
   account = await native<Account>("server", { server });
-  await library.sync();
+  await syncing.sync();
 }
 
 let places: Promise<PlaceList> | undefined;
@@ -133,7 +144,7 @@ const websiteOnly = async (): Promise<never> => { throw new ApiError(0, "Do this
 export const phoneApi: Api = {
   watch: watch(dataWatchers),
   async me() {
-    account = await native<Account | null>("account");
+    await findAccount();
     if (!account) throw new ApiError(401, "Sign in to continue.");
     await library.open();
     layersKey = JSON.stringify(library.layers);
@@ -148,7 +159,7 @@ export const phoneApi: Api = {
   async login(username, password, server = "") {
     await library.open();
     const a = await signIn(server, username, password);
-    if (!library.status.syncedAt) throw new ApiError(0, library.status.message ?? "Signed in, but your marks couldn't be copied yet. Try again.");
+    if (!syncing.status().syncedAt) throw new ApiError(0, syncing.status().message ?? `Signed in, but your ${brand.thing}s couldn't be copied yet. Try again.`);
     await maps.load();
     keepInStep();
     return { username: a.username };

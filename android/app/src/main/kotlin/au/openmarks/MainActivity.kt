@@ -78,7 +78,7 @@ class MainActivity : Activity() {
     }
     /** The website sends the person back here after signing in: see web/src/links.ts. */
     private fun signInCode(from: Intent?): Boolean {
-        val link = from?.data?.takeIf { it.scheme == "openmarks" && it.host == "signed-in" } ?: return false
+        val link = from?.data?.takeIf { it.scheme == BuildConfig.SCHEME && it.host == "signed-in" } ?: return false
         app.site.browserCode = link.getQueryParameter("code")
         // Used once, even if Android starts this screen again.
         setIntent(Intent(this, javaClass))
@@ -173,6 +173,7 @@ class MainActivity : Activity() {
                 url.host != HOST -> none()
                 path.startsWith("/tiles/depth/") -> tile(path.removePrefix("/tiles/depth/")).let { (z, x, y) -> if (app.charts.lacks(z, x, y)) none() else later("image/png") { app.charts.depthTile(z, x, y) } }
                 path.startsWith("/tiles/image/") -> path.removePrefix("/tiles/image/").split("/", limit = 2).let { (id, rest) -> tile(rest).let { (z, x, y) -> later("image/webp") { app.charts.imageTile(id, z, x, y) } } }
+                path.startsWith("/tiles/survey/") -> path.removePrefix("/tiles/survey/").split("/", limit = 3).let { (id, layer, rest) -> tile(rest).let { (z, x, y) -> later("application/octet-stream") { app.surveys.tile(id.toLong(), layer, z, x, y) } } }
                 path.startsWith("/api/photos/") -> later("image/jpeg") { path.removePrefix("/api/photos/").toLongOrNull()?.let { app.files.read(if (url.getQueryParameter("size") == "thumb") Files.Kind.THUMB else Files.Kind.PHOTO, it)?.readBytes() } }
                 // Only ever read by the page, never shown, so its type isn't given.
                 path.startsWith("/api/documents/") -> later("application/octet-stream") { path.removePrefix("/api/documents/").toLongOrNull()?.let { app.files.read(Files.Kind.DOCUMENT, it)?.readBytes() } }

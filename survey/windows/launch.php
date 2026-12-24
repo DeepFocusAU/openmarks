@@ -25,9 +25,11 @@ function browse(string $url): void
 /** What answers at the address: OpenSurvey, something else, or nothing. */
 function answers(string $url): ?bool
 {
-    $body = @file_get_contents("$url/", false, stream_context_create(['http' => ['timeout' => 2, 'ignore_errors' => true]]));
+    // By number, because PHP on Windows can wait for an IPv6 "localhost" that nobody answers.
+    $port = (int) parse_url($url, PHP_URL_PORT);
+    $body = @file_get_contents("http://127.0.0.1:$port/", false, stream_context_create(['http' => ['timeout' => 2, 'ignore_errors' => true]]));
     if ($body !== false) return str_contains($body, 'OpenSurvey');
-    $open = @fsockopen('127.0.0.1', (int) parse_url($url, PHP_URL_PORT), $code, $why, 1);
+    $open = @fsockopen('127.0.0.1', $port, $code, $why, 1);
     return $open ? false : null;
 }
 /** Reads a line without showing it, where the console allows. */

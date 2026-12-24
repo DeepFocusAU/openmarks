@@ -5,6 +5,7 @@ export const brand = {
   thing: "mark",
   copying: "Copying your marks…",
   example: "marks.example.com",
+  local: "192.168.1.20:8080",
   /** What the Android app answers to. */
   scheme: "openmarks",
   package: "au.openmarks",

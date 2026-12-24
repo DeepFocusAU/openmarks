@@ -12,6 +12,7 @@ import { Readout, type Pointer } from "../../../web/src/Readout.tsx";
 import { DrawBar, SelectBar, type Draw } from "../../../web/src/Select.tsx";
 import { depthText, load, store, useSettings } from "../../../web/src/settings.ts";
 import { SheetHandle, type Sheet } from "../../../web/src/Sheet.tsx";
+import { PhoneDialog, SyncButton, UpdateNotice } from "../../../web/src/phone/Phone.tsx";
 import { Gate, inviteIn, news, oldNews } from "../../../web/src/SignIn.tsx";
 import { FormatToggle, Icon, isPhone, Problem, Toggle } from "../../../web/src/ui.tsx";
 import type { Target, TargetFields } from "../../shared/types.ts";
@@ -36,7 +37,7 @@ export const App = () => <Gate>{(user, out) => <Workspace key={user.username} us
 
 type View = { name: "targets" | "surveys" | "categories" } | { name: "target"; id: number } | { name: "form"; id: number | null; position: LngLat; start: Partial<TargetFields> } | { name: "survey"; id: number } | { name: "survey-form"; id: number | null; drawn: LngLat[] | null };
 type Popup = { at: LngLat; depth: DepthSample | null; surveys: number[]; point: PointInfo | null };
-type Open = { name: "export"; title: string; targets: Target[] } | { name: "publish"; targets: Target[] } | { name: "import" } | { name: "filters" } | { name: "goto" } | { name: "account"; note?: string; connect?: boolean } | { name: "load"; survey: number } | null;
+type Open = { name: "export"; title: string; targets: Target[] } | { name: "publish"; targets: Target[] } | { name: "import" } | { name: "filters" } | { name: "goto" } | { name: "phone" } | { name: "account"; note?: string; connect?: boolean } | { name: "load"; survey: number } | null;
 /** The shape being drawn can also be a survey's boundary. */
 type Drawing = Omit<Draw, "for"> & { for: Draw["for"] | "boundary" };
 interface MapChoices { shown: Shown; points: boolean; outlines: boolean }
@@ -99,6 +100,9 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
       removeEventListener("online", now);
     };
   }, []);
+
+  // On a phone, when something it copied has arrived or the website is back in reach.
+  useEffect(() => api.watch(() => { void chart?.forget(); setStatus((s) => ({ ...s, version: Date.now() })); }), [chart]);
 
   const follows = useRef(false);
   follows.current = settings.colours === "view";
@@ -361,6 +365,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
             <FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} />
           </div>
           <div className="notices">
+            {PHONE && <UpdateNotice onOpen={() => setOpen({ name: "phone" })} />}
             {!chart && !problem && <p className="notice">Loading the chart…</p>}
             {library.fetching && <div className="notice"><p>Copying the targets here, {library.fetching.done.toLocaleString("en-AU")} of {library.fetching.total.toLocaleString("en-AU")}</p><progress value={library.fetching.done} max={library.fetching.total} aria-label="Copying the targets" /></div>}
             {(problem || !basemap) && <div className="notice row"><Problem text={problem ?? "The land map couldn't load, so only depth and targets are shown."} />{problem && <button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setProblem(null)}><Icon name="close" /></button>}</div>}
@@ -399,7 +404,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
         {tabs && (
           <header className="panel-head">
             <nav aria-label="Panel">{([["targets", "Targets"], ["surveys", "Surveys"], ["categories", "Categories"]] as const).map(([name, text]) => <button type="button" key={name} aria-current={view.name === name ? "page" : undefined} onClick={() => tab(name)}>{text}</button>)}</nav>
-            <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>
+            {PHONE ? <SyncButton onOpen={() => setOpen({ name: "phone" })} /> : <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>}
           </header>
         )}
         {view.name === "targets" && <TargetList library={library} shown={shown} loading={!ready} canEdit={canEdit} filter={filter} onFilter={setFilter} onFilters={() => setOpen({ name: "filters" })} coords={settings.coords} unit={settings.unit} picked={picked} onPicked={(p) => { if (p && !picked && isPhone()) setSheet("full"); select(p); }} chosen={chosen} onOpen={go}
@@ -422,7 +427,8 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
       {open?.name === "filters" && <FilterDialog library={library} filter={filter} left={shown.length} coords={settings.coords} unit={settings.unit} centre={chart ? centre() : null} onFilter={setFilter} onDraw={(shape) => startDraw({ shape, for: "filter" })} onClose={() => setOpen(null)} />}
       {open?.name === "load" && library.surveys.has(open.survey) && <LoadDialog survey={library.surveys.get(open.survey)!} near={centre()} onClose={() => setOpen(null)} />}
       {open?.name === "goto" && <GoToDialog marks={targets as unknown as Mark[]} look={(m) => { const t = m as unknown as Target; return { icon: <Mark1 target={t} categories={categories} />, detail: pathOf(t, categories) }; }} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? centre() : null} onMark={(m) => { const t = library.get(m.id); if (t) go(t); }} onClose={() => setOpen(null)} onGo={(p) => { if (isPhone()) setSheet("low"); chart?.goTo(p, 13, padding()); ask(p); }} />}
-      {open?.name === "account" && <AccountDialog username={username} admin={admin} note={open.note} connect={open.connect} onClose={() => setOpen(null)} onSignedOut={() => { void library.clear().finally(onSignedOut); }} />}
+      {PHONE && open?.name === "phone" && <PhoneDialog status={status} view={() => chart?.bounds ?? null} onShow={(b) => { if (isPhone()) setSheet("low"); chart?.fitBounds(b, padding()); }} onClose={() => setOpen(null)} onSignedOut={onSignedOut} />}
+      {!PHONE && open?.name === "account" && <AccountDialog username={username} admin={admin} note={open.note} connect={open.connect} onClose={() => setOpen(null)} onSignedOut={() => { void library.clear().finally(onSignedOut); }} />}
     </div>
   );
 }

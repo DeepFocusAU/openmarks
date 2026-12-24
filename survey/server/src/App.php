@@ -36,6 +36,7 @@ final class App extends Server
             return $do();
         };
         return [
+            'GET /api/health' => fn() => ['ok' => true, 'app' => self::NAME],
             'GET /api/me' => fn() => ['username' => $this->user['username'], 'admin' => $this->user['admin'], 'canEdit' => $this->store->canEdit($this->id())],
             'PUT /api/people/:id' => $this->personOrRole(...),
             'GET /api/changes' => $this->changes(...),

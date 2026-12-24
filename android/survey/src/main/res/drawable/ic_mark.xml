@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- survey/web/public/icon.svg, inside the part that every launcher shows. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <group android:translateX="22" android:translateY="22">
+        <path android:fillColor="#8C2F7FB0" android:pathData="M32,13L12,50h40Z" />
+        <path android:strokeColor="#A9D8E8" android:strokeWidth="3" android:strokeLineCap="round" android:strokeLineJoin="round" android:pathData="M12,50c5,-6 9,-2 14,-6s7,3 12,-2 8,4 14,8" />
+        <path android:fillColor="#FFFFFF" android:pathData="M20,9h24l-4,8H24Z" />
+        <path android:fillColor="#FF5CC0" android:pathData="M28,38a4,4 0,1 1,8 0a4,4 0,1 1,-8 0" />
+    </group>
+</vector>

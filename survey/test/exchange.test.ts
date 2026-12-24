@@ -8,8 +8,8 @@ const folder = (name: string, body: string) => `<Folder><name>${name}</name>${bo
 
 describe("files", () => {
   test("folders become a category, a source and kinds", () => {
-    const { found } = read("a.kml", kml(folder("Places to look", folder("North", folder("Walls", point("5m wall 19m to 25m")) + folder("Isolated rocks", point("Rock"))) + folder("South", folder("Walls", point("8m Wall 22m to 32m"))))));
-    expect(found[0]!.folders).toEqual(["Places to look", "North", "Walls"]);
+    const { found } = read("a.kml", kml(folder("New dive sites, potential", folder("North", folder("Walls", point("5m wall 19m to 25m")) + folder("Isolated rocks", point("Rock"))) + folder("South", folder("Walls", point("8m Wall 22m to 32m"))))));
+    expect(found[0]!.folders).toEqual(["New dive sites, potential", "North", "Walls"]);
     expect(suggest(found, cats)).toMatchObject({ place: { categoryId: 2, groupId: 4 }, levels: ["none", "source", "kind"], depths: true });
   });
   test("depths in names, but not heights", () => {

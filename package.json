@@ -13,6 +13,7 @@
     "build:iphone": "tsc --noEmit && vite build --mode iphone",
     "build:phone": "tsc --noEmit && vite build --mode phone",
     "build:survey": "tsc -p survey && vite build --config survey/vite.config.ts",
+    "build:survey-phone": "tsc -p survey && vite build --config survey/vite.config.ts --mode phone",
     "test:survey": "vitest run --config survey/vitest.config.ts",
     "start": "node server/main.ts",
     "user": "node server/cli.ts",

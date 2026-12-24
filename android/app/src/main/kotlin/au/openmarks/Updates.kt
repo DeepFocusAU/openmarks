@@ -40,7 +40,7 @@ data class Release(val version: String, val code: Long, val file: String, val si
  */
 class Updates(private val app: App) {
     private val prefs = app.getSharedPreferences("updates", Context.MODE_PRIVATE)
-    private val apk get() = File(File(app.cacheDir, "update").apply { mkdirs() }, "OpenMarks.apk")
+    private val apk get() = File(File(app.cacheDir, "update").apply { mkdirs() }, "${BuildConfig.NAME}.apk")
 
     private fun latest(): Release? {
         val base = app.site.server ?: return null
@@ -81,7 +81,7 @@ class Updates(private val app: App) {
         // The person has already said yes in the app, and Android 12 or newer lets an app update itself without asking again.
         if (Build.VERSION.SDK_INT >= 31) params.setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
         installer.openSession(installer.createSession(params)).use { session ->
-            session.openWrite("OpenMarks", 0, apk.length()).use { out ->
+            session.openWrite(BuildConfig.NAME, 0, apk.length()).use { out ->
                 apk.inputStream().use { it.copyTo(out) }
                 session.fsync(out)
             }
@@ -177,7 +177,7 @@ class Updates(private val app: App) {
         val notes = app.getSystemService(NotificationManager::class.java)
         notes.createNotificationChannel(NotificationChannel("updates", "App updates", NotificationManager.IMPORTANCE_HIGH))
         val open = PendingIntent.getActivity(app, 0, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), PendingIntent.FLAG_IMMUTABLE)
-        notes.notify(2, Notification.Builder(app, "updates").setSmallIcon(R.drawable.ic_mark).setContentTitle("OpenMarks is updated to version ${BuildConfig.VERSION_NAME}")
+        notes.notify(2, Notification.Builder(app, "updates").setSmallIcon(R.drawable.ic_mark).setContentTitle("${BuildConfig.NAME} is updated to version ${BuildConfig.VERSION_NAME}")
             .setContentText("Tap to open it.").setContentIntent(open).setAutoCancel(true).build())
     }
 }

@@ -37,7 +37,7 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
             val (error, value) = try {
                 null to run(method, JSONObject(args))
             } catch (e: Exception) {
-                Log.w("OpenMarks", "$method failed", e)
+                Log.w(BuildConfig.NAME, "$method failed", e)
                 (e.message ?: "Something went wrong on this phone. Try again.") to null
             }
             script("openmarksReply($id, ${error?.let(JSONObject::quote)}, ${literal(value)})")
@@ -68,6 +68,7 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
         "server" -> app.site.move(a.getString("server"))
         "signOut" -> {
             app.site.signOut()
+            app.surveys.clear()
             app.downloads.clear()
             app.charts.forget()
             app.files.clear()
@@ -106,6 +107,10 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
         // False if Android's switch for it is off.
         "update.install" -> app.updates.allowed().also { if (it) app.updates.install(a.getString("page")) { files.submit {}.get() } }
         "update.allow" -> activity.startActivity(app.updates.settings())
+        "surveys.now" -> app.surveys.list()
+        "surveys.list" -> { app.surveys.only(a.getJSONArray("ids")); app.surveys.list() }
+        "surveys.keep" -> { activity.askToNotify(); app.surveys.keep(a.getLong("id"), a.getLong("bytes")); app.surveys.list() }
+        "surveys.drop" -> { app.surveys.drop(a.getLong("id")); app.surveys.list() }
         "maps.list" -> app.downloads.list()
         "maps.size" -> app.downloads.size(a.getJSONArray("bounds"))
         "maps.add" -> { activity.askToNotify(); app.downloads.add(a.getString("name"), a.getJSONArray("bounds")); app.downloads.list() }

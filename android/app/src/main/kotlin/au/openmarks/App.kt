@@ -11,6 +11,7 @@ class App : Application() {
     lateinit var site: Site private set
     lateinit var charts: Charts private set
     lateinit var downloads: Downloads private set
+    lateinit var surveys: Surveys private set
     lateinit var files: Files private set
     lateinit var updates: Updates private set
     /** The page on screen, if there is one. */
@@ -22,10 +23,13 @@ class App : Application() {
         site = Site(this)
         charts = Charts(store, site)
         downloads = Downloads(this)
+        surveys = Surveys(this)
         files = Files(File(filesDir, "files").apply { mkdirs() }, site)
         updates = Updates(this)
         Executors.newSingleThreadExecutor().apply { execute { runCatching { store.trim() } }; shutdown() }
     }
+    /** Whether something is being copied onto the phone. */
+    val copying get() = downloads.working || surveys.working
     fun event(name: String, value: Any) { bridge?.event(name, value) }
     fun startDownloadService() { startDownloads() }
 }

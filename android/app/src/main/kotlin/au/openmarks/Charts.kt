@@ -107,7 +107,7 @@ class Charts(private val store: Store, private val site: Site) {
     fun fetchLand(url: String, patient: Boolean = false): ByteArray? {
         if (!patient && System.currentTimeMillis() < awayUntil) return null
         val r = try {
-            request(url, headers = mapOf("accept-encoding" to "gzip", "user-agent" to "OpenMarks-Android"), connectMs = if (patient) 15_000 else 5000, readMs = 30_000)
+            request(url, headers = mapOf("accept-encoding" to "gzip", "user-agent" to "${BuildConfig.NAME}-Android"), connectMs = if (patient) 15_000 else 5000, readMs = 30_000)
         } catch (_: IOException) {
             awayUntil = System.currentTimeMillis() + 15_000
             return null

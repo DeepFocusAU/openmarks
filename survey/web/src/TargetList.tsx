@@ -136,7 +136,7 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
             </div>}
             <div className="row">
               {canEdit && <button type="button" className="btn primary" disabled={locked} onClick={() => setMoving(true)}>Move to…</button>}
-              {canEdit && <button type="button" className="btn" disabled={locked} onClick={() => onPublish(chosen)}><Icon name="share" />Publish</button>}
+              {canEdit && !PHONE && <button type="button" className="btn" disabled={locked} onClick={() => onPublish(chosen)}><Icon name="share" />Publish</button>}
               <button type="button" className="icon-btn" aria-label="Export selected targets" title="Export" disabled={!chosen.length} onClick={() => onExport(chosen)}><Icon name="download" /></button>
               {canEdit && <button type="button" className="icon-btn" aria-label="Delete selected targets" disabled={locked} onClick={() => setAsking(true)}><Icon name="trash" /></button>}
             </div>

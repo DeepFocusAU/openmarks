@@ -15,7 +15,8 @@ export async function ask(method: string, path: string, body?: unknown): Promise
   let message: string | undefined;
   try { message = (JSON.parse(text) as { error?: string }).error; } catch { /* Not an answer from OpenSurvey, such as a web host's own error page. */ }
   if (!status || (!message && status >= 400)) throw new ApiError(0, PHONE ? "Can't reach your OpenSurvey website at the moment." : "Can't reach the server. Check your connection and try again.");
-  if (status === 401) signedOut();
+  // A phone keeps showing its own copy, and asks for the password in its window about syncing.
+  if (status === 401 && !PHONE) signedOut();
   throw new ApiError(status, message ?? "Something went wrong. Try again.");
 }
 export const askJson = async <T>(method: string, path: string, body?: unknown) => JSON.parse(await ask(method, path, body)) as T;

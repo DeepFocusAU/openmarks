@@ -125,7 +125,7 @@ function SignIn({ onDone, forApp = false }: { onDone: () => void; forApp?: boole
       }}>
         <h1><img src="/icon.svg" alt="" width={44} height={44} />{brand.name}</h1>
         {forApp && <p>Sign in to {brand.name} here, and the app will be signed in too.</p>}
-        {PHONE && !IPHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={brand.example} required /><small>If {brand.name} runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as 192.168.1.20:8080. You only sign in once.</small></label>}
+        {PHONE && !IPHONE && <label className="field"><span>Website address</span><input value={server} onChange={(e) => setServer(e.target.value)} inputMode="url" autoCapitalize="none" autoCorrect="off" spellCheck={false} placeholder={brand.example} required /><small>If {brand.name} runs on your own computer, this is what <b>Start for phone and tablet</b> shows, such as {brand.local}. You only sign in once.</small></label>}
         <label className="field"><span>Username</span><input value={username} onChange={(e) => setUsername(e.target.value)} autoComplete="username" autoCapitalize="none" spellCheck={false} required autoFocus={!PHONE} /></label>
         <label className="field"><span>Password</span><input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="current-password" required /></label>
         <Problem text={problem} />

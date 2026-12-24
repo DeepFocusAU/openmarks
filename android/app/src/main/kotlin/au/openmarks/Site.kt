@@ -51,7 +51,7 @@ fun request(
     }
 }
 
-/** Turns what someone types into an address. A bare home-network address gets OpenMarks' own port, and anything else gets https. */
+/** Turns what someone types into an address. A bare home-network address gets the app's own port, and anything else gets https. */
 fun siteAddress(typed: String): String? {
     val text = typed.trim().trimEnd('/')
     if (text.isEmpty() || text.any { it.isWhitespace() }) return null
@@ -61,11 +61,11 @@ fun siteAddress(typed: String): String? {
     val host = uri.host ?: return null
     if (uri.userInfo != null) return null
     val home = Regex("""^(10\.|127\.|192\.168\.|169\.254\.|172\.(1[6-9]|2\d|3[01])\.)[\d.]+$""").matches(host) || !host.contains('.') || host.endsWith(".local")
-    val port = if (uri.port != -1) ":${uri.port}" else if (home && scheme == null) ":8080" else ""
+    val port = if (uri.port != -1) ":${uri.port}" else if (home && scheme == null) ":${BuildConfig.PORT}" else ""
     return "${scheme?.groupValues?.get(1)?.lowercase() ?: if (home) "http" else "https"}://${host.lowercase()}$port"
 }
 
-private const val UNREADABLE = "That address can't be read. Try marks.example.com or 192.168.1.20:8080."
+private const val UNREADABLE = "That address can't be read. Try marks.example.com or 192.168.1.20:${BuildConfig.PORT}."
 
 /** The website this phone belongs to. The sign-in stays in the app's private storage and never reaches the web page. */
 class Site(context: Context) {
@@ -109,12 +109,12 @@ class Site(context: Context) {
         return r
     }
 
-    /** Finds OpenMarks at an address, following a move to https on the same host. Null if it isn't there. */
+    /** Finds the website at an address, following a move to https on the same host. Null if it isn't there. */
     private fun find(address: String): String? {
         var at = address
         repeat(2) {
             val r = try { request("$at/api/health", connectMs = 7000, readMs = 15_000) } catch (_: IOException) { return null }
-            if (r.status == 200) return if (r.json()?.optBoolean("ok") == true) at else null
+            if (r.status == 200) return if (r.json()?.let { it.optBoolean("ok") && it.optString("app", "OpenMarks") == BuildConfig.NAME } == true) at else null
             val to = r.location?.let { runCatching { URI(it) }.getOrNull() }
             if (r.status !in 300..399 || to?.scheme != "https" || to.host != URI(at).host) return null
             at = "https://${to.host}${if (to.port != -1) ":${to.port}" else ""}"
@@ -129,8 +129,8 @@ class Site(context: Context) {
     /** The website's sign-in page, for the phone's browser. It is given the hash of a secret kept here, so only this app can use what it sends back. */
     fun browserPage(typed: String): Uri {
         val address = siteAddress(typed) ?: throw IllegalArgumentException(UNREADABLE)
-        val base = find(address) ?: throw IllegalArgumentException("Can't reach OpenMarks at $address. Check the address and your connection.")
-        val options = (try { request("$base/api/login-options").json() } catch (_: IOException) { null }) ?: throw IllegalArgumentException("Can't reach OpenMarks at $address. Try again.")
+        val base = find(address) ?: throw IllegalArgumentException("Can't reach ${BuildConfig.NAME} at $address. Check the address and your connection.")
+        val options = (try { request("$base/api/login-options").json() } catch (_: IOException) { null }) ?: throw IllegalArgumentException("Can't reach ${BuildConfig.NAME} at $address. Try again.")
         if (!options.optBoolean("google")) throw IllegalArgumentException("Google sign-in isn't available at this address. Use your username and password.")
         if (!options.optBoolean("app")) throw IllegalArgumentException("The website needs an update before Google can sign this app in. Use your username and password.")
         val secret = base64(ByteArray(32).also(SecureRandom()::nextBytes))
@@ -169,7 +169,7 @@ class Site(context: Context) {
         val name = j.getString("username")
         if (mine != null && !mine.equals(name, ignoreCase = true)) {
             try { request("$base/api/sync/device", "DELETE", mapOf("x-openmarks" to "1", "x-openmarks-device" to j.getString("token"))) } catch (_: IOException) { /* it stays in their list of phones */ }
-            return failed(403, "That signed in as $name, but this phone holds $mine's marks. Sign in as $mine, or sign out below first.")
+            return failed(403, "That signed in as $name, but this phone holds $mine's ${BuildConfig.THINGS}. Sign in as $mine, or sign out below first.")
         }
         prefs.edit().putString("server", base).putString("username", j.getString("username")).putString("token", j.getString("token")).commit()
         awayUntil = 0
@@ -178,7 +178,7 @@ class Site(context: Context) {
 
     fun move(typed: String): JSONObject {
         val address = siteAddress(typed) ?: throw IllegalArgumentException(UNREADABLE)
-        val base = find(address) ?: throw IllegalArgumentException("Can't reach OpenMarks at $address, so the address wasn't changed.")
+        val base = find(address) ?: throw IllegalArgumentException("Can't reach ${BuildConfig.NAME} at $address, so the address wasn't changed.")
         prefs.edit().putString("server", base).commit()
         awayUntil = 0
         return account()!!

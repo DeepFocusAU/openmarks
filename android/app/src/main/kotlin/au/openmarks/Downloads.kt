@@ -56,7 +56,7 @@ class Downloads(private val app: App) {
         val (w, s, e, n) = List(4) { b.getDouble(it) }
         val zoom = landZoom { TileRange(it, w, s, e, n).count }
         val r = app.site.ask("GET", "/api/sync/size?bounds=$w,$s,$e,$n")
-        if (r.status != 200) throw IOException("Downloading needs a connection to your OpenMarks website.")
+        if (r.status != 200) throw IOException("Downloading needs a connection to your ${BuildConfig.NAME} website.")
         val layers = r.json()!!.getJSONArray("layers")
         val depth = (0 until layers.length()).sumOf { layers.getJSONObject(it).getLong("bytes") }
         return JSONObject().put("depthBytes", depth).put("landBytes", (0..zoom).sumOf { TileRange(it, w, s, e, n).count } * LAND_TILE_BYTES).put("landZoom", zoom)
@@ -133,8 +133,8 @@ class Downloads(private val app: App) {
                     Thread.sleep(3000L * tries)
                     continue
                 }
-                android.util.Log.w("OpenMarks", "Download stopped", e)
-                store.setArea(a.id, "state" to "stopped", "error" to if (e is IOException) "The connection was lost. It will carry on when your OpenMarks website is in reach." else "There may not be enough space on this phone.")
+                android.util.Log.w(BuildConfig.NAME, "Download stopped", e)
+                store.setArea(a.id, "state" to "stopped", "error" to if (e is IOException) "The connection was lost. It will carry on when your ${BuildConfig.NAME} website is in reach." else "There may not be enough space on this phone.")
                 break
             }
         }
@@ -252,9 +252,9 @@ class DownloadService : Service() {
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
         val note = Notification.Builder(this, CHANNEL).setSmallIcon(R.drawable.ic_download).setContentTitle("Downloading offline maps").setContentIntent(open).setOngoing(true).setProgress(0, 0, true).build()
         if (Build.VERSION.SDK_INT >= 29) startForeground(1, note, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) else startForeground(1, note)
-        if (awake == null) awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "openmarks:download").apply { acquire(3 * 3600_000L) }
+        if (awake == null) awake = getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "${BuildConfig.SCHEME}:download").apply { acquire(3 * 3600_000L) }
         // Android closes an app that stops this service before it has shown its notification, so a very short download ends here.
-        if ((application as App).downloads.working) running = this else stopSelf()
+        if ((application as App).copying) running = this else stopSelf()
         // The system may stop the app anyway. The download then carries on the next time it's opened.
         return START_NOT_STICKY
     }
@@ -273,4 +273,4 @@ class DownloadService : Service() {
 
 fun Context.startDownloads() = runCatching { startForegroundService(Intent(this, DownloadService::class.java)) }
 
-fun Context.stopDownloads() = android.os.Handler(mainLooper).post { if (!(applicationContext as App).downloads.working) DownloadService.running?.stopSelf() }
+fun Context.stopDownloads() = android.os.Handler(mainLooper).post { if (!(applicationContext as App).copying) DownloadService.running?.stopSelf() }

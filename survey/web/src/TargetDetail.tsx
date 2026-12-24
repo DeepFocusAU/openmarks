@@ -91,7 +91,7 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
       </div>
       <footer className="view-foot row">
         {canEdit && <button type="button" className="btn primary" disabled={busy} onClick={() => setMoving(true)}>Move to…</button>}
-        {canEdit && <button type="button" className="btn" disabled={busy || PHONE} onClick={onPublish}><Icon name="share" />Publish</button>}
+        {canEdit && !PHONE && <button type="button" className="btn" disabled={busy} onClick={onPublish}><Icon name="share" />Publish</button>}
         <button type="button" className="icon-btn" aria-label="Export" title="Export" onClick={onExport}><Icon name="download" /></button>
         {canEdit && <button type="button" className="icon-btn" aria-label="Delete target" disabled={busy} onClick={() => change({ deleted: true }, `Deleted ${t.name}.`)}><Icon name="trash" /></button>}
       </footer>

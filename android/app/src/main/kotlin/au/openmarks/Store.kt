@@ -110,7 +110,7 @@ class Store(context: Context) : SQLiteOpenHelper(context, "maps.db", null, 1) {
             for (z in 0..22) {
                 val inside = "z = $z AND ${gone.range(z).let { "x BETWEEN ${it.x0} AND ${it.x1} AND y BETWEEN ${it.y0} AND ${it.y1}" }}"
                 val others = all.filter { it.id != id }.joinToString("") { a -> a.range(z).let { " AND NOT (x BETWEEN ${it.x0} AND ${it.x1} AND y BETWEEN ${it.y0} AND ${it.y1})" } }
-                db.execSQL("DELETE FROM tiles WHERE src IN (SELECT DISTINCT src FROM tiles) AND $inside$others")
+                db.execSQL("DELETE FROM tiles WHERE src IN (SELECT DISTINCT src FROM tiles WHERE src NOT LIKE 'survey-%') AND $inside$others")
             }
             db.setTransactionSuccessful()
         } finally {
@@ -122,9 +122,15 @@ class Store(context: Context) : SQLiteOpenHelper(context, "maps.db", null, 1) {
     /** Drops tiles of layers that were removed from the website. */
     fun keepLayers(ids: Collection<String>) {
         val here = readableDatabase.rawQuery("SELECT DISTINCT src FROM tiles", null).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
-        val old = here - ids.toSet() - LAND
+        val old = here.filterNot { it.startsWith("survey-") } - ids.toSet() - LAND
         for (src in old) writableDatabase.delete("tiles", "src = ?", arrayOf(src))
         if (old.isNotEmpty()) shrink()
+    }
+
+    /** Drops everything kept of a survey's data. */
+    fun dropSurvey(id: Long) {
+        writableDatabase.delete("tiles", "src LIKE ?", arrayOf("survey-$id-%"))
+        shrink()
     }
 
     /** Keeps the tiles saved while browsing within their limit, oldest out first. */

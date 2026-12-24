@@ -1,8 +1,9 @@
-import { useEffect, useReducer, useState, type FormEvent } from "react";
+import { useEffect, useReducer, useState, type FormEvent, type ReactNode } from "react";
 import type { ChartLayer, LayerStatus } from "../../../shared/types.ts";
 import { api } from "../api.ts";
+import { brand } from "../brand.ts";
 import { Dialog, GoogleLogo, Icon, Problem } from "../ui.tsx";
-import { browserSignIn, changeServer, currentAccount, library, signIn, watchBrowserSignIn, watchSync } from "./api.ts";
+import { browserSignIn, changeServer, currentAccount, signIn, syncing, watchBrowserSignIn } from "./api.ts";
 import type { SyncStatus } from "./library.ts";
 import { maps, megabytes, type Area, type AreaSize } from "./maps.ts";
 import { updates, watchForUpdates } from "./updates.ts";
@@ -23,16 +24,16 @@ function describe(s: SyncStatus): { title: string; detail: string; tone: "ok" | 
   switch (s.phase) {
     case "syncing": return { title: "Syncing…", detail: waiting, tone: "wait" };
     case "offline": return { title: "Working offline", detail: `${waiting} ${last}`, tone: "wait" };
-    case "signedOut": return { title: "Sign in to sync again", detail: `Your marks are still on this phone. ${waiting}`, tone: "bad" };
-    case "different": return { title: "That's a different OpenMarks", detail: "The website at this address has another set of marks, so nothing was synced. Change the address back, or sign out to start fresh.", tone: "bad" };
+    case "signedOut": return { title: "Sign in to sync again", detail: `Your ${brand.thing}s are still on this phone. ${waiting}`, tone: "bad" };
+    case "different": return { title: `That's a different ${brand.name}`, detail: `The website at this address has another set of ${brand.thing}s, so nothing was synced. Change the address back, or sign out to start fresh.`, tone: "bad" };
     case "failed": return { title: "Syncing didn't finish", detail: `${s.message ?? "It will be tried again."} ${waiting}`, tone: "bad" };
     case "idle": return { title: s.pending ? "Changes to send" : "Up to date", detail: `${s.pending ? `${waiting} ` : ""}${last}`, tone: s.pending ? "wait" : "ok" };
   }
 }
 
 export function SyncButton({ onOpen }: { onOpen: () => void }) {
-  useRedraw(watchSync);
-  const s = library.status, d = describe(s), tone = s.notices.length ? "bad" : d.tone;
+  useRedraw(syncing.watch);
+  const s = syncing.status(), d = describe(s), tone = s.notices.length ? "bad" : d.tone;
   return (
     <button type="button" className={`icon-btn sync ${tone}`} aria-label={`This phone: ${s.notices.length ? `${count(s.notices.length, "message")} about syncing` : d.title}`} onClick={onOpen}>
       <Icon name="phone" /><i>{s.notices.length ? "!" : s.pending || ""}</i>
@@ -40,22 +41,23 @@ export function SyncButton({ onOpen }: { onOpen: () => void }) {
   );
 }
 
-export function PhoneDialog({ status, view, onShow, onClose, onSignedOut }: {
-  status: LayerStatus; view: () => ChartLayer["bounds"] | null; onShow: (b: ChartLayer["bounds"]) => void; onClose: () => void; onSignedOut: () => void;
+export function PhoneDialog({ status, view, onShow, onClose, onSignedOut, children }: {
+  status: LayerStatus; view: () => ChartLayer["bounds"] | null; onShow: (b: ChartLayer["bounds"]) => void; onClose: () => void; onSignedOut: () => void; children?: ReactNode;
 }) {
-  useRedraw(watchSync);
+  useRedraw(syncing.watch);
   useRedraw(updates.watch);
-  const s = library.status, d = describe(s);
+  const s = syncing.status(), d = describe(s);
   return (
     <Dialog title="This phone" onClose={onClose}>
       <div className="phone">
         {updates.next && <Version />}
         <section className="form" aria-label="Syncing">
           <div className="row spread"><p className={`sync-state ${d.tone}`} role="status"><strong>{d.title}</strong><small>{d.detail}</small></p>
-            <button type="button" className="btn" disabled={s.phase === "syncing"} onClick={() => library.sync()}>Sync now</button></div>
+            <button type="button" className="btn" disabled={s.phase === "syncing"} onClick={() => syncing.sync()}>Sync now</button></div>
           {s.phase === "signedOut" && <SignInAgain />}
-          {s.notices.map((n) => <div key={n.id} className="notice-row"><p>{n.text}</p><button type="button" className="link" onClick={() => library.dismiss(n.id)}>Dismiss</button></div>)}
+          {s.notices.map((n) => <div key={n.id} className="notice-row"><p>{n.text}</p><button type="button" className="link" onClick={() => syncing.dismiss(n.id)}>Dismiss</button></div>)}
         </section>
+        {children}
         <Maps status={status} view={view} onShow={(b) => { onClose(); onShow(b); }} />
         <Account pending={s.pending} onSignedOut={onSignedOut} />
         {!updates.next && <Version />}
@@ -99,7 +101,7 @@ function Version() {
         </>
       ) : (
         <>
-          <p>{IPHONE ? "It takes a second." : `You have version ${current}. OpenMarks closes to update, so open it again after a moment.`} Everything on this phone stays, including changes that haven't been sent.</p>
+          <p>{IPHONE ? "It takes a second." : `You have version ${current}. ${brand.name} closes to update, so open it again after a moment.`} Everything on this phone stays, including changes that haven't been sent.</p>
           {state === "downloading" && <progress value={progress} max={1} aria-label="Downloading the new version" />}
           <div className="row"><button type="button" className="btn primary" disabled={busy} onClick={updates.install}>{state === "downloading" ? "Downloading…" : state === "installing" ? "Installing…" : IPHONE ? "Update now" : `Update now (${(next.size / 1e6).toFixed(1)} MB)`}</button></div>
         </>
@@ -131,7 +133,7 @@ function Maps({ status, view, onShow }: { status: LayerStatus; view: () => Chart
   return (
     <section className="form" aria-label="Offline maps">
       <h3>Offline maps</h3>
-      <p className="hint">Your marks, photos and documents are always on this phone. Download the chart for the places you go, and it works there without a connection.{IPHONE && " Keep OpenMarks on the screen while it downloads. If you leave, it carries on when you come back."}</p>
+      <p className="hint">Your {brand.thing}s, photos and documents are always on this phone. Download the chart for the places you go, and it works there without a connection.{IPHONE && ` Keep ${brand.name} on the screen while it downloads. If you leave, it carries on when you come back.`}</p>
       {maps.areas.length > 0 && <ul className="sources">{maps.areas.map((a) => <AreaRow key={a.id} area={a} onShow={() => onShow(a.bounds)} />)}</ul>}
       {adding ? <AddArea status={status} view={view} onDone={() => setAdding(false)} /> : <button type="button" className="btn" onClick={() => setAdding(true)}><Icon name="download" />Download an area</button>}
     </section>
@@ -211,7 +213,7 @@ function Account({ pending, onSignedOut }: { pending: number; onSignedOut: () =>
       <Problem text={problem} />
       {asking ? (
         <>
-          <p className="ask">This removes your marks and offline maps from this phone. They stay on the website.{pending > 0 && ` ${count(pending, "change")} made here ${pending === 1 ? "hasn't" : "haven't"} been sent yet and will be lost.`}</p>
+          <p className="ask">This removes your {brand.thing}s and offline maps from this phone. They stay on the website.{pending > 0 && ` ${count(pending, "change")} made here ${pending === 1 ? "hasn't" : "haven't"} been sent yet and will be lost.`}</p>
           <div className="row"><button type="button" className="btn" onClick={() => setAsking(false)}>Stay signed in</button><button type="button" className="btn danger" onClick={() => api.logout().then(onSignedOut, (e: Error) => setProblem(e.message))}>Sign out</button></div>
         </>
       ) : !moving && <div className="row">{!IPHONE && <button type="button" className="btn" onClick={() => setMoving(true)}>Change address</button>}<button type="button" className="btn" onClick={() => setAsking(true)}>Sign out</button></div>}
