@@ -155,7 +155,7 @@ export class Library {
       if (b) this.seen.set(id, b);
       else this.seen.delete(id);
     }
-    const only = ids && new Set(ids);
+    const only = ids && new Set(ids), gone = new Map<number, Target>();
     for (const o of this.ops) {
       if (o.op === "add") o.targets.forEach(({ from, createdAt, ...t }, i) => {
         const id = o.ids[i]!;
@@ -164,10 +164,10 @@ export class Library {
         this.seen.set(id, { ...BLANK, ...t, id, first: { name: t.name, lat: t.lat, lng: t.lng, ...from }, createdAt: createdAt ?? o.at, updatedAt: o.at, createdBy: this.user, updatedBy: this.user, photoIds: [], documents: [], publishedAt: null });
       });
       else if (o.op === "change") for (const c of o.changes) {
-        const id = this.where(c.id), t = !only || only.has(id) ? this.seen.get(id) : undefined;
+        const id = this.where(c.id), t = !only || only.has(id) ? this.seen.get(id) ?? (c.set.deleted === false ? gone.get(id) : undefined) : undefined;
         if (!t) continue;
         const { deleted, ...set } = c.set;
-        if (deleted) this.seen.delete(id);
+        if (deleted) gone.set(id, t), this.seen.delete(id);
         else this.seen.set(id, { ...t, ...set, updatedAt: o.at, updatedBy: this.user });
       }
     }
@@ -201,12 +201,23 @@ export class Library {
       return all.map(this.where);
     });
   }
+  /** The changes that would put these back as they are now, for a phone, which can't ask the server to while it's away from it. */
+  back(changes: Change[]): Change[] {
+    return changes.flatMap((c) => {
+      const t = this.get(c.id), set: Record<string, unknown> = {};
+      if (!t) return [];
+      const next = this.complete(t, c.set);
+      for (const k of Object.keys(next) as (keyof typeof next)[]) if (k === "deleted") set[k] = false;
+      else if (!same(next[k], t[k])) set[k] = t[k];
+      return Object.keys(set).length ? [{ id: t.id, set: set as Change["set"] }] : [];
+    });
+  }
   /** Changes targets. Returns the batches it took, for undoing it. */
   async change(changes: Change[], progress?: (done: number) => void): Promise<number[]> {
     const batches: number[] = [];
     const real = changes.flatMap((c) => {
       const t = this.get(c.id);
-      if (!t) return [];
+      if (!t) return c.set.deleted === false ? [{ id: this.where(c.id), set: c.set, was: {} }] : [];
       const set = this.complete(t, c.set), was: Record<string, unknown> = {};
       for (const k of Object.keys(set) as (keyof typeof set)[]) {
         if (k !== "deleted" && same(set[k], t[k])) delete set[k];

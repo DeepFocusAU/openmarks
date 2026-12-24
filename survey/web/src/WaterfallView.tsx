@@ -5,6 +5,7 @@ import { Icon, Problem, Segmented, Slider } from "../../../web/src/ui.tsx";
 import type { Target } from "../../shared/types.ts";
 import type { About, Piece, Spot } from "./data/waterfall.ts";
 import type { Dataset, Library, NewTarget } from "./library.ts";
+import { seenIn } from "./CategoryPick.tsx";
 import { caller } from "./rpc.ts";
 
 const ROWS = 256, LOGS = /\.(sl2|sl3|son|xtf|jsf)$/i;
@@ -100,7 +101,7 @@ export function WaterfallView({ data: d, recording, library, coords, canEdit, on
     setProblem(null);
     try {
       const s = a.spot, extra = [...(b ? [shadow ? { name: "Height from its shadow (m)", value: shadow.toFixed(1) } : { name: "Length (m)", value: apart.toFixed(1) }] : []), { name: "Seen", value: `${Math.abs(a.x).toFixed(0)} m to ${a.x < 0 ? "port" : "starboard"}, with the sonar ${s.high.toFixed(1)} m above the bottom` }, ...(s.t ? [{ name: "Recorded", value: new Date(s.t).toISOString().slice(0, 19).replace("T", " ") + " UTC" }] : [])];
-      const t: NewTarget = { name: name.trim() || next, lng: +s.at[0].toFixed(7), lat: +s.at[1].toFixed(7), depth: s.depth && +s.depth.toFixed(1), surveyId: survey.id, source: survey.organisation || survey.person || survey.name, description: `Seen in ${d.name}.`, extra };
+      const t: NewTarget = { ...seenIn(library.categories), name: name.trim() || next, lng: +s.at[0].toFixed(7), lat: +s.at[1].toFixed(7), depth: s.depth && +s.depth.toFixed(1), surveyId: survey.id, source: survey.organisation || survey.person || survey.name, description: `Seen in ${d.name}.`, extra };
       const picture = await snap(a).catch(() => null), ids = await library.add([t]);
       if (picture) await library.addPhoto(ids[0]!, picture);
       onAdded(ids);

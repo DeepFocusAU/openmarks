@@ -25,6 +25,7 @@ import { applyFilter, NO_FILTER, type Filter } from "./filter.ts";
 import { BY_NAME, order, type Sort } from "./order.ts";
 import { FindTargets } from "./FindTargets.tsx";
 import { Report, type Printed } from "./Report.tsx";
+import { seenIn } from "./CategoryPick.tsx";
 import { FilterDialog } from "./FilterDialog.tsx";
 import type { Change } from "./library.ts";
 import { hashOf, linkOf, takeLink, type Link } from "./links.ts";
@@ -99,7 +100,8 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   const [draw, setDraw] = useState<Drawing | null>(null);
   const [moving, setMoving] = useState(false);
   /** What was last done, for as long as it can be undone from here. */
-  const [last, setLast] = useState<{ text: string; batches: number[]; made?: number[] } | null>(null);
+  const [last, setLast] = useState<{ text: string; batches: number[]; made?: number[]; /** What puts it back, on a phone. */ back?: Change[] } | null>(null);
+  const undoable = !!last && (last.batches.length > 0 || !!last.made || !!last.back?.length);
   const [moveProblem, setMoveProblem] = useState<string | null>(null);
   /** Possible targets on the map, and the one that was pressed. */
   const [finds, setFinds] = useState<{ at: LngLat; on: boolean }[]>([]), [found, setFound] = useState<number | null>(null);
@@ -268,7 +270,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   }, [basemap]);
   useEffect(() => {
     if (!last) return;
-    const wait = setTimeout(() => setLast(null), 20_000);
+    const wait = setTimeout(() => setLast(null), undoable ? 20_000 : 5000);
     return () => clearTimeout(wait);
   }, [last]);
 
@@ -296,8 +298,8 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   boxed.current = (ring) => { if (!draw && !measure && !view.name.endsWith("form")) finish.current(ring); };
   /** Changes targets, and offers to undo it. */
   const make = async (changes: Change[], text: string) => {
-    const batches = await library.change(changes);
-    setLast({ text, batches });
+    const back = PHONE ? library.back(changes) : undefined, batches = await library.change(changes);
+    setLast({ text, batches, back });
   };
   drop.current = (id, [lng, lat]) => {
     const t = library.get(id);
@@ -316,9 +318,9 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   };
   const undo = () => {
     if (!last) return;
-    const { batches, made } = last;
+    const { batches, made, back } = last;
     setLast(null);
-    (made ? library.change(made.map((id) => ({ id, set: { deleted: true } }))) : library.undo(batches)).then(() => setLast({ text: "Put back as it was.", batches: [] }), (e: Error) => setProblem(e.message));
+    (made ? library.change(made.map((id) => ({ id, set: { deleted: true } }))) : back?.length ? library.change(back) : library.undo(batches)).then(() => setLast({ text: "Put back as it was.", batches: [] }), (e: Error) => setProblem(e.message));
   };
 
   const place = useMemo(() => { const at = openTarget ? shown.indexOf(openTarget) : -1; return at < 0 ? null : { at, of: shown.length }; }, [shown, openTarget]);
@@ -464,6 +466,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   const working = loads.filter((l) => l.state !== "failed"), current = working.find((l) => l.state === "working") ?? working[0], tabs = view.name === "targets" || view.name === "surveys" || view.name === "categories";
   const tabled = table && roomy && view.name === "targets";
   const pointSet = popup?.point ? library.datasets.get(popup.point.set) : undefined;
+  const toast = last && !measure && !draw && <div className="toast" role="status"><p>{last.text}</p>{undoable && <button type="button" className="link" onClick={undo}>Undo</button>}<button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setLast(null)}><Icon name="close" /></button></div>;
   return (
     <HiddenContext value={hidden}>
     <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""} ${tabled ? "tabled" : ""}`}>
@@ -496,7 +499,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
             {whereabouts.problem && <p className="notice" role="status">{whereabouts.problem}</p>}
           </div>
           <div className="dock">
-            {last && !measure && !draw && <div className="toast" role="status"><p>{last.text}</p>{(last.batches.length > 0 || last.made) && <button type="button" className="link" onClick={undo}>Undo</button>}<button type="button" className="icon-btn" aria-label="Dismiss" onClick={() => setLast(null)}><Icon name="close" /></button></div>}
+            {!(sheet === "full" && isPhone()) && toast}
             {current && !popup && !picked && !measure && !draw && view.name !== "survey" && <button type="button" className="card working" onClick={() => goSurvey(current.survey, false)}><strong>Loading {current.name}</strong><progress value={current.fraction} max={1} aria-label={`Loading ${current.name}`} /><small>{current.step}, {Math.floor(current.fraction * 100)}%{working.length > 1 && `, ${working.length - 1} more waiting`}</small></button>}
             {popup && !measure && (
               <section className="card popup" aria-label="Position">
@@ -505,7 +508,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
                 {popup.point && pointSet && <div className="reading"><strong>{popup.point.value === null ? "Point" : measured(popup.point.value, pointSet)} <small>measured in {library.surveys.get(pointSet.surveyId)?.name}</small></strong>
                   {popup.point.details.length > 0 && <dl>{popup.point.details.map((d, i) => <div key={i} style={{ display: "contents" }}><dt>{d.name}</dt><dd>{pointText(d)}</dd></div>)}</dl>}</div>}
                 {popup.surveys.length > 0 && <div className="places chips">{popup.surveys.map((id) => library.surveys.get(id)).filter((s) => !!s).map((s) => <button type="button" key={s.id} onClick={() => goSurvey(s.id, false)}>{s.name}</button>)}</div>}
-                <div className="row">{canEdit && <button type="button" className="btn primary" onClick={() => { const p = popup.point; startForm(p ? [p.lng, p.lat] : popup.at, null, { surveyId: pointSet?.surveyId ?? popup.surveys[0] ?? null, ...(p && pointSet?.kind === "depth" && p.value !== null && { depth: +(-p.value).toFixed(2) }) }); }}><Icon name="plus" />Add target here</button>}<button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
+                <div className="row">{canEdit && <button type="button" className="btn primary" onClick={() => { const p = popup.point; startForm(p ? [p.lng, p.lat] : popup.at, null, { ...((pointSet || popup.surveys.length > 0) && seenIn(library.categories)), surveyId: pointSet?.surveyId ?? popup.surveys[0] ?? null, ...(p && pointSet?.kind === "depth" && p.value !== null && { depth: +(-p.value).toFixed(2) }) }); }}><Icon name="plus" />Add target here</button>}<button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
               </section>
             )}
             {draw ? <DrawBar draw={draw as Draw} onPath={(path) => setDraw({ ...draw, path })} onFinish={() => finish.current(draw.path)} onCancel={() => setDraw(null)} />
@@ -539,12 +542,13 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
           onSaved={(id, batches) => { if (batches.length) setLast({ text: "Saved.", batches }); setView({ name: "target", id }); }} onCancel={() => setView(view.id ? { name: "target", id: view.id } : { name: "targets" })} />}
         {view.name === "surveys" && <SurveyList library={library} canEdit={canEdit} shown={mapped.shown} onShown={(s) => show({ shown: s })} onOpen={(s) => goSurvey(s.id)} onAdd={() => { setView({ name: "survey-form", id: null, drawn: null }); if (isPhone()) setSheet("full"); }} />}
         {view.name === "survey" && openSurvey && <SurveyDetail key={openSurvey.id} survey={openSurvey} library={library} canEdit={canEdit} shown={mapped.shown} onShown={(s) => show({ shown: s })} chart={ranged} onBack={() => setView({ name: "surveys" })} onEdit={() => setView({ name: "survey-form", id: openSurvey.id, drawn: null })} onLoad={() => setOpen({ name: "load", survey: openSurvey.id })} onFit={(b) => fitSurvey(openSurvey.id, b)}
-          onTargets={() => { setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} onAddTarget={() => startForm(centre(), null, { surveyId: openSurvey.id, source: openSurvey.organisation || openSurvey.person || openSurvey.name })} onLink={() => setOpen({ name: "link", link: { kind: "survey", id: openSurvey.id }, title: openSurvey.name })} onRecording={(d, r) => setOpen({ name: "recording", data: d.id, of: r.id })} onFind={(d) => { stopSelecting(); setFound(null); setView({ name: "find", id: openSurvey.id, data: d.id }); fitSurvey(openSurvey.id, d.facts.bounds); }} onDeleted={() => setView({ name: "surveys" })} />}
+          onTargets={() => { setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} onAddTarget={() => startForm(centre(), null, { ...seenIn(library.categories), surveyId: openSurvey.id, source: openSurvey.organisation || openSurvey.person || openSurvey.name })} onLink={() => setOpen({ name: "link", link: { kind: "survey", id: openSurvey.id }, title: openSurvey.name })} onRecording={(d, r) => setOpen({ name: "recording", data: d.id, of: r.id })} onFind={(d) => { stopSelecting(); setFound(null); setView({ name: "find", id: openSurvey.id, data: d.id }); fitSurvey(openSurvey.id, d.facts.bounds); }} onDeleted={() => setView({ name: "surveys" })} />}
         {view.name === "find" && openSurvey && library.datasets.has(view.data) && <FindTargets key={view.data} data={library.datasets.get(view.data)!} library={library} coords={settings.coords} at={found} onFinds={setFinds} onAt={(i, move) => { setFound(i); if (move && i !== null && finds[i]) chart?.goTo(finds[i].at, 17, padding()); }} onBack={() => setView({ name: "survey", id: openSurvey.id })}
           onAdd={async (list) => { const made = await library.add(list); setLast({ text: `Added ${list.length === 1 ? "1 target" : `${list.length.toLocaleString("en-AU")} targets`}.`, batches: [], made }); setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} />}
         {view.name === "plan" && <PlanSearch title={view.title} ring={view.ring} at={view.at} unit={settings.unit} onPlan={(p) => { setPlan(p); if (!plan.edge && p.edge) requestAnimationFrame(() => chart?.fit(p.edge!.map(([lng, lat]) => ({ lng, lat })), padding(), 17)); }} onBack={endPlan} />}
         {view.name === "survey-form" && <SurveyForm key={view.id ?? "new"} survey={openSurvey} library={library} drawn={view.drawn} onDraw={() => startDraw({ shape: "area", for: "boundary" })} onSaved={(id) => goSurvey(id, false)} onCancel={() => setView(view.id ? { name: "survey", id: view.id } : { name: "surveys" })} />}
         {view.name === "categories" && <CategoryTree library={library} canEdit={canEdit} onShow={(f) => { setFilter({ ...NO_FILTER, ...f }); setView({ name: "targets" }); }} onLink={(c) => setOpen({ name: "link", link: { kind: "category", id: c.id }, title: c.name })} />}
+        {sheet === "full" && isPhone() && toast}
       </aside>
 
       {open?.name === "link" && <LinkDialog {...open} onClose={() => setOpen(null)} />}

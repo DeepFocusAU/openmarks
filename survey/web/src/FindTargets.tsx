@@ -3,7 +3,7 @@ import { formatPosition, type CoordFormat } from "../../../shared/coords.ts";
 import { distance, type LngLat } from "../../../shared/geo.ts";
 import { Icon, Problem, Segmented } from "../../../web/src/ui.tsx";
 import type { TargetFields } from "../../shared/types.ts";
-import { CategoryPick, RankingSelect, type Place } from "./CategoryPick.tsx";
+import { CategoryPick, seenIn, RankingSelect, type Place } from "./CategoryPick.tsx";
 import type { Find, Search } from "./data/stored.ts";
 import type { Dataset, Library, NewTarget } from "./library.ts";
 import { search } from "./loader.ts";
@@ -29,7 +29,7 @@ export function FindTargets({ data, library, coords, at, onAt, onFinds, onAdd, o
   const [working, setWorking] = useState<number | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [off, setOff] = useState<Set<number>>(new Set());
-  const [name, setName] = useState(survey.name.slice(0, 180)), [place, setPlace] = useState<Place>({ categoryId: null, groupId: null, kindId: null }), [ranking, setRanking] = useState(0), [high, setHigh] = useState("");
+  const [name, setName] = useState(survey.name.slice(0, 180)), [place, setPlace] = useState<Place>(() => ({ categoryId: null, groupId: null, kindId: null, ...seenIn(library.categories) })), [ranking, setRanking] = useState(0), [high, setHigh] = useState("");
   const [busy, setBusy] = useState(false);
   const stop = useRef<AbortController>(null), rows = useRef<HTMLUListElement>(null), said = useRef<HTMLParagraphElement>(null);
   useEffect(() => () => { stop.current?.abort(); onFinds([]); }, []);

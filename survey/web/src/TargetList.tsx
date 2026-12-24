@@ -5,7 +5,7 @@ import { Dialog, Icon, Problem, Toggle } from "../../../web/src/ui.tsx";
 import { EyeButton, EyeLinks, HiddenContext } from "../../../web/src/Visibility.tsx";
 import { radiusText } from "../../../web/src/Filters.tsx";
 import { OUTCOME_NAMES, OUTCOMES, RANKINGS, type Target } from "../../shared/types.ts";
-import { CategoryPick, mains, RankingSelect, type Place } from "./CategoryPick.tsx";
+import { CategoryPick, isCleared, mains, RankingSelect, type Place } from "./CategoryPick.tsx";
 import { levelName, NO_FILTER, second, third, type Filter } from "./filter.ts";
 import type { Change, Library } from "./library.ts";
 import { count, Mark1, pathOf } from "./looks.tsx";
@@ -128,7 +128,7 @@ export function TargetList({ sort, onSort, table, onTable, onTidy, library, show
         </div>
         {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => (Object.keys(clear).length ? patch(clear) : onSort(BY_NAME))}>{text}<Icon name="close" /></button>)}</div>}
         <p className="count">
-          <span>{loading ? "Targets" : shown.length === total ? count(total, "target") : `${shown.length.toLocaleString("en-AU")} of ${count(total, "target")}`}{away > 0 && <small>{away.toLocaleString("en-AU")} hidden</small>}</span>
+          <span>{loading ? "Targets" : shown.length === total ? count(total, "target") : `${shown.length.toLocaleString("en-AU")} of ${total.toLocaleString("en-AU")}`}{away > 0 && <small>{away.toLocaleString("en-AU")} hidden</small>}</span>
           {!picked && <EyeLinks marks={shown} name="all listed targets" />}
           {total > 0 && <button type="button" className="link" onClick={() => { onPicked(picked ? null : new Set()); setAsking(false); setProblem(null); }}>{picked ? "Done" : "Select"}</button>}
           {!picked && shown.length > 0 && <button type="button" className="link" onClick={() => onExport(shown)}>Export</button>}
@@ -139,23 +139,23 @@ export function TargetList({ sort, onSort, table, onTable, onTidy, library, show
       <VirtualList items={shown} row={row} rows={table ? 2.75 : 3.625} spot={spot} top={`${JSON.stringify(filter)}${JSON.stringify(sort)}${table}`}
         head={table && <div className={picked ? "cells heads picking" : "cells heads"}>{COLUMNS.map(([k, name]) => { const on = sort.by === k; return <button type="button" key={k} className={on ? (sort.down ? "on down" : "on") : ""} aria-pressed={on} aria-label={`Sort by ${name.toLowerCase()}${on ? `, ${sort.down ? "last" : "first"} first now` : ""}`} onClick={() => onSort({ by: k, down: on ? !sort.down : downFirst(k) })}>{name}</button>; })}</div>} empty={loading ? "Loading the targets…" : total ? <>No targets match. <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
         : canEdit ? "No targets yet. Add one on the map, or import a file, such as GPX, KML or Excel." : "No targets yet."} />
-      {(canEdit || picked) && <footer className={picked ? "view-foot bulk" : "view-foot row"}>
+      {(canEdit || picked) && <footer className={picked ? (chosen.length ? "view-foot bulk" : "view-foot bulk none") : "view-foot row"}>
         {!picked && <><button type="button" className="btn primary" onClick={onAdd}><Icon name="plus" />Add target</button><button type="button" className="btn" onClick={onImport}><Icon name="upload" />Import</button><button type="button" className="icon-btn" aria-label="Tidy up" title="Recent changes, duplicates and imports" onClick={onTidy}><Icon name="history" /></button></>}
         {picked && !asking && (
           <>
-            <p className="count"><strong>{chosen.length.toLocaleString("en-AU")} selected</strong></p>
+            <p className="count"><strong>{chosen.length ? `${chosen.length.toLocaleString("en-AU")} selected` : "Tick the targets you want"}</strong></p>
             {canEdit && <div className="selects">
               <select aria-label="Set result" value="" disabled={locked} onChange={(e) => {
                 const v = e.target.value;
                 void change(v === "cleared" ? { notWreck: true } : { outcome: (v === "none" ? "" : v) as Target["outcome"] }, `Changed the result of ${n}.`);
               }}>
-                <option value="">Set result…</option>{OUTCOMES.map((o) => <option key={o} value={o || "none"}>{OUTCOME_NAMES[o]}</option>)}<option value="cleared">Not a wreck</option>
+                <option value="">Result…</option>{OUTCOMES.map((o) => <option key={o} value={o || "none"}>{OUTCOME_NAMES[o]}</option>)}<option value="cleared">Not a wreck</option>
               </select>
               <select aria-label="Set ranking" value="" disabled={locked} onChange={(e) => change({ ranking: Number(e.target.value) }, `Ranked ${n} ${RANKINGS[Number(e.target.value)]!.toLowerCase()}.`)}>
-                <option value="">Set ranking…</option>{[4, 3, 2, 1, 0].map((r) => <option key={r} value={r}>{RANKINGS[r]}</option>)}
+                <option value="">Ranking…</option>{[4, 3, 2, 1, 0].map((r) => <option key={r} value={r}>{RANKINGS[r]}</option>)}
               </select>
               <select aria-label="Set survey" value="" disabled={locked} onChange={(e) => change({ surveyId: Number(e.target.value) || null }, `Changed the survey of ${n}.`)}>
-                <option value="">Set survey…</option><option value="none">None</option>{[...surveys.values()].sort((a, b) => a.name.localeCompare(b.name)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
+                <option value="">Survey…</option><option value="none">None</option>{[...surveys.values()].sort((a, b) => a.name.localeCompare(b.name)).map((s) => <option key={s.id} value={s.id}>{s.name}</option>)}
               </select>
             </div>}
             <div className="row">
@@ -194,9 +194,9 @@ export function MoveDialog({ targets, library, busy, problem, onMove, onClose }:
     <Dialog title={`${copies ? "Copy" : "Move"} ${count(targets.length, "target")}`} onClose={onClose}>
       <form className="form" onSubmit={(e) => {
         e.preventDefault();
-        const cleared = main && /not wreck|clear/i.test(main.name);
+        const cleared = main && isCleared(main);
         const chosen = Object.fromEntries(Object.entries(place).filter(([, v]) => v !== undefined));
-        void onMove({ ...chosen, ...(ranking !== null && { ranking }), ...(source.trim() && { source: source.trim() }), ...(cleared && { notWreck: true }) }, main?.name ?? "no category", copies);
+        void onMove({ ...chosen, ...(ranking !== null && { ranking }), ...(source.trim() && { source: source.trim() }), ...(cleared && { notWreck: true }) }, [main?.name ?? "no category", categories.get(place.groupId ?? 0)?.name, categories.get(place.kindId ?? 0)?.name].filter(Boolean).join(" › "), copies);
       }}>
         <CategoryPick place={place} categories={categories} onChange={setPlace} />
         <Toggle label="Copy them there instead" hint="Leaves these where they are. Photos and documents stay with the originals." checked={copies} onChange={setCopies} />

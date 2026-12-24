@@ -10,6 +10,7 @@ import { EyeButton } from "../../../web/src/Visibility.tsx";
 import { FormatToggle, Icon, Problem } from "../../../web/src/ui.tsx";
 import { OUTCOME_NAMES, OUTCOMES, RANKINGS, type Outcome, type Target } from "../../shared/types.ts";
 import type { Change, Library } from "./library.ts";
+import { isCleared, mains } from "./CategoryPick.tsx";
 import { day, Mark1, pathOf } from "./looks.tsx";
 import { askJson } from "./net.ts";
 import { MoveDialog } from "./TargetList.tsx";
@@ -45,6 +46,7 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
     }
     setBusy(false);
   };
+  const cleared = mains(library.categories).find(isCleared);
   const shift = first.lat !== undefined && first.lng !== undefined ? distance([first.lng, first.lat], [t.lng, t.lat]) : 0;
   const then: [string, ReactNode][] = [
     ...(first.name !== undefined && first.name !== t.name ? [["Name", first.name] as [string, ReactNode]] : []),
@@ -72,6 +74,7 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
           <div className="chips">{OUTCOMES.map((o: Outcome) => <button type="button" key={o} aria-pressed={t.outcome === o && !(o === "" && t.notWreck)} disabled={busy} onClick={() => change({ outcome: o, ...(o === "" && { notWreck: false }) }, `Changed ${t.name}.`)}>{OUTCOME_NAMES[o]}</button>)}
             {t.outcome !== "wreck" && <button type="button" aria-pressed={t.notWreck} disabled={busy} onClick={() => change({ notWreck: !t.notWreck }, `Changed ${t.name}.`)}>Confirmed not a wreck</button>}</div>
         </fieldset> : <p>{OUTCOME_NAMES[t.outcome]}{t.notWreck && ", confirmed not a wreck"}</p>}
+        {canEdit && t.notWreck && cleared && t.categoryId !== cleared.id && <p className="hint">Keep it with the others that were checked? <button type="button" className="link" disabled={busy} onClick={() => change({ categoryId: cleared.id, groupId: null, kindId: null }, `Moved ${t.name} to ${cleared.name}.`)}>Move to {cleared.name}</button></p>}
         <div className="position-row">
           <button type="button" className="position mono" aria-label={`Copy position ${position}`} onClick={() => navigator.clipboard?.writeText(position).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>{position}<small>{copied ? "Copied" : "Copy"}</small></button>
           <FormatToggle coords={coords} onChange={onCoords} />

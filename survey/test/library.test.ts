@@ -141,3 +141,30 @@ test("100,000 targets are fetched, sorted and changed quickly", async () => {
   console.log({ add: Math.round(t1 - t0), fetch: Math.round(t2 - t1), "change 5,000": Math.round(t3 - t2) });
   expect(n).toBeGreaterThanOrEqual(100_000);
 }, 180_000);
+
+test("puts back a move and a deletion, before and after they're sent", async () => {
+  for (const sent of [false, true]) {
+    const { lib, line } = make(true);
+    await lib.sync();
+    const [id] = await lib.add([{ ...at(`Back ${sent}`), categoryId: cat(lib, "Dive sites"), groupId: cat(lib, "Named sites"), ranking: 3 }]);
+    await lib.sync();
+    line.up = sent;
+    const was = lib.get(id!)!, move = [{ id: id!, set: { categoryId: cat(lib, "Wrecks") } }], gone = [{ id: id!, set: { deleted: true } }];
+    const back = lib.back(move);
+    await lib.change(move);
+    if (sent) await lib.sync();
+    expect(lib.get(id!)!.groupId).toBeNull();
+    await lib.change(back);
+    expect(lib.get(id!)).toMatchObject({ categoryId: was.categoryId, groupId: was.groupId, ranking: 3 });
+    const alive = lib.back(gone);
+    await lib.change(gone);
+    if (sent) await lib.sync();
+    expect(lib.get(id!)).toBeUndefined();
+    await lib.change(alive);
+    if (!sent) expect(lib.get(id!)).toMatchObject({ categoryId: was.categoryId });
+    line.up = true;
+    await lib.sync();
+    expect(lib.get(id!)).toMatchObject({ name: `Back ${sent}`, categoryId: was.categoryId, groupId: was.groupId });
+    expect(lib.notices).toEqual([]);
+  }
+});

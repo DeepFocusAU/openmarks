@@ -15,8 +15,8 @@ android {
         applicationId = "au.opensurvey"
         minSdk = 26
         targetSdk = 36
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
         for ((name, value) in mapOf("NAME" to "OpenSurvey", "SCHEME" to "opensurvey", "THINGS" to "targets", "PORT" to "8090")) buildConfigField("String", name, "\"$value\"")
     }
     buildFeatures { buildConfig = true }

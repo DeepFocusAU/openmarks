@@ -122,7 +122,8 @@
   .view-foot .row:has(> .icon-btn) .btn .icon, .view-foot.row:has(> .icon-btn) .btn .icon { display: none; }
   .view-foot .row .btn, .view-foot.row .btn { padding-inline: 7px; }
   .view-foot.bulk .row { gap: 0; }
-  .view-foot.bulk .icon-btn { width: 40px; min-width: 40px; }
+  .view-foot.bulk .row { flex-wrap: nowrap; }
+  .view-foot.bulk .icon-btn { flex: 0 1 40px; width: auto; min-width: 34px; }
   .branches .fold { width: 32px; }
   .branch > .gap { display: none; }
 }
@@ -186,3 +187,12 @@ dialog.fall[open] { display: flex; flex-direction: column; }
 .saved span button:first-child { border-radius: 17px 0 0 17px; }
 .saved span button:last-child { display: grid; place-items: center; width: 34px; padding: 0; margin-left: -1px; border-radius: 0 17px 17px 0; }
 .saved svg { width: 14px; height: 14px; }
+/* What can be done to a selection takes little of a small window, and nothing before there is one. */
+.view-foot.bulk .selects { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.view-foot.bulk .selects > :first-child { grid-column: auto; }
+.view-foot.bulk { grid-template-columns: minmax(0, 1fr); }
+@media (max-width: 560px), (max-height: 480px) { .view-foot.bulk.none :is(.selects, .row) { display: none; } }
+/* With the sheet all the way up there's no map to show it over. */
+.panel > .toast { flex: none; margin: 0 8px calc(8px + env(safe-area-inset-bottom)); }
+@media (max-height: 480px) and (min-width: 561px) { .view-foot.bulk:not(.none) > .count { display: none; } .view-foot.bulk { gap: 4px; padding-block: 6px; } }
+.view-foot.bulk .selects select { width: 100%; flex: auto; min-width: 0; }
