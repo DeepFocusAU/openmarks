@@ -2,7 +2,9 @@
 .virtual > li { height: 3.625rem; overflow: hidden; }
 .virtual > li:first-child { height: 0; }
 .list .virtual li + li { border-top: 0; }
-.target .item { height: 100%; min-height: 0; box-shadow: inset 0 -1px var(--hair); }
+.target { display: flex; align-items: center; box-shadow: inset 0 -1px var(--hair); }
+.target > .eye { flex: none; margin-right: 8px; }
+.target .item { flex: 1; min-width: 0; height: 100%; min-height: 0; }
 .target .name { white-space: nowrap; overflow: hidden; }
 .target .name > * { display: block; overflow: hidden; text-overflow: ellipsis; }
 .published { color: var(--muted); }
@@ -36,6 +38,7 @@
 .branches .fold { width: 42px; flex: none; }
 .branches button.fold .icon { rotate: 180deg; transition: rotate .15s; }
 .branches button.fold[aria-expanded=true] .icon { rotate: -90deg; }
+.branch > .gap { width: 42px; flex: none; }
 .branch { display: flex; align-items: center; padding-right: 8px; }
 .branch .item { padding: 6px 8px; min-width: 0; }
 .branch .item small { display: inline; font-variant-numeric: tabular-nums; }
@@ -65,5 +68,12 @@
   .view-foot .row, .view-foot.row { gap: 6px; }
   .view-foot .row:has(> .icon-btn) .btn .icon, .view-foot.row:has(> .icon-btn) .btn .icon { display: none; }
   .view-foot .row .btn, .view-foot.row .btn { padding-inline: 7px; }
+  .view-foot.bulk .row { gap: 0; }
+  .view-foot.bulk .icon-btn { width: 40px; min-width: 40px; }
+  .branches .fold { width: 32px; }
+  .branch > .gap { display: none; }
 }
 .keep > .btn { margin-top: 10px; }
+.form { grid-template-columns: minmax(0, 1fr); }
+.form .field { min-width: 0; }
+.form select { min-width: 0; max-width: 100%; }

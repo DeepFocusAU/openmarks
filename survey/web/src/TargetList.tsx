@@ -1,7 +1,8 @@
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useContext, useMemo, useRef, useState } from "react";
 import { formatPosition, type CoordFormat } from "../../../shared/coords.ts";
 import type { DistanceUnit } from "../../../shared/geo.ts";
-import { Dialog, Icon, Problem } from "../../../web/src/ui.tsx";
+import { Dialog, Icon, Problem, Toggle } from "../../../web/src/ui.tsx";
+import { EyeButton, EyeLinks, HiddenContext } from "../../../web/src/Visibility.tsx";
 import { radiusText } from "../../../web/src/Filters.tsx";
 import { OUTCOME_NAMES, OUTCOMES, RANKINGS, type Target } from "../../shared/types.ts";
 import { CategoryPick, mains, RankingSelect, type Place } from "./CategoryPick.tsx";
@@ -29,11 +30,14 @@ interface Props {
   onImport: () => void;
   onExport: (t: Target[]) => void;
   onPublish: (t: Target[]) => void;
+  /** Makes copies, which can be undone. */
+  onCopy: (targets: Target[], set: Change["set"], done: string) => Promise<void>;
   /** Changes made together, which can be undone. */
   onChange: (changes: Change[], done: string) => Promise<void>;
 }
 
-export function TargetList({ library, shown, loading, canEdit, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onPublish, onChange }: Props) {
+export function TargetList({ library, shown, loading, canEdit, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onPublish, onCopy, onChange }: Props) {
+  const hidden = useContext(HiddenContext), away = useMemo(() => (hidden.ids.size ? shown.filter((t) => hidden.ids.has(t.id)).length : 0), [shown, hidden.ids]);
   const { categories, surveys } = library, total = library.targets.length;
   const [asking, setAsking] = useState(false);
   const [moving, setMoving] = useState(false);
@@ -54,6 +58,7 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
     return [list(a), list(b)];
   }, [library.version, main, filter.second, filter.third]);
   const chips: [string, Partial<Filter>][] = [
+    ...(filter.several ? [[filter.several.length === 1 ? (filter.several[0] === "none" ? "No category" : categories.get(filter.several[0]!)?.name ?? "Deleted category") : count(filter.several.length, "category", "categories"), { several: null }] as [string, Partial<Filter>]] : []),
     ...(filter.ranking !== null ? [[RANKINGS[filter.ranking], { ranking: null }] as [string, Partial<Filter>]] : []),
     ...(filter.result !== null ? [[filter.result === "cleared" ? "Not a wreck" : OUTCOME_NAMES[filter.result], { result: null }] as [string, Partial<Filter>]] : []),
     ...(filter.survey !== null ? [[filter.survey === "none" ? "Not from a survey" : surveys.get(filter.survey)?.name ?? "Deleted survey", { survey: null }] as [string, Partial<Filter>]] : []),
@@ -70,17 +75,17 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
   latest.current = { onOpen, toggle };
   const row = useCallback((t: Target) => {
     const about = <><Mark1 target={t} categories={categories} /><span className="name"><span>{t.name}</span><small>{pathOf(t, categories)}</small></span></>;
-    return <li key={t.id} className="target">{picked
+    return <li key={t.id} className={hidden.ids.has(t.id) ? "target hid" : "target"}>{picked
       ? <label className="item"><input type="checkbox" checked={picked.has(t.id)} onChange={() => latest.current.toggle(t.id)} />{about}</label>
-      : <button type="button" className="item" onClick={() => latest.current.onOpen(t)}>{about}{t.publishedAt && <span className="published" title="In OpenMarks"><Icon name="share" /></span>}</button>}</li>;
-  }, [picked, categories, library.version]);
+      : <button type="button" className="item" onClick={() => latest.current.onOpen(t)}>{about}{t.publishedAt && <span className="published" title="In OpenMarks"><Icon name="share" /></span>}</button>}{!picked && <EyeButton marks={[t]} name={t.name} />}</li>;
+  }, [picked, categories, library.version, hidden]);
 
   const n = count(chosen.length, "target"), locked = busy || !chosen.length || !canEdit;
-  const change = async (set: Change["set"], done: string) => {
+  const change = async (set: Change["set"], done: string, copies = false) => {
     setBusy(true);
     setProblem(null);
     try {
-      await onChange(chosen.map((t) => ({ id: t.id, set })), done);
+      await (copies ? onCopy(chosen, set, done) : onChange(chosen.map((t) => ({ id: t.id, set })), done));
       setAsking(false);
       setMoving(false);
     } catch (e) {
@@ -95,7 +100,7 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
         <div className="search-row"><label className="search"><Icon name="search" /><input type="search" placeholder="Search targets" aria-label="Search targets" value={filter.text} onChange={(e) => patch({ text: e.target.value })} /></label>
           <button type="button" className="btn" aria-pressed={chips.length > 0} onClick={onFilters}><Icon name="filter" />Filter</button></div>
         <div className={main && thirds.length > 1 ? "selects" : "selects two"}>
-          <select aria-label="Category" value={filter.category ?? ""} onChange={(e) => patch({ category: e.target.value === "none" ? "none" : Number(e.target.value) || null, second: null, third: null })}>
+          <select aria-label="Category" value={filter.category ?? ""} onChange={(e) => patch({ several: null, category: e.target.value === "none" ? "none" : Number(e.target.value) || null, second: null, third: null })}>
             <option value="">All categories</option>{mains(categories).map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}<option value="none">No category</option>
           </select>
           {main && <select aria-label={main.second === "source" ? "Source" : "Group"} value={filter.second ?? ""} onChange={(e) => patch({ second: e.target.value || null, third: null })}>
@@ -107,7 +112,8 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
         </div>
         {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => patch(clear)}>{text}<Icon name="close" /></button>)}</div>}
         <p className="count">
-          <span>{loading ? "Targets" : shown.length === total ? count(total, "target") : `${shown.length.toLocaleString("en-AU")} of ${count(total, "target")}`}</span>
+          <span>{loading ? "Targets" : shown.length === total ? count(total, "target") : `${shown.length.toLocaleString("en-AU")} of ${count(total, "target")}`}{away > 0 && <small>{away.toLocaleString("en-AU")} hidden</small>}</span>
+          {!picked && <EyeLinks marks={shown} name="all listed targets" />}
           {total > 0 && <button type="button" className="link" onClick={() => { onPicked(picked ? null : new Set()); setAsking(false); setProblem(null); }}>{picked ? "Done" : "Select"}</button>}
           {!picked && shown.length > 0 && <button type="button" className="link" onClick={() => onExport(shown)}>Export</button>}
           {picked && <button type="button" className="link" onClick={() => onPicked(new Set(chosen.length === shown.length ? [] : shown.map((t) => t.id)))}>{chosen.length === shown.length && shown.length ? "Clear" : "Select all"}</button>}
@@ -136,7 +142,9 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
             </div>}
             <div className="row">
               {canEdit && <button type="button" className="btn primary" disabled={locked} onClick={() => setMoving(true)}>Move to…</button>}
-              {canEdit && !PHONE && <button type="button" className="btn" disabled={locked} onClick={() => onPublish(chosen)}><Icon name="share" />Publish</button>}
+              {canEdit && !PHONE && <button type="button" className="icon-btn" aria-label="Publish selected targets to OpenMarks" title="Publish to OpenMarks" disabled={locked} onClick={() => onPublish(chosen)}><Icon name="upload" /></button>}
+              <button type="button" className="icon-btn" aria-label="Hide selected targets on the map" title="Hide on the map" disabled={!chosen.some((t) => !hidden.ids.has(t.id))} onClick={() => hidden.set(chosen, true)}><Icon name="eyeOff" /></button>
+              <button type="button" className="icon-btn" aria-label="Show selected targets on the map" title="Show on the map" disabled={!chosen.some((t) => hidden.ids.has(t.id))} onClick={() => hidden.set(chosen, false)}><Icon name="eye" /></button>
               <button type="button" className="icon-btn" aria-label="Export selected targets" title="Export" disabled={!chosen.length} onClick={() => onExport(chosen)}><Icon name="download" /></button>
               {canEdit && <button type="button" className="icon-btn" aria-label="Delete selected targets" disabled={locked} onClick={() => setAsking(true)}><Icon name="trash" /></button>}
             </div>
@@ -151,32 +159,34 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
         {busy && <p role="status" className="hint">Working…</p>}
         <Problem text={problem} />
       </footer>}
-      {moving && <MoveDialog targets={chosen} library={library} busy={busy} problem={problem} onClose={() => setMoving(false)} onMove={(set, where) => change(set, `Moved ${n} to ${where}.`)} />}
+      {moving && <MoveDialog targets={chosen} library={library} busy={busy} problem={problem} onClose={() => setMoving(false)} onMove={(set, where, copies) => change(set, `${copies ? "Copied" : "Moved"} ${n} to ${where}.`, copies)} />}
     </section>
   );
 }
 
 /** Moves targets to another category. What they brought with them stays on them. */
-export function MoveDialog({ targets, library, busy, problem, onMove, onClose }: { targets: Target[]; library: Library; busy: boolean; problem: string | null; onMove: (set: Change["set"], where: string) => Promise<void>; onClose: () => void }) {
+export function MoveDialog({ targets, library, busy, problem, onMove, onClose }: { targets: Target[]; library: Library; busy: boolean; problem: string | null; onMove: (set: Change["set"], where: string, copies: boolean) => Promise<void>; onClose: () => void }) {
   const { categories } = library, same = <K extends keyof Target>(k: K) => (targets.every((t) => t[k] === targets[0]![k]) ? targets[0]![k] : undefined);
   const [place, setPlace] = useState<Partial<Place>>({ categoryId: same("categoryId"), groupId: same("groupId"), kindId: same("kindId") });
   const [ranking, setRanking] = useState<number | null>(null);
   const [source, setSource] = useState("");
+  const [copies, setCopies] = useState(false);
   const main = categories.get(place.categoryId ?? 0), blank = targets.filter((t) => !t.source).length, unranked = targets.filter((t) => !t.ranking).length;
   return (
-    <Dialog title={`Move ${count(targets.length, "target")}`} onClose={onClose}>
+    <Dialog title={`${copies ? "Copy" : "Move"} ${count(targets.length, "target")}`} onClose={onClose}>
       <form className="form" onSubmit={(e) => {
         e.preventDefault();
         const cleared = main && /not wreck|clear/i.test(main.name);
         const chosen = Object.fromEntries(Object.entries(place).filter(([, v]) => v !== undefined));
-        void onMove({ ...chosen, ...(ranking !== null && { ranking }), ...(source.trim() && { source: source.trim() }), ...(cleared && { notWreck: true }) }, main?.name ?? "no category");
+        void onMove({ ...chosen, ...(ranking !== null && { ranking }), ...(source.trim() && { source: source.trim() }), ...(cleared && { notWreck: true }) }, main?.name ?? "no category", copies);
       }}>
         <CategoryPick place={place} categories={categories} onChange={setPlace} />
+        <Toggle label="Copy them there instead" hint="Leaves these where they are. Photos and documents stay with the originals." checked={copies} onChange={setCopies} />
         <p className="hint">Each keeps its source, ranking, survey and what was first recorded about it.</p>
         {main?.second === "source" && blank > 0 && <label className="field"><span>Source for the {blank === targets.length ? "targets" : `${blank} without one`}</span><input value={source} onChange={(e) => setSource(e.target.value)} disabled={blank !== targets.length} maxLength={500} placeholder={blank === targets.length ? "A place, person or survey" : "Select those alone to set it"} /></label>}
         {main?.third === "ranking" && unranked === targets.length && <label className="field"><span>Ranking</span><RankingSelect value={ranking ?? 0} onChange={setRanking} /></label>}
         <Problem text={problem} />
-        <button className="btn primary" disabled={busy || place.categoryId === undefined}>{busy ? "Moving…" : "Move"}</button>
+        <button className="btn primary" disabled={busy || place.categoryId === undefined}>{busy ? (copies ? "Copying…" : "Moving…") : copies ? "Copy" : "Move"}</button>
       </form>
     </Dialog>
   );

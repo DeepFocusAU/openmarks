@@ -52,8 +52,8 @@ export function SurveyList({ library, canEdit, shown, onShown, onOpen, onAdd }: 
   );
 }
 
-export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, chart, onBack, onEdit, onLoad, onFit, onTargets, onAddTarget, onDeleted }: Common & {
-  survey: Survey; chart: DepthScale | null; onBack: () => void; onEdit: () => void; onLoad: () => void; onFit: (bounds?: [number, number, number, number]) => void; onTargets: () => void; onAddTarget: () => void; onDeleted: () => void;
+export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, chart, onBack, onEdit, onLoad, onFit, onTargets, onAddTarget, onLink, onDeleted }: Common & {
+  survey: Survey; chart: DepthScale | null; onBack: () => void; onEdit: () => void; onLoad: () => void; onFit: (bounds?: [number, number, number, number]) => void; onTargets: () => void; onAddTarget: () => void; onLink: () => void; onDeleted: () => void;
 }) {
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -67,6 +67,7 @@ export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, char
         <button type="button" className="icon-btn" aria-label="Back to the list" onClick={onBack}><Icon name="back" /></button>
         <h2>{s.name}</h2>
         {ringsOf(library, s).length > 0 && <button type="button" className="icon-btn" aria-label="Show the whole survey" title="Show the whole survey" onClick={() => onFit()}><Icon name="fit" /></button>}
+        <button type="button" className="icon-btn" aria-label="Link to this survey" title="Link" onClick={onLink}><Icon name="share" /></button>
         {canEdit && <button type="button" className="icon-btn" aria-label="Edit survey" onClick={onEdit}><Icon name="edit" /></button>}
       </header>
       <div className="scroll detail">

@@ -6,6 +6,7 @@ import { utmText } from "../../../shared/utm.ts";
 import { api } from "../../../web/src/api.ts";
 import { fileSize } from "../../../web/src/MarkDetail.tsx";
 import { depthText } from "../../../web/src/settings.ts";
+import { EyeButton } from "../../../web/src/Visibility.tsx";
 import { FormatToggle, Icon, Problem } from "../../../web/src/ui.tsx";
 import { OUTCOME_NAMES, OUTCOMES, RANKINGS, type Outcome, type Target } from "../../shared/types.ts";
 import type { Change, Library } from "./library.ts";
@@ -14,8 +15,9 @@ import { askJson } from "./net.ts";
 import { MoveDialog } from "./TargetList.tsx";
 
 const metres = (m: number) => (m < 1000 ? `${m < 10 ? m.toFixed(1) : Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-export function TargetDetail({ target: t, library, canEdit, coords, onCoords, depthName, onBack, onEdit, onExport, onPublish, onSurvey, onChange }: {
-  target: Target; library: Library; canEdit: boolean; coords: CoordFormat; onCoords: (f: CoordFormat) => void; depthName: (source: string | null) => string | undefined; onBack: () => void; onEdit: () => void; onExport: () => void; onPublish: () => void; onSurvey: (id: number) => void;
+export function TargetDetail({ target: t, library, canEdit, coords, onCoords, depthName, onBack, onEdit, onExport, onPublish, onSurvey, onLink, onCopy, onChange }: {
+  target: Target; library: Library; canEdit: boolean; coords: CoordFormat; onCoords: (f: CoordFormat) => void; depthName: (source: string | null) => string | undefined; onBack: () => void; onEdit: () => void; onExport: () => void; onPublish: () => void; onSurvey: (id: number) => void; onLink: () => void;
+  onCopy: (targets: Target[], set: Change["set"], done: string) => Promise<void>;
   onChange: (changes: Change[], done: string) => Promise<void>;
 }) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
@@ -30,11 +32,11 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
     api.depth([[t.lng, t.lat]], abort.signal).then(([d]) => setDepth(d!), () => {});
     return () => abort.abort();
   }, [t.lat, t.lng]);
-  const change = async (set: Change["set"], done: string) => {
+  const change = async (set: Change["set"], done: string, copies = false) => {
     setBusy(true);
     setProblem(null);
     try {
-      await onChange([{ id: t.id, set }], done);
+      await (copies ? onCopy([t], set, done) : onChange([{ id: t.id, set }], done));
       setMoving(false);
     } catch (e) {
       setProblem((e as Error).message);
@@ -58,10 +60,11 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
       <header className="view-head">
         <button type="button" className="icon-btn" aria-label="Back to the list" onClick={onBack}><Icon name="back" /></button>
         <h2>{t.name}</h2>
+        <button type="button" className="icon-btn" aria-label="Link to this target" title="Link" onClick={onLink}><Icon name="share" /></button>
         {canEdit && <button type="button" className="icon-btn" aria-label="Edit target" onClick={onEdit}><Icon name="edit" /></button>}
       </header>
       <div className="scroll detail">
-        <p className="kind"><Mark1 target={t} categories={library.categories} />{pathOf(t, library.categories)}</p>
+        <p className="kind"><Mark1 target={t} categories={library.categories} />{pathOf(t, library.categories)}<EyeButton marks={[t]} name={t.name} /></p>
         {canEdit ? <fieldset className="field"><legend>What it turned out to be</legend>
           <div className="chips">{OUTCOMES.map((o: Outcome) => <button type="button" key={o} aria-pressed={t.outcome === o && !(o === "" && t.notWreck)} disabled={busy} onClick={() => change({ outcome: o, ...(o === "" && { notWreck: false }) }, `Changed ${t.name}.`)}>{OUTCOME_NAMES[o]}</button>)}
             {t.outcome !== "wreck" && <button type="button" aria-pressed={t.notWreck} disabled={busy} onClick={() => change({ notWreck: !t.notWreck }, `Changed ${t.name}.`)}>Confirmed not a wreck</button>}</div>
@@ -91,11 +94,12 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
       </div>
       <footer className="view-foot row">
         {canEdit && <button type="button" className="btn primary" disabled={busy} onClick={() => setMoving(true)}>Move to…</button>}
-        {canEdit && !PHONE && <button type="button" className="btn" disabled={busy} onClick={onPublish}><Icon name="share" />Publish</button>}
+        {canEdit && !PHONE && <button type="button" className="icon-btn" aria-label="Publish to OpenMarks" title="Publish to OpenMarks" disabled={busy} onClick={onPublish}><Icon name="upload" /></button>}
+        {canEdit && <button type="button" className="icon-btn" aria-label="Make a copy of this target" title="Make a copy" disabled={busy} onClick={() => change({}, `Copied ${t.name}.`, true)}><Icon name="copy" /></button>}
         <button type="button" className="icon-btn" aria-label="Export" title="Export" onClick={onExport}><Icon name="download" /></button>
         {canEdit && <button type="button" className="icon-btn" aria-label="Delete target" disabled={busy} onClick={() => change({ deleted: true }, `Deleted ${t.name}.`)}><Icon name="trash" /></button>}
       </footer>
-      {moving && <MoveDialog targets={[t]} library={library} busy={busy} problem={problem} onClose={() => setMoving(false)} onMove={(set, where) => change(set, `Moved ${t.name} to ${where}.`)} />}
+      {moving && <MoveDialog targets={[t]} library={library} busy={busy} problem={problem} onClose={() => setMoving(false)} onMove={(set, where, copies) => change(set, `${copies ? "Copied" : "Moved"} ${t.name} to ${where}.`, copies)} />}
     </section>
   );
 }

@@ -1,12 +1,13 @@
 import { createContext, useCallback, useContext, useMemo, useState } from "react";
-import type { Mark } from "../../shared/types.ts";
 import { load, store } from "./settings.ts";
 import { Icon } from "./ui.tsx";
 
+/** A mark, or a target in OpenSurvey. */
+interface Item { id: number }
 export interface Hidden {
   /** Marks kept off the map. They stay in the lists. */
   ids: ReadonlySet<number>;
-  set: (marks: Mark[], hide: boolean) => void;
+  set: (marks: Item[], hide: boolean) => void;
 }
 export const HiddenContext = createContext<Hidden>({ ids: new Set(), set: () => {} });
 
@@ -15,10 +16,10 @@ export const HiddenContext = createContext<Hidden>({ ids: new Set(), set: () => 
  * Only marks are recorded: hiding a collection hides the marks in it, and it counts as hidden while they all are.
  * So a mark in two collections has one answer, and either collection, or the mark itself, can change it.
  */
-export function useHidden(username: string, marks: Mark[]): Hidden {
-  const key = `openmarks.hidden.${username}`;
+export function useHidden(username: string, marks: Item[], app = "openmarks"): Hidden {
+  const key = `${app}.hidden.${username}`;
   const [ids, setIds] = useState<ReadonlySet<number>>(() => new Set(load(key, { ids: [] as number[] }).ids));
-  const set = useCallback((some: Mark[], hide: boolean) => {
+  const set = useCallback((some: Item[], hide: boolean) => {
     const next = new Set(ids);
     for (const { id } of some) if (hide) next.add(id); else next.delete(id);
     // Forgets marks that have since been deleted.
@@ -30,7 +31,7 @@ export function useHidden(username: string, marks: Mark[]): Hidden {
 }
 
 /** Shows or hides one mark, or all the marks in a collection. */
-export function EyeButton({ marks, name }: { marks: Mark[]; name: string }) {
+export function EyeButton({ marks, name }: { marks: Item[]; name: string }) {
   const hidden = useContext(HiddenContext);
   if (!marks.length) return null;
   const all = marks.every((m) => hidden.ids.has(m.id)), label = `${all ? "Show" : "Hide"} ${name} on the map`;
@@ -38,7 +39,7 @@ export function EyeButton({ marks, name }: { marks: Mark[]; name: string }) {
 }
 
 /** "Hide all" and "Show all" for a list. Both are there when only some of its marks are hidden. */
-export function EyeLinks({ marks, name }: { marks: Mark[]; name: string }) {
+export function EyeLinks({ marks, name }: { marks: Item[]; name: string }) {
   const hidden = useContext(HiddenContext), away = marks.filter((m) => hidden.ids.has(m.id)).length;
   return (
     <>

@@ -4,9 +4,10 @@ import { formatPosition, parsePosition } from "../../../shared/coords.ts";
 import type { DistanceUnit, LngLat } from "../../../shared/geo.ts";
 import { Dialog, Icon } from "../../../web/src/ui.tsx";
 import { OUTCOME_NAMES, OUTCOMES, RANKINGS } from "../../shared/types.ts";
+import { mains } from "./CategoryPick.tsx";
 import { NO_FILTER, type Filter } from "./filter.ts";
 import type { Library } from "./library.ts";
-import { count } from "./looks.tsx";
+import { count, GREY } from "./looks.tsx";
 
 const KM = { nm: 1.852, km: 1 };
 export function FilterDialog({ library, filter, left, coords, unit, centre, onFilter, onDraw, onClose }: { library: Library; filter: Filter; left: number; coords: CoordFormat; unit: DistanceUnit; centre: LngLat | null; onFilter: (f: Filter) => void; onDraw: (shape: "box" | "area") => void; onClose: () => void }) {
@@ -18,9 +19,17 @@ export function FilterDialog({ library, filter, left, coords, unit, centre, onFi
     const at = parsePosition(text), r = Number(radius);
     patch({ near: at && r > 0 ? { at: [at.lng, at.lat], km: r * KM[unit] } : null });
   };
+  const all: (number | "none")[] = [...mains(library.categories).map((c) => c.id), "none"], ticked = new Set(filter.several ?? (filter.category !== null ? [filter.category] : all));
+  const inside = useMemo(() => { const n = new Map<number | "none", number>(); for (const t of library.targets) { const k = library.categories.has(t.categoryId ?? 0) ? t.categoryId! : "none"; n.set(k, (n.get(k) ?? 0) + 1); } return n; }, [library.version]);
+  const tick = (list: (number | "none")[]) => patch({ category: null, second: null, third: null, several: list.length === all.length ? null : list });
   return (
     <Dialog title="Filter targets" onClose={onClose}>
       <div className="form">
+        <fieldset className="field"><legend>Categories</legend>
+          <div className="row"><button type="button" className="btn" onClick={() => tick(all)}>Tick all</button><button type="button" className="btn" onClick={() => tick([])}>Untick all</button></div>
+          <div className="checks">{all.map((id) => { const c = id === "none" ? null : library.categories.get(id)!; return (
+            <label key={id}><input type="checkbox" checked={ticked.has(id)} onChange={() => tick(all.filter((x) => (x === id ? !ticked.has(x) : ticked.has(x))))} /><i className="swatch" style={{ background: c?.color ?? GREY }} /><span>{c?.name ?? "No category"}<small>{count(inside.get(id) ?? 0, "target")}</small></span></label>); })}</div>
+        </fieldset>
         <label className="field"><span>Result</span><select value={filter.result === "" ? "unchecked" : filter.result ?? "any"} onChange={(e) => { const v = e.target.value; patch({ result: v === "any" ? null : v === "unchecked" ? "" : (v as Filter["result"]) }); }}>
           <option value="any">Any</option>{OUTCOMES.map((o) => <option key={o} value={o || "unchecked"}>{OUTCOME_NAMES[o]}</option>)}<option value="cleared">Confirmed not a wreck</option></select></label>
         <label className="field"><span>Ranking</span><select value={filter.ranking ?? ""} onChange={(e) => patch({ ranking: e.target.value === "" ? null : Number(e.target.value) })}><option value="">Any</option>{[4, 3, 2, 1, 0].map((r) => <option key={r} value={r}>{RANKINGS[r]}</option>)}</select></label>
