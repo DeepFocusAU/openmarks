@@ -142,9 +142,12 @@ function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit
         {f.maxzoom > 0 && f.points === null && <><dt>Cell size</dt><dd>{f.spacing < 1 ? `${Math.round(f.spacing * 100)} cm` : `${f.spacing.toFixed(1)} m`}</dd></>}
         {f.gap !== null && <><dt>Joined within</dt><dd>{f.gap < 10 ? f.gap.toFixed(1) : Math.round(f.gap)} m</dd></>}
         {f.columns.length > 0 && <><dt>Each point has</dt><dd>{f.columns.map((c) => c.name).join(", ")}</dd></>}
+        {f.corrected?.offset && <><dt>Sounder's depth</dt><dd>{f.corrected.offset} m added</dd></>}
+        {f.corrected?.tide && <><dt>Tide</dt><dd>Taken off: {f.corrected.tide}</dd></>}
+        {f.corrected?.spikes !== undefined && <><dt>Spikes</dt><dd>{f.corrected.spikes ? `${count(f.corrected.spikes, "point")} left out` : "None found"}</dd></>}
         {f.ignored > 0 && <><dt>Left out</dt><dd>{count(f.ignored, "line")} without a position</dd></>}
         <dt>Loaded</dt><dd>{day(d.createdAt)}{d.createdBy && ` by ${d.createdBy}`}, {fileSize(d.bytes)} kept</dd>
-        <dt>Originals</dt><dd>{f.files.map((file, i) => <Fragment key={i}>{PHONE ? file.name : <a href={`/api/datasets/${d.id}/original/${i}`} download={file.name}>{file.name}</a>} <small>{fileSize(file.size)}</small><br /></Fragment>)}</dd>
+        <dt>Originals</dt><dd>{!f.files.length && "Kept with the other data loaded from the same files."}{f.files.map((file, i) => <Fragment key={i}>{PHONE ? file.name : <a href={`/api/datasets/${d.id}/original/${i}`} download={file.name}>{file.name}</a>} <small>{fileSize(file.size)}</small><br /></Fragment>)}</dd>
       </dl></details>
     </section>
   );

@@ -1,7 +1,10 @@
+import { level, spikes, without, type Corrected, type Corrections } from "./correct.ts";
+import { contents, sides, soundings } from "./logs.ts";
 import { boxOf, Gridder, hull, Outline, pyramid, shrink, shrinkPicture, spread, Squares, summary, surfaceZoom, usualGap, type Box, type Numbers } from "./surface.ts";
 import { converter, fromWorld, guessSystem, isDegrees, metresAt, readPrj } from "./project.ts";
 import { isAscii, openRaster, Warp, type Raster } from "./raster.ts";
-import { DataError, guessRoles, readPoints, sniff, type Roles, type Table } from "./table.ts";
+import { readLog, systemOf, type System } from "./sonar.ts";
+import { DataError, guessRoles, readPoints, sniff, type Points, type Roles, type Table } from "./table.ts";
 import { encodeGrid, encodePoints, TILE, type Column, type Layer, type Tile } from "./tiles.ts";
 
 /** Turns files from a survey into everything the map needs. Runs apart from the page, so nobody has to wait for it. */
@@ -12,8 +15,11 @@ export interface Named { name: string; data: Blob }
 export type Look =
   | { form: "points"; table: Table; roles: Roles; epsg: number | null; kind: Kind; down: boolean; files: string[] }
   | { form: "grid"; epsg: number | null; known: boolean; kind: Kind; down: boolean; width: number; height: number; files: string[] }
-  | { form: "picture"; epsg: number | null; known: boolean; kind: "image"; width: number; height: number; files: string[] };
-export interface Choices {
+  | { form: "picture"; epsg: number | null; known: boolean; kind: "image"; width: number; height: number; files: string[] }
+  | { form: "log"; system: string; epsg: number | null; known: boolean; kind: "depth"; depths: boolean; sides: boolean; echo: boolean; dated: boolean; timed: boolean; from: number | null; files: string[] };
+/** What to take from a sonar's log. */
+export type Part = "depths" | "sides" | "echo";
+export interface Choices extends Corrections {
   epsg: number;
   kind: Kind;
   /** The file has depths as positive numbers. */
@@ -25,6 +31,13 @@ export interface Choices {
   roles?: Roles;
   /** Join points this many metres apart. Null works it out. */
   gap: number | null;
+  part?: Part;
+  /** The sonar was mounted the other way around. */
+  swap?: boolean;
+  /** How far a towed sonar was behind the position in its log, in metres. */
+  layback?: number;
+  /** Its files are kept with something else that's loaded from them. */
+  borrowed?: boolean;
 }
 export interface Facts {
   numbers: Numbers | null;
@@ -43,6 +56,7 @@ export interface Facts {
   epsg: number;
   ignored: number;
   files: { name: string; size: number }[];
+  corrected?: Corrected;
 }
 export interface Result { facts: Facts; boundary: [number, number][][] }
 export interface Job {
@@ -54,15 +68,18 @@ export interface Job {
 }
 
 const ending = (name: string) => /\.([^.]+)$/.exec(name.toLowerCase())?.[1] ?? "";
-const BESIDE = new Set(["tfw", "tifw", "jgw", "jpgw", "pgw", "pngw", "wld", "prj", "xml", "aux", "ovr", "cpg", "qpj"]);
+const BESIDE = new Set(["idx", "tfw", "tifw", "jgw", "jpgw", "pgw", "pngw", "wld", "prj", "xml", "aux", "ovr", "cpg", "qpj"]);
 const RAW: Record<string, string> = {
-  xtf: "side scan", jsf: "side scan", sl2: "sounder", sl3: "sounder", slg: "sounder", dat: "sounder", all: "multibeam", kmall: "multibeam", s7k: "multibeam", gsf: "multibeam", hsx: "multibeam", bag: "BAG grid", las: "lidar", laz: "lidar", nc: "NetCDF grid", grd: "Surfer grid",
+  xtf: "side scan", jsf: "side scan", slg: "sounder", dat: "sounder", all: "multibeam", kmall: "multibeam", s7k: "multibeam", gsf: "multibeam", hsx: "multibeam", bag: "BAG grid", las: "lidar", laz: "lidar", nc: "NetCDF grid", grd: "Surfer grid",
 };
 const isTiff = (b: Uint8Array) => (b[0] === 0x49 && b[1] === 0x49) || (b[0] === 0x4d && b[1] === 0x4d);
-async function form(f: Named): Promise<"tiff" | "picture" | "ascii" | "points"> {
+async function form(f: Named): Promise<"tiff" | "picture" | "ascii" | "points" | System> {
   const start = new Uint8Array(await f.data.slice(0, 4096).arrayBuffer());
   if (isTiff(start) && (start[2] === 42 || start[3] === 42 || start[2] === 43 || start[3] === 43)) return "tiff";
   if (["jpg", "jpeg", "png", "webp"].includes(ending(f.name))) return "picture";
+  const system = systemOf(f.name, start);
+  if (system) return system;
+  if (ending(f.name) === "dat" && f.data.size <= 200 && start.includes(0)) throw new DataError("This looks like the first part of a Humminbird recording. Choose the .SON files in the folder with the same name as well.");
   if (start.includes(0)) {
     const raw = RAW[ending(f.name)];
     throw new DataError(raw ? `${f.name} is a ${raw} file, which OpenSurvey can't read directly. Export it from the survey software as XYZ, CSV or a GeoTIFF, then load that.` : `OpenSurvey can't read ${f.name}. It loads XYZ and CSV points, text grids, GeoTIFFs, and pictures with a world file.`);
@@ -70,19 +87,24 @@ async function form(f: Named): Promise<"tiff" | "picture" | "ascii" | "points"> 
   return isAscii(new TextDecoder().decode(start)) ? "ascii" : "points";
 }
 async function main(files: Named[]) {
-  const real = files.filter((f) => !BESIDE.has(ending(f.name)));
+  const humminbird = files.some((f) => ending(f.name) === "son"), real = files.filter((f) => !BESIDE.has(ending(f.name)) && !(humminbird && ending(f.name) === "dat"));
   if (!real.length) throw new DataError("Choose the survey file itself as well.");
   const forms = await Promise.all(real.map(form));
-  if (new Set(forms).size > 1 || (real.length > 1 && forms[0] !== "points")) throw new DataError("Load grids and pictures one at a time. Several files of points can be loaded together when they have the same columns.");
+  if (new Set(forms).size > 1 || (real.length > 1 && ["tiff", "picture", "ascii"].includes(forms[0]!))) throw new DataError("Load grids and pictures one at a time. Several sonar logs from the same make can be loaded together, and so can files of points with the same columns.");
   const text = async (test: RegExp) => files.find((f) => test.test(f.name))?.data.text();
   return { real, form: forms[0]!, beside: { world: await text(/\.(tfw|tifw|jgw|jpgw|pgw|pngw|wld)$/i), prj: await text(/\.prj$/i) } };
 }
+const isLog = (f: string): f is System => !["tiff", "picture", "ascii", "points"].includes(f);
 const names = (fs: Named[]) => fs.map((f) => f.name);
 const depthLike = /depth|bathy|xyz|sound|elev|\bz\b/i;
 
 /** `near` is where the map is, which settles the zone when a file leaves it out. */
 export async function inspect(files: Named[], near: [number, number]): Promise<Look> {
   const { real, form, beside } = await main(files);
+  if (isLog(form)) {
+    const log = await readLog(form, form === "humminbird" ? files : real.slice(0, 1), { limit: 4000 }), known = log.degrees, { nav } = log, times = nav.t.filter((t) => t === t);
+    return { form: "log", kind: "depth", system: log.system, known, epsg: known ? 4326 : guessSystem(nav.x[0]!, nav.y[0]!, near), dated: log.dated, timed: times.length > 0, from: log.dated ? times[0] ?? null : null, files: names(real), ...contents(log) };
+  }
   if (form === "points") {
     const table = sniff(await real[0]!.data.slice(0, 1 << 17).text()), roles = guessRoles(table), row = table.rows.map((r) => [Number(r[roles.x]), Number(r[roles.y]), Number(r[roles.z])]);
     const name = (table.columns[roles.z]?.name ?? "").replace(/[_.]/g, " "), values = row.map((r) => r[2]!).filter(Number.isFinite);
@@ -107,9 +129,10 @@ export async function load(files: Named[], c: Choices, job: Job): Promise<Result
   const { real, form, beside } = await main(files);
   const about = { files: real.map((f) => ({ name: f.name, size: f.data.size })), epsg: c.epsg, unit: c.kind === "depth" ? "m" : c.unit, columns: [] as Column[], points: null, gap: null, ignored: 0 };
   const scale = c.kind === "depth" ? (c.down ? -1 : 1) * c.metres : 1;
+  if (isLog(form)) return logged(form, files, real, c, about, job);
   return form === "points" ? points(real, c, scale, about, job) : raster(await openRaster(real[0]!.data, form, beside), c, scale, about, job);
 }
-type About = Pick<Facts, "files" | "epsg" | "unit" | "columns" | "points" | "gap" | "ignored">;
+type About = Pick<Facts, "files" | "epsg" | "unit" | "columns" | "points" | "gap" | "ignored" | "corrected">;
 const boundsOf = ([w, n, e, s]: Box): Facts["bounds"] => [...fromWorld([w, s]), ...fromWorld([e, n])];
 /** The smallest difference in depth or value worth keeping. */
 const fineness = (kind: Kind, n: Numbers) => (kind === "depth" ? 0.01 : (n.max - n.min) / 60000 || 1e-6);
@@ -127,10 +150,21 @@ async function points(files: Named[], c: Choices, scale: number, about: About, j
     vs[i]! *= scale;
     if (i % 200_000 === 0) job.progress("Placing the points", 0.25 + (i / n) * 0.1);
   }
-  const box = boxOf(xs, ys), s = spread(xs, ys), gap = c.gap ?? usualGap(s), numbers = roles.z < 0 ? null : summary(vs);
-  if ((box[2] - box[0]) * metresAt(box[1]) > 3e6) throw new DataError("These points are spread over thousands of kilometres. Check which columns are the position, and the coordinate system.");
+  return placed(p, roles.z >= 0, c, about, job);
+}
 
-  // The points themselves are kept in squares small enough to open at once, and shown from that zoom in.
+async function logged(system: System, files: Named[], real: Named[], c: Choices, about: About, job: Job): Promise<Result> {
+  const log = await readLog(system, system === "humminbird" ? files : real, { progress: (f) => job.progress("Reading the log", f * 0.3), stopped: job.stopped });
+  if (c.part !== "sides") return placed(soundings(log, c.epsg, c.part === "echo"), true, c, about, job);
+  job.progress("Working out where the sonar went", 0.3);
+  const { mosaic: m, points: path } = await sides(log, c.epsg, { swap: !!c.swap, layback: c.layback ?? 0 }), outline = new Outline(m.box, m.z), kept = await squares(path, job, 0.3, 0.05);
+  const minzoom = await pictures(m.z, m.tiles, m.box, (x, y) => m.picture(x, y), outline, job, 0.35);
+  return { facts: { ...about, numbers: null, points: kept, columns: path.columns, bounds: boundsOf(m.box), minzoom, maxzoom: m.z, spacing: m.cell, area: outline.covered }, boundary: outline.rings() };
+}
+
+/** The points themselves are kept in squares small enough to open at once, and shown from that zoom in. Gives that zoom. */
+async function squares(p: Points, job: Job, from: number, share: number): Promise<number> {
+  const { x: xs, y: ys, z: vs } = p, box = boxOf(xs, ys);
   let z = 0, squares: Squares;
   const step = Math.max(0, Math.floor(Math.log2(1 / Math.max(box[2] - box[0], box[3] - box[1], 2 ** -DEEP))));
   for (z = Math.min(DEEP, step); ; z++) {
@@ -141,9 +175,26 @@ async function points(files: Named[], c: Choices, scale: number, about: About, j
   for (const [k, q] of squares.list.entries()) {
     const which = squares.order.subarray(q.from, q.to), pick = <T extends Float32Array | Float64Array>(a: T, make: (i: number) => number = (i) => a[i]!) => (a.constructor as Float64ArrayConstructor).from(which, make) as T;
     await job.keep(["points", z, q.x, q.y, await encodePoints({ count: which.length, x: pick(xs, (i) => xs[i]! * side - q.x), y: pick(ys, (i) => ys[i]! * side - q.y), v: pick(vs), columns: p.values.map((v) => (Array.isArray(v) ? Array.from(which, (i) => v[i]!) : pick(v))) })]);
-    job.progress("Sorting the points", 0.35 + (k / squares.list.length) * 0.15);
+    job.progress("Sorting the points", from + (k / squares.list.length) * share);
     if (job.stopped()) throw new DataError("Stopped.");
   }
+  return z;
+}
+
+/** Points in their place in the world, with depths as heights. */
+async function placed(p: Points, measured: boolean, c: Choices, about: About, job: Job): Promise<Result> {
+  if (measured && c.kind === "depth") {
+    const corrected = level(p, c);
+    if (c.clean) {
+      const out = spikes(p.x, p.y, p.z, spread(p.x, p.y), (f) => job.progress("Looking for spikes", 0.35 + f * 0.05)), n = out.reduce((a, b) => a + b, 0);
+      corrected.spikes = n;
+      if (n) p = without(p, out);
+    }
+    if (Object.keys(corrected).length) about = { ...about, corrected };
+  }
+  const { x: xs, y: ys, z: vs } = p, box = boxOf(xs, ys), s = spread(xs, ys), gap = c.gap ?? usualGap(s), numbers = measured ? summary(vs) : null;
+  if ((box[2] - box[0]) * metresAt(box[1]) > 3e6) throw new DataError("These points are spread over thousands of kilometres. Check which columns are the position, and the coordinate system.");
+  const z = await squares(p, job, 0.4, 0.1);
   const facts = { ...about, numbers, points: z, columns: p.columns, ignored: p.ignored, spacing: s.spacing, bounds: boundsOf(box) };
   if (!numbers) return { facts: { ...facts, minzoom: 0, maxzoom: 0, area: 0 }, boundary: [hull(xs, ys)].filter((r) => r.length > 2) };
 
@@ -173,22 +224,25 @@ async function surface(tiles: [number, number][], z: number, box: Box, leaf: (x:
   });
 }
 
+const pictures = (z: number, tiles: [number, number][], box: Box, leaf: (x: number, y: number) => Uint8ClampedArray | null | Promise<Uint8ClampedArray | null>, outline: Outline, job: Job, from: number) =>
+  pyramid<Uint8ClampedArray>({
+    z, tiles, box, shrink: shrinkPicture,
+    leaf(x, y) {
+      if (job.stopped()) throw new DataError("Stopped.");
+      return leaf(x, y);
+    },
+    async keep(z, x, y, tile) {
+      if (z === outline.z) outline.add(x, y, (i) => tile[i * 4 + 3]! > 0);
+      await job.keep(["picture" satisfies Layer, z, x, y, await job.encode(tile, TILE)]);
+    },
+    progress: (f) => job.progress("Preparing the picture", from + f * (1 - from)),
+  });
+
 async function raster(r: Raster, c: Choices, scale: number, about: About, job: Job): Promise<Result> {
   if (r.picture !== (c.kind === "image")) throw new DataError(r.picture ? "This file is a picture, so it has no depths or values." : "This file has measurements, not a picture.");
   const w = new Warp(r, c.epsg, scale), outline = new Outline(w.box, w.z), facts = { ...about, bounds: boundsOf(w.box), maxzoom: w.z, spacing: w.cell };
   if (r.picture) {
-    const minzoom = await pyramid<Uint8ClampedArray>({
-      z: w.z, tiles: w.tiles, box: w.box, shrink: shrinkPicture,
-      leaf(x, y) {
-        if (job.stopped()) throw new DataError("Stopped.");
-        return w.picture(x, y);
-      },
-      async keep(z, x, y, tile) {
-        if (z === outline.z) outline.add(x, y, (i) => tile[i * 4 + 3]! > 0);
-        await job.keep(["picture" satisfies Layer, z, x, y, await job.encode(tile, TILE)]);
-      },
-      progress: (f) => job.progress("Preparing the picture", f),
-    });
+    const minzoom = await pictures(w.z, w.tiles, w.box, (x, y) => w.picture(x, y), outline, job, 0);
     return { facts: { ...facts, numbers: null, minzoom, area: outline.covered }, boundary: outline.rings() };
   }
   // The range isn't known until everything has been read, so a sample of each square is put aside for it.

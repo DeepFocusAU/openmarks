@@ -61,7 +61,7 @@ answer({
     await Promise.all(sending);
     if (failed) throw failed;
     // The files themselves are kept beside what was made from them, so nothing in them is ever lost.
-    const real = result.facts.files.map((f) => files.find((g) => g.name === f.name)!), also = files.filter((f) => !real.includes(f)), all = [...real, ...also], bytes = all.reduce((n, f) => n + f.data.size, 0);
+    const real = result.facts.files.map((f) => files.find((g) => g.name === f.name)!), also = files.filter((f) => !real.includes(f)), all = choices.borrowed ? [] : [...real, ...also], bytes = all.reduce((n, f) => n + f.data.size, 0);
     let sent = 0;
     for (const [n, f] of all.entries()) for (let at = 0; at < f.data.size; at += PIECE) {
       if (abort.aborted) throw new Error("Stopped.");
