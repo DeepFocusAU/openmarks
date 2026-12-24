@@ -24,6 +24,12 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 
 To use it from a phone on the same Wi-Fi, use **Start for phone and tablet** instead and open the address it shows. That connection isn't encrypted, so only do this on a network you trust.
 
+## OpenSurvey
+
+[survey](survey) is a partner app for the few people who work with survey data: a database of underwater surveys and the targets found in them, sharing much of OpenMarks' interface. It runs on a Windows computer or a PHP web host, and has its own offline Android app. Downloads are on the [releases page](https://github.com/DeepFocusAU/openmarks/releases).
+
+`survey/windows/package.sh <output folder>` makes the Windows folder, and `survey/package.sh <output folder>` the two folders for a web host. For the Android app, run `npm run build:survey-phone`, then `gradle :survey:assembleRelease` in `android`.
+
 ## Run from source
 
 Needs Node.js 22.18 or newer.

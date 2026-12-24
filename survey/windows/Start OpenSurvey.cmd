@@ -36,6 +36,7 @@ pause
 exit /b 1
 :missing
 echo The "pieces" folder is missing or incomplete, so OpenSurvey can't be set up.
+echo If you opened this from inside the ZIP file, right-click the ZIP, choose Extract All, and start it from the folder that makes.
 pause
 exit /b 1
 :failed
