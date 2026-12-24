@@ -22,6 +22,8 @@ class Surveys(private val app: App) {
     private fun write(k: Kept) {
         prefs.edit().putString("${k.id}", JSONObject().put("state", k.state).put("after", k.after).put("got", k.got).put("bytes", k.bytes).put("error", k.error ?: "").toString()).apply()
     }
+    /** False if it was dropped in the meantime. */
+    private fun update(k: Kept) = synchronized(prefs) { (read(k.id) != null).also { if (it) write(k) } }
     private fun all() = prefs.all.keys.mapNotNull { it.toLongOrNull()?.let(::read) }.sortedBy { it.id }
 
     init {
@@ -54,7 +56,7 @@ class Surveys(private val app: App) {
     }
     fun drop(id: Long) {
         // If it's being copied right now, that notices and stops by itself.
-        prefs.edit().remove("$id").commit()
+        synchronized(prefs) { prefs.edit().remove("$id").commit() }
         worker.execute { if (read(id) == null) app.store.dropSurvey(id) }
         tell()
     }
@@ -90,7 +92,7 @@ class Surveys(private val app: App) {
         var after = k.after
         var got = k.got
         var told = 0L
-        write(Kept(k.id, "copying", after, got, k.bytes, null))
+        if (!update(Kept(k.id, "copying", after, got, k.bytes, null))) return
         tell()
         try {
             do {
@@ -116,14 +118,13 @@ class Surveys(private val app: App) {
                 } finally {
                     db.endTransaction()
                 }
-                if (read(k.id) == null) return
-                write(Kept(k.id, "copying", after, got, k.bytes, null))
+                if (!update(Kept(k.id, "copying", after, got, k.bytes, null))) return
                 if (System.currentTimeMillis() - told > 500) { told = System.currentTimeMillis(); tell() }
             } while (head.getBoolean("more"))
-            write(Kept(k.id, "done", after, got, k.bytes, null))
+            update(Kept(k.id, "done", after, got, k.bytes, null))
         } catch (e: Exception) {
             android.util.Log.w(BuildConfig.NAME, "Copying a survey stopped", e)
-            if (read(k.id) != null) write(Kept(k.id, "stopped", after, got, k.bytes, if (e is IOException) "The connection was lost. It carries on when the website is in reach." else "There may not be enough space on this phone."))
+            update(Kept(k.id, "stopped", after, got, k.bytes, if (e is IOException) "The connection was lost. It carries on when the website is in reach." else "There may not be enough space on this phone."))
         }
         tell()
     }
