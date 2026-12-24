@@ -2,7 +2,6 @@ import { useEffect, useMemo, useState, type FormEvent } from "react";
 import { formatPosition, parsePosition, type CoordFormat } from "../../../shared/coords.ts";
 import type { LngLat } from "../../../shared/geo.ts";
 import type { Detail } from "../../../shared/types.ts";
-import { handOver, native } from "../../../web/src/phone/native.ts";
 import { Dialog, Icon, Problem, Segmented, Toggle } from "../../../web/src/ui.tsx";
 import { BLANK, OUTCOME_NAMES, OUTCOMES, type Outcome, type Target, type TargetFields } from "../../shared/types.ts";
 import { CategoryPick, RankingSelect } from "./CategoryPick.tsx";
@@ -10,6 +9,7 @@ import { bring, duplicates, folderNames, read, suggest, write, type Format, type
 import type { Library } from "./library.ts";
 import { count } from "./looks.tsx";
 import { askJson } from "./net.ts";
+import { save } from "./save.ts";
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
 
@@ -171,15 +171,7 @@ export function ExportDialog({ targets, title, library, onClose }: { targets: Ta
         setBusy(true);
         setProblem(null);
         try {
-          const file = await write(format, name, targets, library, bare), as = `${name.replace(/[\\/:*?"<>|]+/g, " ").trim() || "OpenSurvey"}.${format}`;
-          if (PHONE) await native("share", { file: await handOver(file, `share/${as}`), mime: file.type });
-          else {
-            const a = document.createElement("a");
-            a.href = URL.createObjectURL(file);
-            a.download = as;
-            a.click();
-            setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
-          }
+          await save(await write(format, name, targets, library, bare), name, format);
           onClose();
         } catch (err) {
           setProblem((err as Error).message);

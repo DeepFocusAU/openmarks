@@ -15,12 +15,12 @@ import { askJson } from "./net.ts";
 import { MoveDialog } from "./TargetList.tsx";
 
 export const metres = (m: number) => (m < 1000 ? `${m < 10 ? m.toFixed(1) : Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-export function TargetDetail({ target: t, library, canEdit, coords, onCoords, depthName, onBack, onEdit, onExport, onPublish, onSurvey, onLink, onCopy, onChange, place, onStep, onTarget }: {
+export function TargetDetail({ target: t, library, canEdit, coords, onCoords, depthName, onBack, onEdit, onExport, onPublish, onSurvey, onLink, onCopy, onChange, place, onStep, onTarget, onPlan }: {
   target: Target; library: Library; canEdit: boolean; coords: CoordFormat; onCoords: (f: CoordFormat) => void; depthName: (source: string | null) => string | undefined; onBack: () => void; onEdit: () => void; onExport: () => void; onPublish: () => void; onSurvey: (id: number) => void; onLink: () => void;
   onCopy: (targets: Target[], set: Change["set"], done: string) => Promise<void>;
   onChange: (changes: Change[], done: string) => Promise<void>;
   /** Where it is in the list, from 0, and how many there are. */
-  place: { at: number; of: number } | null; onStep: (by: 1 | -1) => void; onTarget: (t: Target) => void;
+  place: { at: number; of: number } | null; onStep: (by: 1 | -1) => void; onTarget: (t: Target) => void; onPlan: () => void;
 }) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -92,6 +92,7 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
         {t.links.length > 0 && <section className="links" aria-label="Web links"><h3>Web links</h3>{t.links.map((l) => <a key={l} href={l} target="_blank" rel="noopener noreferrer">{l}</a>)}</section>}
         <Files on={t} library={library} canEdit={canEdit} addPhoto={(f) => library.addPhoto(t.id, f)} addDocument={(f) => library.addDocument(t.id, f)} />
         <details className="more" open><summary>As first recorded</summary><dl>{then.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl></details>
+        <button type="button" className="btn" onClick={onPlan}><Icon name="ruler" />Plan a search around it</button>
         <Nearby target={t} library={library} onOpen={onTarget} />
         <History target={t} coords={coords} library={library} />
         <Problem text={problem} />

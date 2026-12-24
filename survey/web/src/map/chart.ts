@@ -103,6 +103,10 @@ export class SurveyChart extends Chart {
     // Far out, a hundred thousand symbols would hide the map, and each other.
     map.addLayer({ id: "dots", type: "circle", source: "marks", maxzoom: 11, paint: { "circle-color": COLOUR, "circle-stroke-color": "#fff", "circle-radius": ["interpolate", ["linear"], ["zoom"], 4, 1.8, 8, 3, 11, 5.5], "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 4, 0.3, 8, 0.8, 11, 1.4] } }, "marks");
     map.setLayerZoomRange("marks", 11, 24);
+    map.addSource("plan", { type: "geojson", data: EMPTY });
+    map.addLayer({ id: "plan-casing", type: "line", source: "plan", paint: { "line-color": "rgba(255,255,255,.85)", "line-width": 4.5 }, layout: { "line-join": "round" } });
+    map.addLayer({ id: "plan", type: "line", source: "plan", paint: { "line-color": ["case", ["get", "on"], "#d4145a", "#5b6b78"], "line-width": ["case", ["get", "on"], 2.2, 1.2] }, layout: { "line-join": "round" } });
+    map.addLayer({ id: "plan-names", type: "symbol", source: "plan", minzoom: 13, filter: ["get", "on"], layout: { "symbol-placement": "line", "text-field": ["get", "n"], "text-font": ["Noto Sans Regular"], "text-size": 12 }, paint: { "text-color": "#8c0d3b", "text-halo-color": "#fff", "text-halo-width": 2 } });
     map.addSource("finds", { type: "geojson", data: EMPTY });
     map.addLayer({ id: "finds", type: "circle", source: "finds", paint: { "circle-color": "rgba(255,255,255,.05)", "circle-radius": ["case", ["get", "now"], 17, 12], "circle-stroke-width": ["case", ["get", "now"], 4, 2.5], "circle-stroke-color": ["case", ["get", "on"], "#ff2e7e", "#5b6b78"] } });
     map.addLayer({ id: "find-names", type: "symbol", source: "finds", minzoom: 13, layout: { "text-field": ["get", "n"], "text-font": ["Noto Sans Regular"], "text-size": 12, "text-anchor": "left", "text-offset": [1.4, 0] }, paint: { "text-color": "#0b2233", "text-halo-color": "#fff", "text-halo-width": 1.8 } });
@@ -130,6 +134,11 @@ export class SurveyChart extends Chart {
     })));
   }
   /** Rings things that may become targets. */
+  /** Search lines, joined in the order they're followed. */
+  setPlan(lines: LngLat[][]) {
+    const line = (coordinates: LngLat[], properties: object): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
+    this.set("plan", [...lines.slice(1).map((l, i) => line([lines[i]!.at(-1)!, l[0]!], { on: false })), ...lines.map((l, i) => line(l, { on: true, n: lines.length > 1 ? String(i + 1) : "" }))]);
+  }
   setFinds(list: { at: LngLat; on: boolean }[], now: number | null) {
     this.set("finds", list.map((f, i) => Chart.point(f.at, { i, n: String(i + 1), on: f.on, now: i === now })));
   }

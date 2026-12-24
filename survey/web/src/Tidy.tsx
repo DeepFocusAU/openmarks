@@ -48,7 +48,8 @@ function told(b: Batch, library: Library): string {
 function together(list: Batch[]): Batch[] {
   const out: Batch[] = [];
   for (const b of list) {
-    const last = out.at(-1), full = b.count === 1000 && last && last.by === b.by && JSON.stringify(last.now) === JSON.stringify(b.now) && Date.parse(last.at) - Date.parse(b.at) < 120_000 && b.now.lat === undefined;
+    // Newest first, so the full ones come after the part that was left over.
+    const last = out.at(-1), full = b.count === 1000 && last && last.by === b.by && Date.parse(last.at) - Date.parse(b.at) < 10_000;
     if (full) Object.assign(last, { count: last.count + b.count, gone: last.gone + b.gone, also: [...(last.also ?? []), b.batch], at: b.at });
     else out.push({ ...b });
   }

@@ -31,6 +31,7 @@ import { LoadDialog } from "./LoadDialog.tsx";
 import { useLoads } from "./loader.ts";
 import { asMark, chartMark, drawnIn, Glyphs, Mark1, measured, pathOf } from "./looks.tsx";
 import { MeasureMore } from "./MeasureMore.tsx";
+import { PlanSearch } from "./PlanSearch.tsx";
 import { SurveyChart } from "./map/chart.ts";
 import type { PointInfo } from "./map/worker.ts";
 import { chartHas, library as kept, useLibrary } from "./store.ts";
@@ -43,7 +44,7 @@ import { TargetList } from "./TargetList.tsx";
 addEventListener("hashchange", () => { if (inviteIn(location.hash)) location.reload(); });
 export const App = () => <Gate onSignedOut={() => { early = null; }}>{(user, out) => <Workspace key={user.username} username={user.username} admin={!!user.admin} canEdit={(user as { canEdit?: boolean }).canEdit !== false} onSignedOut={out} />}</Gate>;
 
-type View = { name: "targets" | "surveys" | "categories" } | { name: "target"; id: number } | { name: "form"; id: number | null; position: LngLat; start: Partial<TargetFields> } | { name: "survey"; id: number } | { name: "find"; id: number; data: number } | { name: "survey-form"; id: number | null; drawn: LngLat[] | null };
+type View = { name: "targets" | "surveys" | "categories" } | { name: "target"; id: number } | { name: "form"; id: number | null; position: LngLat; start: Partial<TargetFields> } | { name: "survey"; id: number } | { name: "find"; id: number; data: number } | { name: "plan"; title: string; ring: LngLat[] | null; at: LngLat | null; back: number | null } | { name: "survey-form"; id: number | null; drawn: LngLat[] | null };
 type Popup = { at: LngLat; depth: DepthSample | null; surveys: number[]; point: PointInfo | null };
 type Open = { name: "export"; title: string; targets: Target[] } | { name: "publish"; targets: Target[] } | { name: "import" } | { name: "tidy" } | { name: "filters" } | { name: "goto" } | { name: "phone" } | { name: "account"; note?: string; connect?: boolean } | { name: "load"; survey: number } | { name: "link"; link: Link; title: string } | { name: "missing"; kind: Link["kind"] } | null;
 /** The shape being drawn can also be a survey's boundary. */
@@ -99,6 +100,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   const [moveProblem, setMoveProblem] = useState<string | null>(null);
   /** Possible targets on the map, and the one that was pressed. */
   const [finds, setFinds] = useState<{ at: LngLat; on: boolean }[]>([]), [found, setFound] = useState<number | null>(null);
+  const [plan, setPlan] = useState<{ lines: LngLat[][]; edge: LngLat[] | null }>({ lines: [], edge: null });
   /** Whether the line being measured goes around an area. */
   const [closed, setClosed] = useState(false);
   const [popup, setPopup] = useState<Popup | null>(null);
@@ -199,7 +201,8 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     return () => clearTimeout(wait);
   }, [chart, visible, alone, marks]);
   useEffect(() => { chart?.setPicked(chosen.filter((t) => !hidden.ids.has(t.id)).slice(0, 5000).map(asMark)); }, [chart, chosen, hidden.ids]);
-  useEffect(() => { chart?.setZones([...(filter.near ? [circle(filter.near.at, filter.near.km * 1000)] : []), ...(filter.area ? [filter.area] : []), ...(draw && draw.path.length > 2 ? [draw.path] : []), ...(measure && closed && measure.length > 2 ? [measure] : []), ...(view.name === "survey-form" && view.drawn ? [view.drawn] : [])]); }, [chart, filter.near, filter.area, draw, view, measure, closed]);
+  useEffect(() => { chart?.setZones([...(filter.near ? [circle(filter.near.at, filter.near.km * 1000)] : []), ...(filter.area ? [filter.area] : []), ...(draw && draw.path.length > 2 ? [draw.path] : []), ...(measure && closed && measure.length > 2 ? [measure] : []), ...(view.name === "survey-form" && view.drawn ? [view.drawn] : []), ...(plan.edge ? [plan.edge] : [])]); }, [chart, plan, filter.near, filter.area, draw, view, measure, closed]);
+  useEffect(() => { chart?.setPlan(plan.lines); }, [chart, plan]);
   useEffect(() => { chart?.setFinds(finds, found); }, [chart, finds, found]);
   useEffect(() => { if (!measure || measure.length < 3) setClosed(false); }, [measure]);
   useEffect(() => { chart?.setSelected(view.name === "target" && openTarget ? asMark(openTarget) : null); }, [chart, view.name, openTarget]);
@@ -394,7 +397,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     if (measure) return setMeasure([...measure, t ? [t.lng, t.lat] : p]);
     if (draw) return draw.shape === "area" ? setDraw({ ...draw, path: [...draw.path, p] }) : undefined;
     if (view.name === "form") return setView({ ...view, position: p });
-    if (view.name === "survey-form") return;
+    if (view.name === "survey-form" || view.name === "plan") return;
     const one = view.name === "find" ? chart?.findAt(p) ?? null : null;
     if (one !== null) return setFound(one);
     if (t && canEdit && (picked || shift)) {
@@ -413,6 +416,15 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     if (name !== "targets") stopSelecting();
     if (isPhone() && sheet === "low") setSheet("half");
   };
+  const startPlan = (title: string, ring: LngLat[] | null, at: LngLat | null, back: number | null = null) => {
+    setMeasure(null);
+    setPopup(null);
+    stopSelecting();
+    setView({ name: "plan", title: title.slice(0, 100), ring, at, back });
+    setPanelOpen(true);
+    if (isPhone()) setSheet("half");
+  };
+  const endPlan = () => view.name === "plan" && setView(view.back ? { name: "target", id: view.back } : { name: "targets" });
   const startMeasure = () => {
     if (measure) return setMeasure(null);
     setPopup(null);
@@ -437,6 +449,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     else if (picked) stopSelecting();
     else if (measure) setMeasure(null);
     else if (view.name === "form" && view.id !== null) setView({ name: "target", id: view.id });
+    else if (view.name === "plan") endPlan();
     else if (view.name === "find") setView({ name: "survey", id: view.id });
     else if (view.name === "survey" || view.name === "survey-form") setView({ name: "surveys" });
     else if (view.name !== "targets") setView({ name: "targets" });
@@ -495,7 +508,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
             {draw ? <DrawBar draw={draw as Draw} onPath={(path) => setDraw({ ...draw, path })} onFinish={() => finish.current(draw.path)} onCancel={() => setDraw(null)} />
               : picked && <SelectBar count={chosen.length} moving={moving} moved={null} problem={moveProblem} onDraw={(shape) => startDraw({ shape, for: "select" })} onMoving={setMoving} onUndo={undo}
                 onActions={() => { setView({ name: "targets" }); setPanelOpen(true); if (isPhone()) setSheet("full"); }} onClear={() => setPicked(new Set())} onDone={stopSelecting} />}
-            {measure && <Measure path={measure} hasDepth unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)}><MeasureMore path={measure} data={depths} closed={closed} onClosed={setClosed} /></Measure>}
+            {measure && <Measure path={measure} hasDepth unit={settings.unit} onUnit={(unit) => change({ unit })} onPath={setMeasure} onHover={(p) => chart?.setMeasure(measure, p)} onClose={() => setMeasure(null)}><MeasureMore path={measure} data={depths} closed={closed} onClosed={setClosed} onPlan={() => startPlan("Search", measure, null)} /></Measure>}
           </div>
         </div>
         {layersOpen && (
@@ -518,7 +531,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
           onImport={() => setOpen({ name: "import" })} onExport={(t) => setOpen({ name: "export", targets: t, title: typeof filter.category === "number" ? categories.get(filter.category)?.name ?? "OpenSurvey" : "OpenSurvey" })} onPublish={(t) => setOpen({ name: "publish", targets: t })} onCopy={copy} onChange={make} />}
         {view.name === "target" && openTarget && <TargetDetail key={openTarget.id} target={openTarget} library={library} canEdit={canEdit} coords={settings.coords} onCoords={(coords) => change({ coords })} depthName={depthName} onBack={() => setView({ name: "targets" })} onEdit={() => startForm([openTarget.lng, openTarget.lat], openTarget.id)}
           onExport={() => setOpen({ name: "export", targets: [openTarget], title: openTarget.name })} onPublish={() => setOpen({ name: "publish", targets: [openTarget] })} onSurvey={(id) => goSurvey(id, false)} onLink={() => setOpen({ name: "link", link: { kind: "target", id: openTarget.id }, title: openTarget.name })} onCopy={copy} onChange={make}
-          place={place} onStep={(by) => { const t = place && shown[place.at + by]; if (t) go(t); }} onTarget={go} />}
+          place={place} onPlan={() => startPlan(`Search around ${openTarget.name}`, null, [openTarget.lng, openTarget.lat], openTarget.id)} onStep={(by) => { const t = place && shown[place.at + by]; if (t) go(t); }} onTarget={go} />}
         {view.name === "form" && <TargetForm key={view.id ?? "new"} target={openTarget} library={library} start={view.start} coords={settings.coords} position={view.position} onPosition={(position) => setView((v) => (v.name === "form" ? { ...v, position } : v))}
           onSaved={(id, batches) => { if (batches.length) setLast({ text: "Saved.", batches }); setView({ name: "target", id }); }} onCancel={() => setView(view.id ? { name: "target", id: view.id } : { name: "targets" })} />}
         {view.name === "surveys" && <SurveyList library={library} canEdit={canEdit} shown={mapped.shown} onShown={(s) => show({ shown: s })} onOpen={(s) => goSurvey(s.id)} onAdd={() => { setView({ name: "survey-form", id: null, drawn: null }); if (isPhone()) setSheet("full"); }} />}
@@ -526,6 +539,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
           onTargets={() => { setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} onAddTarget={() => startForm(centre(), null, { surveyId: openSurvey.id, source: openSurvey.organisation || openSurvey.person || openSurvey.name })} onLink={() => setOpen({ name: "link", link: { kind: "survey", id: openSurvey.id }, title: openSurvey.name })} onFind={(d) => { stopSelecting(); setFound(null); setView({ name: "find", id: openSurvey.id, data: d.id }); fitSurvey(openSurvey.id, d.facts.bounds); }} onDeleted={() => setView({ name: "surveys" })} />}
         {view.name === "find" && openSurvey && library.datasets.has(view.data) && <FindTargets key={view.data} data={library.datasets.get(view.data)!} library={library} coords={settings.coords} at={found} onFinds={setFinds} onAt={(i, move) => { setFound(i); if (move && i !== null && finds[i]) chart?.goTo(finds[i].at, 17, padding()); }} onBack={() => setView({ name: "survey", id: openSurvey.id })}
           onAdd={async (list) => { const made = await library.add(list); setLast({ text: `Added ${list.length === 1 ? "1 target" : `${list.length.toLocaleString("en-AU")} targets`}.`, batches: [], made }); setFilter({ ...NO_FILTER, survey: openSurvey.id }); setView({ name: "targets" }); }} />}
+        {view.name === "plan" && <PlanSearch title={view.title} ring={view.ring} at={view.at} unit={settings.unit} onPlan={(p) => { setPlan(p); if (!plan.edge && p.edge) requestAnimationFrame(() => chart?.fit(p.edge!.map(([lng, lat]) => ({ lng, lat })), padding(), 17)); }} onBack={endPlan} />}
         {view.name === "survey-form" && <SurveyForm key={view.id ?? "new"} survey={openSurvey} library={library} drawn={view.drawn} onDraw={() => startDraw({ shape: "area", for: "boundary" })} onSaved={(id) => goSurvey(id, false)} onCancel={() => setView(view.id ? { name: "survey", id: view.id } : { name: "surveys" })} />}
         {view.name === "categories" && <CategoryTree library={library} canEdit={canEdit} onShow={(f) => { setFilter({ ...NO_FILTER, ...f }); setView({ name: "targets" }); }} onLink={(c) => setOpen({ name: "link", link: { kind: "category", id: c.id }, title: c.name })} />}
       </aside>
