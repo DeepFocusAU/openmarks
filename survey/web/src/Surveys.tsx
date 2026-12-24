@@ -1,15 +1,16 @@
 import { Keep } from "./phone/Keep.tsx";
-import { Fragment, useMemo, useState, type FormEvent } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type FormEvent } from "react";
 import { Icon, Problem, Slider } from "../../../web/src/ui.tsx";
 import { fileSize } from "../../../web/src/MarkDetail.tsx";
 import { PALETTES, type DepthScale } from "../../../web/src/chart.ts";
 import type { Detail } from "../../../shared/types.ts";
 import { TECHNOLOGIES, type Survey, type SurveyFields, type Technology } from "../../shared/types.ts";
-import { SYSTEMS } from "./data/project.ts";
+import { SYSTEMS, usualEvery } from "./data/project.ts";
 import type { Dataset, Library } from "./library.ts";
 import { recordingOf } from "./WaterfallView.tsx";
-import { make, stop, useLoads } from "./loader.ts";
+import { make, stop, toEarth, toGeotiff, useLoads } from "./loader.ts";
 import { area, count, day, drawnIn, measured, TECHNOLOGY, VALUE_PALETTES } from "./looks.tsx";
+import { save } from "./save.ts";
 import { Files } from "./TargetDetail.tsx";
 
 export const colourOfSurvey = (s: Survey) => s.color ?? TECHNOLOGY[s.technology]?.color ?? TECHNOLOGY.other.color;
@@ -120,6 +121,34 @@ function Tools({ data: d, library, onFind }: { data: Dataset; library: Library; 
   );
 }
 
+/** Copies of a layer for Google Earth and other mapping software. */
+function SaveAs({ data: d, library, chart }: { data: Dataset; library: Library; chart: DepthScale | null }) {
+  const n = d.facts.numbers, look = drawnIn(d, chart), survey = library.surveys.get(d.surveyId)!, unit = d.kind === "depth" ? "m" : d.facts.unit;
+  const [every, setEvery] = useState(() => (n ? String(usualEvery(n.high - n.low)) : "0")), [far, setFar] = useState<number | null>(null), [problem, setProblem] = useState<string | null>(null), stop = useRef<AbortController>(null);
+  useEffect(() => () => stop.current?.abort(), []);
+  const gap = Number(every), wrong = !!n && (!(gap >= 0) || (gap > 0 && (n.max - n.min) / gap > 500)), title = `${survey.name}, ${d.name}`;
+  const run = async (end: string, type: string, work: (abort: AbortSignal, tell: (f: number) => void) => Promise<ArrayBuffer>) => {
+    setProblem(null);
+    setFar(0);
+    const c = (stop.current = new AbortController());
+    try {
+      await save(new Blob([await work(c.signal, setFar)], { type }), title, end);
+    } catch (e) {
+      if (!c.signal.aborted) setProblem((e as Error).message);
+    }
+    setFar(null);
+  };
+  return (
+    <details className="more"><summary>Use it in other software</summary><div className="form tools-list">
+      {n && <label className="field"><span>Lines every ({unit || "unit"})</span><input value={every} onChange={(e) => setEvery(e.target.value)} inputMode="decimal" aria-invalid={wrong} /><small>{wrong ? "That's too close together for this survey." : "0 leaves the lines out."}</small></label>}
+      <button type="button" className="btn" disabled={far !== null || wrong} onClick={() => void run("kmz", "application/vnd.google-earth.kmz", (a, t) => toEarth(d, { name: title, about: [d.facts.made && `${d.facts.made}.`, survey.organisation || survey.person].filter(Boolean).join(" "), kind: d.kind, unit: d.facts.unit, every: n ? gap : 0, outline: ringsOf(library, survey), ...look }, a, t))}><Icon name="download" />{n ? "Picture and lines for Google Earth" : "Picture for Google Earth"}</button>
+      {n && <button type="button" className="btn" disabled={far !== null} onClick={() => void run("tif", "image/tiff", (a, t) => toGeotiff(d, a, t))}><Icon name="download" />Grid as a GeoTIFF</button>}
+      {far !== null && <div className="load"><span role="status">Making the file, {Math.floor(far * 100)}%</span><progress value={far} max={1} aria-label="Making the file" /><button type="button" className="link" onClick={() => stop.current?.abort()}>Stop</button></div>}
+      <Problem text={problem} />
+    </div></details>
+  );
+}
+
 const KIND = { depth: "Depths", value: "Readings", image: "Picture" };
 function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit, onFind, onRecording }: { onFind: () => void; onRecording: (() => void) | null; data: Dataset; library: Library; canEdit: boolean; chart: DepthScale | null; strength: number; onStrength: (v: number) => void; onFit: () => void }) {
   const [asking, setAsking] = useState(false);
@@ -158,6 +187,7 @@ function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit
       {!(on && n && canEdit) && n && f.maxzoom > 0 && <i className="ramp" style={{ background: gradient }} />}
       {onRecording && <button type="button" className="btn" onClick={onRecording}><Icon name="search" />Look through the recording</button>}
       {canEdit && !PHONE && n && f.maxzoom > 0 && <Tools data={d} library={library} onFind={onFind} />}
+      {!PHONE && f.maxzoom > 0 && <SaveAs data={d} library={library} chart={chart} />}
       <details className="more"><summary>Files and details</summary><dl>
         {f.made && <><dt>Shows</dt><dd>{f.made}.</dd></>}
         <dt>Kind</dt><dd>{KIND[d.kind]}</dd>

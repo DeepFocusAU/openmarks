@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from "react";
 import type { Choices, Derive, Look, Named } from "./data/load.ts";
+import type { Out } from "./data/export.ts";
 import type { Figures, Find, Kept, Making, Search } from "./data/stored.ts";
 import type { Dataset } from "./library.ts";
 import { library } from "./store.ts";
@@ -32,6 +33,8 @@ export function make(name: string, of: Dataset, making: Exclude<Making, { make: 
   void next();
 }
 export const search = (of: Dataset, how: Search, abort: AbortSignal, tell: (f: number) => void) => looker.ask<{ list: Find[]; total: number }>("find", { of: keptAs(of), search: how, readings: of.kind === "value" }, { abort, tell });
+export const toEarth = (of: Dataset, out: Out, abort: AbortSignal, tell: (f: number) => void) => looker.ask<ArrayBuffer>("earth", { of: keptAs(of), out }, { abort, tell });
+export const toGeotiff = (of: Dataset, abort: AbortSignal, tell: (f: number) => void) => looker.ask<ArrayBuffer>("geotiff", { of: keptAs(of) }, { abort, tell });
 export const figuresFor = (of: Dataset[], ring: [number, number][], level: number | null) => looker.ask<(Figures & { id: number }) | null>("figures", { of: of.map(keptAs), ring, level });
 async function next() {
   const l = loads.find((l) => l.state === "waiting");

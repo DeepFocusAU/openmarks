@@ -1,6 +1,7 @@
 import { answer, type Call } from "../rpc.ts";
 import { derive, inspect, load, reopen, type Choices, type Derive, type Job, type Named } from "./load.ts";
 import { Waterfall, type Piece } from "./waterfall.ts";
+import { earth, geotiff, type Out } from "./export.ts";
 import { figures, find, Stored, type Kept, type Search } from "./stored.ts";
 import { bundle, type Tile } from "./tiles.ts";
 
@@ -55,6 +56,17 @@ answer({
   where: ({ x, y }: { x: number; y: number }) => fall!.where(x, y),
   seen: ({ points }: { points: [number, number][] }) => points.map((p) => fall!.seen(p)),
   find: ({ of, search, readings }: { of: Kept; search: Search; readings: boolean }, { abort, tell }: Call) => find(new Stored(of, get(of.id)), search, readings, tell, () => abort.aborted),
+  /** Files of a layer for other software. */
+  async earth({ of, out }: { of: Kept; out: Out }, { abort, tell }: Call) {
+    const picture = async (z: number, x: number, y: number) => {
+      const r = await fetch(`/tiles/survey/${of.id}/picture/${z}/${x}/${y}`);
+      if (r.status === 404 || r.status === 204) return null;
+      if (!r.ok) throw new Error("The survey's data couldn't be read. Try again.");
+      return createImageBitmap(await r.blob());
+    };
+    return (await earth(new Stored(of, get(of.id)), out, picture, tell, () => abort.aborted)).buffer;
+  },
+  geotiff: async ({ of }: { of: Kept }, { abort, tell }: Call) => (await geotiff(new Stored(of, get(of.id)), tell, () => abort.aborted)).buffer,
   /** For the finest survey that has something there. */
   async figures({ of, ring, level }: { of: Kept[]; ring: [number, number][]; level: number | null }) {
     for (const k of of) {

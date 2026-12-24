@@ -74,3 +74,9 @@ export function readPrj(text: string): number | null {
   if (/WGS_?(19)?84/i.test(text)) return degrees ? 4326 : n ? (/south|\dS\b/i.test(text) || zone?.[2]?.toUpperCase() === "S" ? 32700 : 32600) + n : null;
   return null;
 }
+
+/** A distance between lines that gives about 15 of them. */
+export function usualEvery(span: number) {
+  const rough = span / 15, ten = 10 ** Math.floor(Math.log10(rough || 1));
+  return Number(([1, 2, 5, 10].find((k) => k * ten >= rough * 0.8)! * ten).toPrecision(1));
+}
