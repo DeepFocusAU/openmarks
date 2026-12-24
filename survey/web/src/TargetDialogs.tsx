@@ -9,6 +9,7 @@ import { bring, duplicates, folderNames, read, suggest, write, type Format, type
 import type { Library } from "./library.ts";
 import { count } from "./looks.tsx";
 import { askJson } from "./net.ts";
+import { MOST_PRINTED } from "./Report.tsx";
 import { save } from "./save.ts";
 
 const byName = (a: { name: string }, b: { name: string }) => a.name.localeCompare(b.name);
@@ -157,17 +158,21 @@ export function ImportDialog({ library, onDone, onClose }: { library: Library; o
   );
 }
 
-export function ExportDialog({ targets, title, library, onClose }: { targets: Target[]; title: string; library: Library; onClose: () => void }) {
-  const [format, setFormat] = useState<Format>("gpx");
+export function ExportDialog({ targets, title, library, onPrint, onClose }: { targets: Target[]; title: string; library: Library; onPrint: (o: { title: string; map: boolean; photos: boolean }) => void; onClose: () => void }) {
+  const [format, setFormat] = useState<Format | "paper">("gpx");
+  const [map, setMap] = useState(true);
   const [name, setName] = useState(title);
   const [bare, setBare] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const about: Record<Format, string> = { gpx: "For chart plotters and most GPS apps.", kml: "For Google Earth, in folders by category, in their colours.", kmz: "For Google Earth, with the photos inside.", csv: "A spreadsheet with every detail, including what was first recorded. It can be imported again." };
+  const about: Record<Format | "paper", string> = {
+    paper: targets.length > MOST_PRINTED ? `Choose ${MOST_PRINTED} targets or fewer to print.` : `A report${targets.length > 1 ? " with a list, then each target's details" : ""}. Choose "Save as PDF" as the printer to keep it as a file.`,
+    gpx: "For chart plotters and most GPS apps.", kml: "For Google Earth, in folders by category, in their colours.", kmz: "For Google Earth, with the photos inside.", csv: "A spreadsheet with every detail, including what was first recorded. It can be imported again." };
   return (
     <Dialog title={`Export ${count(targets.length, "target")}`} onClose={onClose}>
       <form className="form" onSubmit={async (e) => {
         e.preventDefault();
+        if (format === "paper") return onPrint({ title: name, map, photos: !bare });
         setBusy(true);
         setProblem(null);
         try {
@@ -179,11 +184,12 @@ export function ExportDialog({ targets, title, library, onClose }: { targets: Ta
         }
       }}>
         <label className="field"><span>Name</span><input value={name} onChange={(e) => setName(e.target.value)} required maxLength={100} /></label>
-        <Segmented label="Format" value={format} onChange={setFormat} options={[["gpx", "GPX"], ["kml", "KML"], ["kmz", "KMZ"], ["csv", "CSV"]]} />
+        <Segmented label="Format" value={format} onChange={setFormat} options={[["gpx", "GPX"], ["kml", "KML"], ["kmz", "KMZ"], ["csv", "CSV"], ...(PHONE ? [] : [["paper", "Print"] as ["paper", string]])]} />
         <p className="hint">{about[format]}</p>
-        {format !== "csv" && <Toggle label="Leave out photos and web links" checked={bare} onChange={setBare} />}
+        {format === "paper" && <Toggle label="The map, as it is on the screen" checked={map} onChange={setMap} />}
+        {format !== "csv" && <Toggle label={format === "paper" ? "Leave out photos" : "Leave out photos and web links"} checked={bare} onChange={setBare} />}
         <Problem text={problem} />
-        <button className="btn primary" disabled={busy}>{busy ? "Working…" : "Export"}</button>
+        <button className="btn primary" disabled={busy || (format === "paper" && targets.length > MOST_PRINTED)}>{busy ? "Working…" : format === "paper" ? "Print" : "Export"}</button>
       </form>
     </Dialog>
   );

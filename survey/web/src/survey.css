@@ -152,3 +152,36 @@ dialog.fall[open] { display: flex; flex-direction: column; }
   .fall-tools { padding-block: 4px; }
 }
 @media (max-height: 480px) { .fall-tools { display: none; } }
+/* On paper. The rest of the page is out of the way while this prints. */
+.report { display: none; }
+@media print {
+  .printing, .printing body { height: auto; overflow: visible; background: #fff; color: #000; }
+  .printing #root { display: none; }
+  .printing .report { display: block; font: 10pt/1.45 Barlow, system-ui, sans-serif; color: #000; }
+  .report * { print-color-adjust: exact; }
+  .report h1 { margin: 0; font-size: 18pt; }
+  .report h2 { margin: 0 0 4pt; font-size: 14pt; }
+  .report h3 { margin: 10pt 0 2pt; font-size: 10pt; }
+  .report p { margin: 0 0 6pt; }
+  .report .words { white-space: pre-line; }
+  .report figure { margin: 8pt 0; }
+  .report figure img { width: 100%; max-height: 110mm; object-fit: contain; object-position: left; }
+  .report figcaption { font-size: 7.5pt; color: #444; }
+  .report table { width: 100%; margin: 8pt 0; border-collapse: collapse; font-size: 8.5pt; }
+  .report th, .report td { padding: 3pt 6pt 3pt 0; border-bottom: .5pt solid #bbb; text-align: left; vertical-align: top; }
+  .report tr { break-inside: avoid; }
+  .report article { margin-top: 12pt; }
+  .report article + article, .report table ~ article { padding-top: 10pt; border-top: 1pt solid #000; }
+  .report article h2, .report h3 { break-after: avoid; }
+  .report dl { display: block; columns: 2; column-gap: 18pt; margin: 0 0 6pt; }
+  .report dl div { display: flex; gap: 6pt; break-inside: avoid; }
+  .report dt { flex: 0 0 30%; color: #444; }
+  .report dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
+  .report .kind { display: flex; align-items: center; gap: 6pt; }
+  .report .pictures { display: flex; flex-wrap: wrap; gap: 6pt; }
+  .report .pictures img { max-width: calc(50% - 3pt); max-height: 80mm; break-inside: avoid; }
+}
+.saved span { display: inline-flex; }
+.saved span button:first-child { border-radius: 17px 0 0 17px; }
+.saved span button:last-child { display: grid; place-items: center; width: 34px; padding: 0; margin-left: -1px; border-radius: 0 17px 17px 0; }
+.saved svg { width: 14px; height: 14px; }

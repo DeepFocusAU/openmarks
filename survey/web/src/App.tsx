@@ -24,6 +24,7 @@ import { CategoryTree } from "./CategoryTree.tsx";
 import { applyFilter, NO_FILTER, type Filter } from "./filter.ts";
 import { BY_NAME, order, type Sort } from "./order.ts";
 import { FindTargets } from "./FindTargets.tsx";
+import { Report, type Printed } from "./Report.tsx";
 import { FilterDialog } from "./FilterDialog.tsx";
 import type { Change } from "./library.ts";
 import { hashOf, linkOf, takeLink, type Link } from "./links.ts";
@@ -88,6 +89,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   const show = (p: Partial<MapChoices>) => setMapped((old) => { const next = { ...old, ...p }; store(MAP, next); return next; });
   const [view3d, setView3d] = useState(false);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const [printed, setPrinted] = useState<Printed | null>(null);
   const [sort, setSort] = useState<Sort>(BY_NAME), [table, setTable] = useState(() => load(TABLE, { on: false }).on), roomy = useRoomy();
   const [view, setView] = useState<View>({ name: "targets" });
   const [open, setOpen] = useState<Open>(() => news() && { name: "account", ...news() });
@@ -547,7 +549,12 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
 
       {open?.name === "link" && <LinkDialog {...open} onClose={() => setOpen(null)} />}
       {open?.name === "missing" && <Dialog title={`That ${open.kind} isn't here`} onClose={() => setOpen(null)}><p>It has been deleted, or the link is for another database. You're signed in as {username}.</p></Dialog>}
-      {open?.name === "export" && <ExportDialog targets={open.targets} title={open.title} library={library} onClose={() => setOpen(null)} />}
+      {open?.name === "export" && <ExportDialog targets={open.targets} title={open.title} library={library} onClose={() => setOpen(null)} onPrint={async ({ title, map, photos }) => {
+        const { targets } = open;
+        setOpen(null);
+        setPrinted({ title, targets, photos, map: map && chart ? { picture: await chart.snapshot(), credit: document.querySelector(".maplibregl-ctrl-attrib-inner")?.textContent ?? "" } : null });
+      }} />}
+      {printed && <Report {...printed} library={library} onDone={() => setPrinted(null)} />}
       {open?.name === "publish" && <PublishDialog targets={open.targets} library={library} admin={admin} onConnect={() => setOpen({ name: "account", connect: true })} onClose={() => setOpen(null)} />}
       {open?.name === "import" && <ImportDialog library={library} onDone={(added) => { setFilter(NO_FILTER); chart?.fit(added, padding()); }} onClose={() => setOpen(null)} />}
       {open?.name === "recording" && library.datasets.has(open.data) && library.datasets.has(open.of) && <WaterfallView data={library.datasets.get(open.data)!} recording={library.datasets.get(open.of)!} library={library} coords={settings.coords} canEdit={canEdit} onAdded={(made) => setLast({ text: "Added 1 target.", batches: [], made })} onClose={() => setOpen(null)} />}

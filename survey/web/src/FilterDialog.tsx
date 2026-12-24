@@ -2,6 +2,7 @@ import { useMemo, useState } from "react";
 import type { CoordFormat } from "../../../shared/coords.ts";
 import { formatPosition, parsePosition } from "../../../shared/coords.ts";
 import type { DistanceUnit, LngLat } from "../../../shared/geo.ts";
+import { load, store } from "../../../web/src/settings.ts";
 import { Dialog, Icon } from "../../../web/src/ui.tsx";
 import { OUTCOME_NAMES, OUTCOMES, RANKINGS } from "../../shared/types.ts";
 import { mains } from "./CategoryPick.tsx";
@@ -9,6 +10,23 @@ import { NO_FILTER, type Filter } from "./filter.ts";
 import { downFirst, SORTS, type Key, type Sort } from "./order.ts";
 import type { Library } from "./library.ts";
 import { count, GREY } from "./looks.tsx";
+
+const SAVED = "opensurvey.filters";
+interface Saved { name: string; filter: Filter }
+/** Filters kept under a name, on this device. */
+function SavedFilters({ filter, onFilter }: { filter: Filter; onFilter: (f: Filter) => void }) {
+  const [list, setList] = useState(() => load<{ list: Saved[] }>(SAVED, { list: [] }).list), [name, setName] = useState("");
+  const keep = (next: Saved[]) => { setList(next); store(SAVED, { list: next }); }, now = JSON.stringify({ ...NO_FILTER, ...filter }), nothing = now === JSON.stringify(NO_FILTER);
+  if (nothing && !list.length) return null;
+  const known = list.find((s) => JSON.stringify({ ...NO_FILTER, ...s.filter }) === now);
+  const add = () => { const n = name.trim(); if (n) keep([...list.filter((s) => s.name !== n), { name: n, filter }].sort((a, b) => a.name.localeCompare(b.name))), setName(""); };
+  return (
+    <fieldset className="field"><legend>Saved filters</legend>
+      {list.length > 0 && <div className="chips saved">{list.map((s) => <span key={s.name}><button type="button" aria-pressed={s === known} onClick={() => onFilter({ ...NO_FILTER, ...s.filter })}>{s.name}</button><button type="button" aria-label={`Forget ${s.name}`} title="Forget this filter" onClick={() => keep(list.filter((x) => x !== s))}><Icon name="close" /></button></span>)}</div>}
+      {!nothing && !known && <div className="row"><input aria-label="Name for this filter" placeholder="Save this filter as…" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); add(); } }} /><button type="button" className="btn" disabled={!name.trim()} onClick={add}>Save</button></div>}
+    </fieldset>
+  );
+}
 
 const KM = { nm: 1.852, km: 1 };
 export function FilterDialog({ library, filter, left, coords, unit, centre, sort, onSort, onFilter, onDraw, onClose }: { sort: Sort; onSort: (s: Sort) => void; library: Library; filter: Filter; left: number; coords: CoordFormat; unit: DistanceUnit; centre: LngLat | null; onFilter: (f: Filter) => void; onDraw: (shape: "box" | "area") => void; onClose: () => void }) {
@@ -27,6 +45,7 @@ export function FilterDialog({ library, filter, left, coords, unit, centre, sort
   return (
     <Dialog title="Filter and sort" onClose={onClose}>
       <div className="form">
+        <SavedFilters filter={filter} onFilter={(f) => { onFilter(f); setSpot(f.near ? formatPosition(f.near.at[1], f.near.at[0], coords) : ""); if (f.near) setFar(String(+(f.near.km / KM[unit]).toFixed(2))); }} />
         <fieldset className="field"><legend>Sort by</legend><div className="row sort"><select aria-label="Sort by" value={sort.by} onChange={(e) => { const by = e.target.value as Key; onSort({ by, down: downFirst(by) }); }}>{(Object.keys(SORTS) as Key[]).filter((k) => k !== "near" || centre).map((k) => <option key={k} value={k}>{SORTS[k]}</option>)}</select>
           <button type="button" className="btn" aria-pressed={sort.down} onClick={() => onSort({ ...sort, down: !sort.down })}>Reverse</button></div></fieldset>
         <fieldset className="field"><legend>Categories</legend>

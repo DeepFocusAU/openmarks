@@ -35,7 +35,7 @@ function zoomFor(k: Kept, most: number) {
 /** Lines of equal height, by height. Those that go around come back to where they began. */
 export async function contourLines(s: Stored, every: number): Promise<Map<number, Line[]>> {
   const z = zoomFor(s.of, 9), side = TILE * 2 ** z, [w, n, e, b] = s.box, left = Math.floor(w * side) - 1, top = Math.floor(n * side) - 1, width = Math.ceil(e * side) - left + 1, height = Math.ceil(b * side) - top + 1;
-  let v = await s.window(z, left, top, width, height), soft = new Float32Array(v.length);
+  let v: Float32Array = await s.window(z, left, top, width, height), soft: Float32Array = new Float32Array(v.length);
   const out = new Map<number, Line[]>();
   // Averaged with the samples around it, as single readings would make every line a scribble.
   for (let go = 0; go < 3; go++, [v, soft] = [soft, v]) for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {

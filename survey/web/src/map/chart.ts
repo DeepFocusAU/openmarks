@@ -67,6 +67,14 @@ export class SurveyChart extends Chart {
     map.addLayer({ id: "surveys", type: "raster", source: "surveys", paint: { "raster-fade-duration": 100, "raster-resampling": "linear" } }, "depth-contours");
   }
 
+  /** What the map shows now, as a picture. */
+  snapshot(): Promise<string> {
+    return new Promise((ok) => {
+      this.map.once("render", () => ok(this.map.getCanvas().toDataURL("image/jpeg", 0.9)));
+      this.map.triggerRepaint();
+    });
+  }
+
   private last = "";
   /** Shows these data sets, coloured like this. */
   async setScene(scene: Omit<Scene, "base">) {
@@ -133,7 +141,6 @@ export class SurveyChart extends Chart {
       return all.length ? [Chart.point([(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2], { name: o.name })] : [];
     })));
   }
-  /** Rings things that may become targets. */
   /** Search lines, joined in the order they're followed. */
   setPlan(lines: LngLat[][]) {
     const line = (coordinates: LngLat[], properties: object): GeoJSON.Feature => ({ type: "Feature", properties, geometry: { type: "LineString", coordinates } });
