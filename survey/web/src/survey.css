@@ -169,6 +169,7 @@ dialog.fall[open] { display: flex; flex-direction: column; }
   .report figcaption { font-size: 7.5pt; color: #444; }
   .report table { width: 100%; margin: 8pt 0; border-collapse: collapse; font-size: 8.5pt; }
   .report th, .report td { padding: 3pt 6pt 3pt 0; border-bottom: .5pt solid #bbb; text-align: left; vertical-align: top; }
+  .report td.mono { white-space: nowrap; }
   .report tr { break-inside: avoid; }
   .report article { margin-top: 12pt; }
   .report article + article, .report table ~ article { padding-top: 10pt; border-top: 1pt solid #000; }

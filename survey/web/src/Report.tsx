@@ -36,7 +36,7 @@ export function Report({ title, targets, map, photos, library, onDone }: Printed
     <div className="report" ref={box}>
       <header><h1>{title}</h1><p>{many ? `${count(targets.length, "target")}, printed` : "Printed"} {day(new Date().toISOString())} from OpenSurvey. Positions are WGS84.</p></header>
       {map && <figure><img src={map.picture} alt="Map" /><figcaption>{map.credit}</figcaption></figure>}
-      {many && <table><thead><tr><th>Name</th><th>Position</th><th>Depth</th><th>Category</th><th>Ranking</th><th>Result</th></tr></thead><tbody>{targets.map((t) => <tr key={t.id}><td>{t.name}</td><td className="mono">{formatPosition(t.lat, t.lng, "ddm")}</td><td>{t.depth === null ? "" : `${t.depth} m`}</td><td>{pathOf(t, library.categories)}</td><td>{t.ranking ? RANKINGS[t.ranking] : ""}</td><td>{OUTCOME_NAMES[t.outcome]}{t.notWreck && ", not a wreck"}</td></tr>)}</tbody></table>}
+      {many && <table><thead><tr><th>Name</th><th>Position</th><th>Depth</th><th>Category</th><th>Ranking</th><th>Result</th></tr></thead><tbody>{targets.map((t) => <tr key={t.id}><td>{t.name}</td><td className="mono">{formatPosition(t.lat, t.lng, "ddm")}</td><td>{t.depth === null ? "" : `${t.depth} m`}</td><td>{pathOf(t, library.categories)}</td><td>{t.ranking ? RANKINGS[t.ranking] : ""}</td><td>{t.notWreck ? "Not a wreck" : t.outcome && OUTCOME_NAMES[t.outcome]}</td></tr>)}</tbody></table>}
       {targets.map((t) => <Page key={t.id} target={t} library={library} photos={photos} heading={many} />)}
     </div>, document.body);
 }
