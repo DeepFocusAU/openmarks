@@ -63,6 +63,7 @@
 .data-set { display: grid; gap: 8px; padding-top: 12px; border-top: 1px solid var(--line); }
 .data-set .name { flex: 1; min-width: 0; text-align: left; white-space: normal; overflow-wrap: anywhere; color: inherit; }
 .data-set .row { gap: 0; }
+.data-set .row.pair { gap: 8px; }
 .finds { display: grid; margin: 0 -14px; padding: 0; list-style: none; }
 .finds > li { display: flex; align-items: center; padding-left: 14px; border-top: 1px solid var(--hair); }
 .finds > li[aria-current] { background: var(--sunk); }
@@ -129,3 +130,6 @@
 .form { grid-template-columns: minmax(0, 1fr); }
 .form .field { min-width: 0; }
 .form select { min-width: 0; max-width: 100%; }
+.form .filter-end { bottom: 0; }
+/* On a phone there isn't room for a line's profile as well as the figures for an area. */
+@media (max-width: 560px), (max-height: 480px) { .measure:has(.figures) :is(.legs, .profile) { display: none; } }

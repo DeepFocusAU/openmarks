@@ -64,6 +64,13 @@ export function tree(targets: Target[], c: Categories, hidden: ReadonlySet<numbe
   return out;
 }
 
+/** Everything a search looks in, kept because it is wanted again at each letter. */
+const texts = new WeakMap<Target, string>();
+function textOf(t: Target): string {
+  let text = texts.get(t);
+  if (text === undefined) texts.set(t, (text = `${t.name}\n${t.source}\n${t.description}\n${t.notes}\n${t.first.name ?? ""}`.toLowerCase()));
+  return text;
+}
 export function applyFilter(targets: Target[], f: Filter, c: Categories): Target[] {
   const words = f.text.toLowerCase().split(/\s+/).filter(Boolean), several = f.several && new Set(f.several), main = typeof f.category === "number" ? c.get(f.category) : undefined;
   if (!words.length && Object.entries(f).every(([k, v]) => k === "text" || v === null)) return targets;
@@ -80,7 +87,7 @@ export function applyFilter(targets: Target[], f: Filter, c: Categories): Target
     if (f.near && distance([t.lng, t.lat], f.near.at) > f.near.km * 1000) return false;
     if (f.area && !inside([t.lng, t.lat], f.area)) return false;
     if (!words.length) return true;
-    const text = `${t.name} ${t.source} ${t.description} ${t.notes} ${t.first.name ?? ""}`.toLowerCase();
+    const text = textOf(t);
     return words.every((w) => text.includes(w));
   });
 }

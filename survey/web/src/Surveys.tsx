@@ -85,7 +85,6 @@ export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, char
         {data.map((d) => <DataSet key={d.id} data={d} library={library} canEdit={canEdit} chart={chart} strength={shown[d.id] ?? 100} onStrength={(v) => onShown({ ...shown, [d.id]: v })} onFit={() => onFit(d.facts.bounds)} onFind={() => onFind(d)} />)}
         {PHONE && <Keep data={data} />}
         {!data.length && !loads.length && <p className="hint">No survey data has been loaded.{canEdit && !PHONE && " Load soundings, depth grids, sonar mosaics or magnetometer readings to see them on the map."}</p>}
-        {canEdit && !PHONE && <button type="button" className="btn" onClick={onLoad}><Icon name="upload" />Load survey data</button>}
         {s.notes && <section aria-label="Notes"><h3>Notes</h3><p className="description">{s.notes}</p></section>}
         {s.links.length > 0 && <section className="links" aria-label="Web links"><h3>Web links</h3>{s.links.map((l) => <a key={l} href={l} target="_blank" rel="noopener noreferrer">{l}</a>)}</section>}
         <Files on={s} library={library} canEdit={canEdit && !PHONE} addPhoto={(f) => library.addSurveyFile("photos", s.id, f)} addDocument={(f) => library.addSurveyFile("documents", s.id, f)} />
@@ -95,7 +94,7 @@ export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, char
       {canEdit && <footer className="view-foot row">
         {asking ? <><p className="ask">Delete this survey{data.length > 0 && " and its data"}? {found.length > 0 && `Its ${count(found.length, "target")} stay. `}This can't be undone.</p>
           <button type="button" className="btn" onClick={() => setAsking(false)}>Keep it</button><button type="button" className="btn danger" disabled={busy} onClick={() => { setBusy(true); library.deleteSurvey(s.id).then(onDeleted, (e: Error) => { setProblem(e.message); setBusy(false); setAsking(false); }); }}>Delete survey</button></>
-          : <button type="button" className="icon-btn" aria-label="Delete survey" onClick={() => setAsking(true)}><Icon name="trash" /></button>}
+          : <>{!PHONE && <button type="button" className={data.length ? "btn" : "btn primary"} onClick={onLoad}><Icon name="upload" />Load survey data</button>}<button type="button" className="icon-btn" aria-label="Delete survey" onClick={() => setAsking(true)}><Icon name="trash" /></button></>}
       </footer>}
     </section>
   );
@@ -109,7 +108,7 @@ function Tools({ data: d, library, onFind }: { data: Dataset; library: Library; 
   return (
     <details className="more"><summary>Work with it</summary><div className="form tools-list">
       <button type="button" className="btn" onClick={onFind}><Icon name="search" />Find possible targets</button>
-      <div className="row pair"><label className="field"><span>{d.kind === "depth" ? "Features smaller than, m" : "Swings shorter than, m"}</span><input value={radius} onChange={(ev) => setRadius(ev.target.value)} inputMode="decimal" /></label><button type="button" className="btn" disabled={!(r > 0)} onClick={() => make(`${name}, relief`, d, { make: "relief", radius: r }, `How far ${d.name} is from the average within ${r} m`)}>Show relief</button></div>
+      <div className="row pair"><label className="field"><span>{d.kind === "depth" ? "Features under (m)" : "Swings under (m)"}</span><input value={radius} onChange={(ev) => setRadius(ev.target.value)} inputMode="decimal" /></label><button type="button" className="btn" disabled={!(r > 0)} onClick={() => make(`${name}, relief`, d, { make: "relief", radius: r }, `How far ${d.name} is from the average within ${r} m`)}>Show relief</button></div>
       <small>{d.kind === "depth" ? "Takes slopes away, so that small things stand out." : "Takes the slow change of the background away."}</small>
       {d.kind === "depth" && <><button type="button" className="btn" onClick={() => make(`${name}, slope`, d, { make: "slope" }, `How steep ${d.name} is, in degrees`)}>Show how steep it is</button>
         {others.length > 0 && <div className="row pair"><label className="field"><span>Compare with</span><select value={other} onChange={(ev) => setOther(ev.target.value)}><option value="">Choose…</option>{others.map((o) => <option key={o.id} value={o.id}>{full(o)}</option>)}</select></label>

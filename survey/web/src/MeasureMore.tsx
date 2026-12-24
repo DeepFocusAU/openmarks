@@ -38,7 +38,7 @@ export function MeasureMore({ path, data, closed, onClosed }: { path: LngLat[]; 
           <dt>Above {(-inside.level).toFixed(1)} m</dt><dd>{cubic(inside.above)}</dd>
           <dt>Below {(-inside.level).toFixed(1)} m</dt><dd>{cubic(inside.below)}</dd>
         </dl>}
-        <label className="field"><span>Volumes above and below this depth, in metres</span><input value={level} onChange={(e) => setLevel(e.target.value)} inputMode="decimal" placeholder="The average" /></label>
+        <label className="field"><span>Volumes above and below (m)</span><input value={level} onChange={(e) => setLevel(e.target.value)} inputMode="decimal" placeholder="The average" /></label>
         <button type="button" className="link" onClick={() => onClosed(false)}>Go back to the line</button>
       </div>}
     </>

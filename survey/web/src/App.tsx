@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useCallback, useDeferredValue, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatPosition } from "../../../shared/coords.ts";
 import { circle, inside, type LngLat } from "../../../shared/geo.ts";
 import type { DepthSample, LayerStatus, Mark } from "../../../shared/types.ts";
@@ -173,7 +173,9 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   }, []);
 
   const { targets, categories } = library;
-  const shown = useMemo(() => order(applyFilter(targets, filter, categories), sort, library), [library.version, filter, sort]);
+  // So that typing stays ahead of looking through everything.
+  const now = useDeferredValue(filter);
+  const shown = useMemo(() => order(applyFilter(targets, now, categories), sort, library), [library.version, now, sort]);
   const hidden = useHidden(username, targets, "opensurvey"), visible = useMemo(() => (hidden.ids.size ? shown.filter((t) => !hidden.ids.has(t.id)) : shown), [shown, hidden.ids]);
   const chosen = useMemo(() => (picked ? shown.filter((t) => picked.has(t.id)) : []), [shown, picked]);
   const openTarget = view.name === "target" || (view.name === "form" && view.id !== null) ? library.get(view.id!) ?? null : null;
@@ -187,7 +189,15 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     if (view.name === "target" && !openTarget) setView({ name: "targets" });
     if ((view.name === "survey" && !openSurvey) || (view.name === "find" && !library.datasets.has(view.data))) setView({ name: "surveys" });
   }, [ready, view, openTarget, openSurvey]);
-  useEffect(() => { chart?.setMarks((openTarget && !shown.includes(openTarget) && !hidden.ids.has(openTarget.id) ? [...visible, openTarget] : visible).map((t) => { let m = marks.get(t); if (!m) marks.set(t, (m = chartMark(t, categories))); return m; })); }, [chart, shown, visible, hidden.ids, openTarget, marks]);
+  const first = useRef(true), alone = openTarget && !shown.includes(openTarget) && !hidden.ids.has(openTarget.id) ? openTarget : null;
+  useEffect(() => {
+    if (!chart) return;
+    const draw = () => chart.setMarks((alone ? [...visible, alone] : visible).map((t) => { let m = marks.get(t); if (!m) marks.set(t, (m = chartMark(t, categories))); return m; }));
+    // Tens of thousands wait for a pause in the typing.
+    if (visible.length <= 5000 || first.current) { first.current = false; return draw(); }
+    const wait = setTimeout(draw, 300);
+    return () => clearTimeout(wait);
+  }, [chart, visible, alone, marks]);
   useEffect(() => { chart?.setPicked(chosen.filter((t) => !hidden.ids.has(t.id)).slice(0, 5000).map(asMark)); }, [chart, chosen, hidden.ids]);
   useEffect(() => { chart?.setZones([...(filter.near ? [circle(filter.near.at, filter.near.km * 1000)] : []), ...(filter.area ? [filter.area] : []), ...(draw && draw.path.length > 2 ? [draw.path] : []), ...(measure && closed && measure.length > 2 ? [measure] : []), ...(view.name === "survey-form" && view.drawn ? [view.drawn] : [])]); }, [chart, filter.near, filter.area, draw, view, measure, closed]);
   useEffect(() => { chart?.setFinds(finds, found); }, [chart, finds, found]);
