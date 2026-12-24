@@ -1,5 +1,6 @@
 import { answer, type Call } from "../rpc.ts";
-import { derive, inspect, load, type Choices, type Derive, type Job, type Named } from "./load.ts";
+import { derive, inspect, load, reopen, type Choices, type Derive, type Job, type Named } from "./load.ts";
+import { Waterfall, type Piece } from "./waterfall.ts";
 import { figures, find, Stored, type Kept, type Search } from "./stored.ts";
 import { bundle, type Tile } from "./tiles.ts";
 
@@ -31,7 +32,28 @@ const get = (id: number) => async (z: number, x: number, y: number) => {
   return b.length ? b : null;
 };
 
+let fall: Waterfall | undefined;
 answer({
+  /** Opens a side scan recording to look through. The rest are asked of the one that's open. */
+  async fall({ of, files, laid }: { of: number; files: { name: string; size: number }[]; laid: { swap: boolean; layback: number } }, { abort, tell }: Call) {
+    const all = files.reduce((n, f) => n + f.size, 0), got: Named[] = [];
+    let done = 0;
+    for (const [n, f] of files.entries()) {
+      const r = await fetch(`/api/datasets/${of}/original/${n}`, { signal: abort });
+      if (!r.ok) throw new Error("The recording couldn't be fetched. Try again.");
+      const parts: BlobPart[] = [], tape = r.body!.getReader();
+      for (let p = await tape.read(); !p.done; p = await tape.read()) {
+        parts.push(p.value);
+        tell(((done += p.value.length) / all) * 0.6);
+      }
+      got.push({ name: f.name, data: new Blob(parts) });
+    }
+    const { log, mosaic, track } = await reopen(got, laid, (f) => tell(0.6 + f * 0.4));
+    return (fall = new Waterfall(log, mosaic, track)).about;
+  },
+  strip: (o: Piece) => fall!.strip(o),
+  where: ({ x, y }: { x: number; y: number }) => fall!.where(x, y),
+  seen: ({ points }: { points: [number, number][] }) => points.map((p) => fall!.seen(p)),
   find: ({ of, search, readings }: { of: Kept; search: Search; readings: boolean }, { abort, tell }: Call) => find(new Stored(of, get(of.id)), search, readings, tell, () => abort.aborted),
   /** For the finest survey that has something there. */
   async figures({ of, ring, level }: { of: Kept[]; ring: [number, number][]; level: number | null }) {

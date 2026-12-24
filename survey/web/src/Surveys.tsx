@@ -7,6 +7,7 @@ import type { Detail } from "../../../shared/types.ts";
 import { TECHNOLOGIES, type Survey, type SurveyFields, type Technology } from "../../shared/types.ts";
 import { SYSTEMS } from "./data/project.ts";
 import type { Dataset, Library } from "./library.ts";
+import { recordingOf } from "./WaterfallView.tsx";
 import { make, stop, useLoads } from "./loader.ts";
 import { area, count, day, drawnIn, measured, TECHNOLOGY, VALUE_PALETTES } from "./looks.tsx";
 import { Files } from "./TargetDetail.tsx";
@@ -52,7 +53,8 @@ export function SurveyList({ library, canEdit, shown, onShown, onOpen, onAdd }: 
   );
 }
 
-export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, chart, onBack, onEdit, onLoad, onFit, onTargets, onAddTarget, onLink, onFind, onDeleted }: Common & {
+export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, chart, onBack, onEdit, onLoad, onFit, onTargets, onAddTarget, onLink, onFind, onRecording, onDeleted }: Common & {
+  onRecording: (d: Dataset, recording: Dataset) => void;
   onFind: (d: Dataset) => void;
   survey: Survey; chart: DepthScale | null; onBack: () => void; onEdit: () => void; onLoad: () => void; onFit: (bounds?: [number, number, number, number]) => void; onTargets: () => void; onAddTarget: () => void; onLink: () => void; onDeleted: () => void;
 }) {
@@ -82,7 +84,7 @@ export function SurveyDetail({ survey: s, library, canEdit, shown, onShown, char
             {l.state === "failed" ? <Problem text={l.error ?? null} /> : <><progress value={l.fraction} max={1} aria-label={`Loading ${l.name}`} /><small>{l.state === "waiting" ? "Waiting for the one before it" : `${l.step}, ${Math.floor(l.fraction * 100)}%`}. You can keep using the map, but keep this page open.</small></>}
           </div>
         ))}
-        {data.map((d) => <DataSet key={d.id} data={d} library={library} canEdit={canEdit} chart={chart} strength={shown[d.id] ?? 100} onStrength={(v) => onShown({ ...shown, [d.id]: v })} onFit={() => onFit(d.facts.bounds)} onFind={() => onFind(d)} />)}
+        {data.map((d) => <DataSet key={d.id} data={d} library={library} canEdit={canEdit} chart={chart} strength={shown[d.id] ?? 100} onStrength={(v) => onShown({ ...shown, [d.id]: v })} onFit={() => onFit(d.facts.bounds)} onFind={() => onFind(d)} onRecording={PHONE ? null : ((r) => r && (() => onRecording(d, r)))(recordingOf(d, library))} />)}
         {PHONE && <Keep data={data} />}
         {!data.length && !loads.length && <p className="hint">No survey data has been loaded.{canEdit && !PHONE && " Load soundings, depth grids, sonar mosaics or magnetometer readings to see them on the map."}</p>}
         {s.notes && <section aria-label="Notes"><h3>Notes</h3><p className="description">{s.notes}</p></section>}
@@ -119,7 +121,7 @@ function Tools({ data: d, library, onFind }: { data: Dataset; library: Library; 
 }
 
 const KIND = { depth: "Depths", value: "Readings", image: "Picture" };
-function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit, onFind }: { onFind: () => void; data: Dataset; library: Library; canEdit: boolean; chart: DepthScale | null; strength: number; onStrength: (v: number) => void; onFit: () => void }) {
+function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit, onFind, onRecording }: { onFind: () => void; onRecording: (() => void) | null; data: Dataset; library: Library; canEdit: boolean; chart: DepthScale | null; strength: number; onStrength: (v: number) => void; onFit: () => void }) {
   const [asking, setAsking] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const n = d.facts.numbers, look = drawnIn(d, chart), on = strength > 0, f = d.facts;
@@ -154,6 +156,7 @@ function DataSet({ data: d, library, canEdit, chart, strength, onStrength, onFit
         <small>Everyone sees these colours.</small>
       </div></details>}
       {!(on && n && canEdit) && n && f.maxzoom > 0 && <i className="ramp" style={{ background: gradient }} />}
+      {onRecording && <button type="button" className="btn" onClick={onRecording}><Icon name="search" />Look through the recording</button>}
       {canEdit && !PHONE && n && f.maxzoom > 0 && <Tools data={d} library={library} onFind={onFind} />}
       <details className="more"><summary>Files and details</summary><dl>
         {f.made && <><dt>Shows</dt><dd>{f.made}.</dd></>}

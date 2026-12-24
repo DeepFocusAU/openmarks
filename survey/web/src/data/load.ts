@@ -62,6 +62,8 @@ export interface Facts {
   corrected?: Corrected;
   /** How it was worked out, when it didn't come from a file. */
   made?: string;
+  /** How a side scan was laid out, for opening its recording again. */
+  laid?: { swap: boolean; layback: number };
 }
 export interface Result { facts: Facts; boundary: [number, number][][] }
 export interface Job {
@@ -158,13 +160,24 @@ async function points(files: Named[], c: Choices, scale: number, about: About, j
   return placed(p, roles.z >= 0, c, about, job);
 }
 
+/** A side scan log, ready to be looked through ping by ping. */
+export async function reopen(files: Named[], o: { swap: boolean; layback: number }, tell: (f: number) => void) {
+  for (const f of files) {
+    const system = systemOf(f.name, new Uint8Array(await f.data.slice(0, 64).arrayBuffer()));
+    if (!system || system === "nmea") continue;
+    const log = await readLog(system, system === "humminbird" ? files : [f], { progress: tell }), { mosaic, track } = await sides(log, 4326, o);
+    return { log, mosaic, track };
+  }
+  throw new DataError("The recording wasn't kept with this survey.");
+}
+
 async function logged(system: System, files: Named[], real: Named[], c: Choices, about: About, job: Job): Promise<Result> {
   const log = await readLog(system, system === "humminbird" ? files : real, { progress: (f) => job.progress("Reading the log", f * 0.3), stopped: job.stopped });
   if (c.part !== "sides") return placed(soundings(log, c.epsg, c.part === "echo"), true, c, about, job);
   job.progress("Working out where the sonar went", 0.3);
   const { mosaic: m, points: path } = await sides(log, c.epsg, { swap: !!c.swap, layback: c.layback ?? 0 }), outline = new Outline(m.box, m.z), kept = await squares(path, job, 0.3, 0.05);
   const minzoom = await pictures(m.z, m.tiles, m.box, (x, y) => m.picture(x, y), outline, job, 0.35);
-  return { facts: { ...about, numbers: null, points: kept, columns: path.columns, bounds: boundsOf(m.box), minzoom, maxzoom: m.z, spacing: m.cell, area: outline.covered }, boundary: outline.rings() };
+  return { facts: { ...about, laid: { swap: !!c.swap, layback: c.layback ?? 0 }, numbers: null, points: kept, columns: path.columns, bounds: boundsOf(m.box), minzoom, maxzoom: m.z, spacing: m.cell, area: outline.covered }, boundary: outline.rings() };
 }
 
 /** The points themselves are kept in squares small enough to open at once, and shown from that zoom in. Gives that zoom. */

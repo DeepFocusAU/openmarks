@@ -133,3 +133,22 @@
 .form .filter-end { bottom: 0; }
 /* On a phone there isn't room for a line's profile as well as the figures for an area. */
 @media (max-width: 560px), (max-height: 480px) { .measure:has(.figures) :is(.legs, .profile) { display: none; } }
+/* A side scan recording, over everything else. */
+dialog.fall { width: min(1100px, calc(100vw - 24px)); height: calc(100dvh - 24px); overflow: hidden; }
+dialog.fall[open] { display: flex; flex-direction: column; }
+.fall .view-head { padding-left: 16px; }
+.fall-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 20px; padding: 8px 16px; }
+.fall-tools > * { flex: 1 1 220px; max-width: 360px; }
+.fall-box { flex: 1; min-height: 0; overflow: auto; background: #0a0705; }
+.fall-all { position: relative; overflow: hidden; cursor: crosshair; }
+.fall-all canvas { position: absolute; left: 0; width: 100%; height: calc(256px / var(--dots)); }
+.fall-pin { position: absolute; width: 18px; height: 18px; margin: -9px; border: 2px solid #fff; border-radius: 50%; box-shadow: 0 0 0 1.5px var(--accent), inset 0 0 0 1.5px var(--accent); pointer-events: none; }
+.fall-pin.known { width: auto; height: auto; margin: -.6em 0 0 12px; padding: 0 5px; border: 0; border-radius: 4px; background: rgb(8 26 40 / .65); box-shadow: none; color: #fff; font-size: .8125rem; white-space: nowrap; }
+.fall-pin.known::before { content: ""; position: absolute; left: -17px; top: calc(.6em - 4px); width: 8px; height: 8px; border: 2px solid #7fe0ff; border-radius: 50%; }
+.fall .view-foot { display: grid; gap: 8px; }
+.fall .view-foot input { flex: 1; min-width: 0; }
+@media (max-width: 560px), (max-height: 480px) {
+  dialog.fall { width: 100vw; max-width: none; height: 100dvh; max-height: none; margin: 0; border-radius: 0; }
+  .fall-tools { padding-block: 4px; }
+}
+@media (max-height: 480px) { .fall-tools { display: none; } }

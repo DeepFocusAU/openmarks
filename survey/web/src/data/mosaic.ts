@@ -81,7 +81,7 @@ export function track(log: Log, which: number[], to: (x: number, y: number) => W
 
 /** Browns, from shadow to the strongest echo, because eyes tell more of those apart than greys. */
 const BRONZE = [[8, 5, 3], [62, 34, 12], [133, 80, 26], [204, 143, 62], [246, 209, 132], [255, 250, 226]] as const;
-const TONES = Uint8ClampedArray.from({ length: 256 * 3 }, (_, i) => {
+export const TONES = Uint8ClampedArray.from({ length: 256 * 3 }, (_, i) => {
   const at = (Math.floor(i / 3) / 255) * (BRONZE.length - 1), k = Math.min(BRONZE.length - 2, Math.floor(at));
   return BRONZE[k]![i % 3]! + (BRONZE[k + 1]![i % 3]! - BRONZE[k]![i % 3]!) * (at - k);
 });
@@ -98,8 +98,10 @@ export class Mosaic {
   private readonly side: number;
   private readonly segments: Segment[] = [];
   private readonly at = new Map<string, number[]>();
-  private readonly high: Float32Array;
-  private readonly spot = new Map<number, number>();
+  /** How high the sonar was at each echo, in metres. */
+  readonly high: Float32Array;
+  /** Where each entry of the log's `nav` is on the track. */
+  readonly spot = new Map<number, number>();
   private gains: [Float32Array, Float32Array] = [new Float32Array(BINS), new Float32Array(BINS)];
   private readonly turned: [boolean, boolean] = [false, false];
   private readonly cache = new Map<number, Float32Array>();
@@ -164,12 +166,16 @@ export class Mosaic {
   get tiles() {
     return [...this.at.keys()].map((k) => k.split("/").map(Number) as [number, number]);
   }
-  private heading(p: number): number {
+  heading(p: number): number {
     const h = this.o.compass ? this.log.nav.heading[this.tr.which[p]!]! : NaN;
     return h === h ? h : this.tr.course[p]!;
   }
+  /** -1 when the sides were recorded the wrong way around. */
+  get starboard() {
+    return this.o.swap ? -1 : 1;
+  }
   /** Which way a side looks, in shares of the world for each metre. */
-  private across(i: number): [number, number] {
+  across(i: number): [number, number] {
     const h = this.heading(this.spot.get(this.log.beams.nav[i]!)!) * RAD, s = this.log.beams.side[i]! * (this.o.swap ? -1 : 1);
     return [Math.cos(h) * s, Math.sin(h) * s];
   }
@@ -191,27 +197,45 @@ export class Mosaic {
     return out;
   }
   /** Reads the echoes of one side and spreads them evenly over the seabed, without the water between the sonar and it. */
-  private async open(list: number[]) {
-    const { beams: b, files, sample } = this.log, bytes = SIZE[sample], want = list.filter((i) => !this.cache.has(i)).sort((p, q) => b.file[p]! - b.file[q]! || b.at[p]! - b.at[q]!);
+  private open(list: number[]) {
+    return this.fetch(list, this.cache, (i, raw, from) => this.lay(i, raw, from));
+  }
+  private async fetch(list: number[], cache: Map<number, Float32Array>, lay: (i: number, raw: DataView, from: number) => Float32Array) {
+    const { beams: b, files, sample } = this.log, bytes = SIZE[sample], want = list.filter((i) => !cache.has(i)).sort((p, q) => b.file[p]! - b.file[q]! || b.at[p]! - b.at[q]!);
     for (let k = 0; k < want.length; ) {
       // Echoes that lie close together in the file are fetched together.
       let end = k + 1;
       const first = want[k]!, from = b.at[first]!;
       while (end < want.length && b.file[want[end]!] === b.file[first] && b.at[want[end]!]! - from < 6 << 20) end++;
       const last = want[end - 1]!, raw = new DataView(await files[b.file[first]!]!.slice(from, b.at[last]! + b.count[last]! * bytes).arrayBuffer());
-      for (; k < end; k++) this.cache.set(want[k]!, this.lay(want[k]!, raw, b.at[want[k]!]! - from));
+      for (; k < end; k++) cache.set(want[k]!, lay(want[k]!, raw, b.at[want[k]!]! - from));
     }
     // The oldest go first, but never one that's needed now.
     const now = new Set(list);
-    if (this.cache.size > MOST) for (const i of this.cache.keys()) if (!now.has(i) && this.cache.delete(i) && this.cache.size <= MOST) break;
+    if (cache.size > MOST) for (const i of cache.keys()) if (!now.has(i) && cache.delete(i) && cache.size <= MOST) break;
   }
-  private lay(i: number, raw: DataView, from: number): Float32Array {
-    const { beams: b, sample } = this.log, n = b.count[i]!, bytes = SIZE[sample], range = b.range[i]!, size = Math.max(1, Math.ceil(this.reach(i) / this.cell)), sum = new Float32Array(size), hits = new Uint16Array(size), h = b.flat[i] ? 0 : this.high[i] || 0, s = b.side[i]! < 0 ? 0 : 1, outside = b.outside[i]! !== this.turned[s];
+  private heard = { cell: 0, flat: false, cache: new Map<number, Float32Array>() };
+  /** Echoes from the sonar outwards, `cell` metres apart. Unless they're laid flat, that's straight through the water, as they were heard. Gains even out near and far. */
+  async echoes(list: number[], cell: number, flat: boolean): Promise<Map<number, Float32Array>> {
+    if (this.heard.cell !== cell || this.heard.flat !== flat) this.heard = { cell, flat, cache: new Map() };
+    const { cache } = this.heard;
+    await this.fetch(list, cache, (i, raw, from) => {
+      const v = this.lay(i, raw, from, cell, flat), gain = this.gains[this.log.beams.side[i]! < 0 ? 0 : 1], h = this.log.beams.flat[i] ? 0 : this.high[i] || 0, far = this.reach(i);
+      for (let g = 0; g < v.length; g++) {
+        const s = (g + 0.5) * cell, u = (flat ? s : Math.sqrt(Math.max(0, s * s - h * h))) / far;
+        v[g]! /= gain[Math.min(BINS - 1, Math.floor(u * BINS))]!;
+      }
+      return v;
+    });
+    return cache;
+  }
+  private lay(i: number, raw: DataView, from: number, cell = this.cell, flat = true): Float32Array {
+    const { beams: b, sample } = this.log, n = b.count[i]!, bytes = SIZE[sample], range = b.range[i]!, size = Math.max(1, Math.ceil((flat ? this.reach(i) : range) / cell)), sum = new Float32Array(size), hits = new Uint16Array(size), h = b.flat[i] || !flat ? 0 : this.high[i] || 0, s = b.side[i]! < 0 ? 0 : 1, outside = b.outside[i]! !== this.turned[s];
     const read = sample === "u8" ? (o: number) => raw.getUint8(o) : sample === "u16" ? (o: number) => raw.getUint16(o, true) : sample === "u32" ? (o: number) => raw.getUint32(o, true) : sample === "f32" ? (o: number) => Math.abs(raw.getFloat32(o, true)) : (o: number) => Math.hypot(raw.getInt16(o, true), raw.getInt16(o + 2, true));
     for (let k = 0; k < n; k++) {
       const slant = ((k + 0.5) / n) * range;
       if (slant <= h) continue;
-      const g = Math.floor(Math.sqrt(slant * slant - h * h) / this.cell);
+      const g = Math.floor(Math.sqrt(slant * slant - h * h) / cell);
       if (g >= size) break;
       sum[g]! += read(from + (outside ? n - 1 - k : k) * bytes);
       hits[g]!++;

@@ -3,6 +3,9 @@ import { inspect, load, type Choices, type Job } from "../web/src/data/load.ts";
 import { readTide, spikes, tideAt } from "../web/src/data/correct.ts";
 import { metresAt, toWorld } from "../web/src/data/project.ts";
 import { decodeGrid, decodePoints, TILE, type Tile } from "../web/src/data/tiles.ts";
+import { distance } from "../../shared/geo.ts";
+import { reopen } from "../web/src/data/load.ts";
+import { Waterfall } from "../web/src/data/waterfall.ts";
 import { BEGAN, humminbird, jsf, MIDDLE, nmea, place, sl, THING, voyage, xtf } from "./logs.ts";
 
 const file = (name: string, data: string | Uint8Array) => ({ name, data: new Blob([data as BlobPart]) });
@@ -85,6 +88,24 @@ test("NMEA sentences", async () => {
   // 21 m under the sounder, which is half a metre down, less the tide.
   expect((await decodeGrid(t[4]))[s.i]).toBeCloseTo(-20.3, 0);
   expect(r.facts.corrected).toMatchObject({ tide: "1.2 m" });
+});
+test("the recording can be looked through, and what's in it is on the map where it was", async () => {
+  for (const [name, bytes] of [["a.sl2", sl(2)], ["a.xtf", xtf()]] as const) {
+    const { log, mosaic, track } = await reopen([{ name, data: new Blob([bytes as BlobPart]) }], { swap: false, layback: 0 }, () => {}), f = new Waterfall(log, mosaic, track), at = place(THING.e, THING.n), seen = f.seen(at);
+    // Once to starboard on the way north, and once to starboard on the way back.
+    expect(seen.length).toBeGreaterThanOrEqual(2);
+    const cell = 0.25, width = 480, rows = Math.ceil(f.about.along / cell), px = new Uint8ClampedArray(await f.strip({ top: 0, rows, width, cell, flat: true, bright: 1 }));
+    for (const [x, y] of seen) {
+      const light = (a: number, b: number) => { let s = 0; for (let j = -2; j <= 2; j++) for (let i = -2; i <= 2; i++) s += px[((Math.round(b / cell) + j) * width + Math.round(a / cell + width / 2) + i) * 4 + 1]!; return s / 25; };
+      expect(light(x, y), `${name} at ${x}`).toBeGreaterThan(light(x, y + 12) * 1.2);
+      const w = f.where(x, y)!;
+      expect(distance(w.at, at)).toBeLessThan(1.5);
+      expect(w.high).toBeGreaterThan(15);
+    }
+    // As it was heard, there's water in the middle.
+    const raw = new Uint8ClampedArray(await f.strip({ top: 400, rows: 1, width, cell, flat: false, bright: 1 }));
+    expect(raw[(width / 2 + 20) * 4 + 1]!).toBeLessThan(60);
+  }
 });
 test("half a Humminbird recording says what's missing", async () => {
   await expect(inspect([logs.humminbird[0]!], MIDDLE)).rejects.toThrow(/\.SON/);

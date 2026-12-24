@@ -62,7 +62,7 @@ export function soundings(log: Log, epsg: number, echo: boolean): Points {
   };
 }
 
-export interface Sides { mosaic: Mosaic; points: Points }
+export interface Sides { mosaic: Mosaic; track: Track; points: Points }
 /** The side scan picture, ready to be drawn, with the sonar's path beside it. */
 export async function sides(log: Log, epsg: number, o: { swap: boolean; layback: number }): Promise<Sides> {
   const all = [...new Set(log.beams.nav)].sort((a, b) => a - b), tr: Track = track(log, all, converter(epsg).to, o.layback), towed = log.system === "XTF" || log.system === "EdgeTech";
@@ -74,7 +74,7 @@ export async function sides(log: Log, epsg: number, o: { swap: boolean; layback:
   for (const p of mosaic.path.sort((a, b) => a.i - b.i)) if (last < 0 || tr.run[last] !== tr.run[p.i] || Math.hypot(tr.x[p.i]! - tr.x[last]!, tr.y[p.i]! - tr.y[last]!) * scale > 0.5) kept.push(p), (last = p.i);
   const t = kept.map((p) => log.nav.t[all[p.i]!]!), timed = t.some((v) => v === v);
   return {
-    mosaic, points: {
+    mosaic, track: tr, points: {
       count: kept.length, ignored: 0, x: Float64Array.from(kept, (p) => tr.x[p.i]!), y: Float64Array.from(kept, (p) => tr.y[p.i]!), z: Float32Array.from(kept, () => NaN),
       columns: [{ name: HEIGHT, kind: "number" }, ...(timed ? [{ name: "Time", kind: log.dated ? ("date" as const) : ("clock" as const) }] : [])], values: [Float32Array.from(kept, (p) => p.high || NaN), ...(timed ? [Float64Array.from(t)] : [])],
     },
