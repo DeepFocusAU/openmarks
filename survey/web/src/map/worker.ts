@@ -52,6 +52,14 @@ function held<T>(lru: Lru<Promise<T>>, key: string, make: () => Promise<T>): Pro
   }
   return hit;
 }
+/** Out of reach, a phone draws what it has. Only when it has nothing does the tile fail, which leaves the coarser one in its place. */
+async function had<T>(parts: Promise<T | null>[]): Promise<(T | null)[]> {
+  if (!PHONE) return Promise.all(parts);
+  const all = await Promise.allSettled(parts), lost = all.find((p) => p.status === "rejected");
+  const got = all.map((p) => (p.status === "fulfilled" ? p.value : null));
+  if (lost && got.every((g) => g === null)) throw lost.reason;
+  return got;
+}
 const inside = (bounds: Drawn["bounds"], z: number, x: number, y: number) => {
   const r = tilesIn(bounds, z);
   return x >= r.x0 && x <= r.x1 && y >= r.y0 && y <= r.y1;
@@ -72,7 +80,7 @@ async function view({ z, x, y }: { z: number; x: number; y: number }, { abort }:
   const canvas = new OffscreenCanvas(TILE, TILE), g = canvas.getContext("2d")!, one = new OffscreenCanvas(TILE, TILE), og = one.getContext("2d")!;
   const cell = (40075016.7 / 2 ** z / TILE) * Math.cos(Math.atan(Math.sinh(Math.PI * (1 - (2 * (y + 0.5)) / 2 ** z))));
   let any = false;
-  const parts = await Promise.all(list.map(async (d) => {
+  const parts = await had<Float32Array | ImageBitmap>(list.map(async (d) => {
     if (d.kind !== "image") return patch(gridOf(d), d.maxzoom, z, x, y);
     const up = Math.max(0, z - d.maxzoom), b = await get(url(d, "picture", z - up, x >> up, y >> up));
     return b && createImageBitmap(new Blob([b as BlobPart]));
@@ -107,7 +115,13 @@ const base = (): Survey[] => {
 };
 const depthSets = () => visible().filter((d) => d.kind === "depth").sort((a, b) => a.spacing - b.spacing);
 const surveys = (): Survey[] => depthSets().map((d) => ({ info: { id: `survey-${d.id}`, maxzoom: d.maxzoom, bounds: d.bounds }, minzoom: d.minzoom, tile: gridOf(d) }));
-const heights = (z: number, x: number, y: number) => held(merged, `${z}/${x}/${y}`, () => combine([...surveys(), ...base()], z, x, y));
+const heights = (z: number, x: number, y: number) => held(merged, `${z}/${x}/${y}`, async () => {
+  if (!PHONE) return combine([...surveys(), ...base()], z, x, y);
+  let some = false, lost: unknown;
+  const out = await combine([...surveys(), ...base()].map((s) => ({ ...s, tile: (...at: [number, number, number]) => s.tile(...at).then((g) => { some ||= !!g; return g; }, (e: unknown) => { lost = e; return null; }) })), z, x, y);
+  if (lost && !some) throw lost;
+  return out;
+});
 
 function reset() {
   merged = new Lru(24);
@@ -123,15 +137,16 @@ const pointsOf = (d: Drawn, x: number, y: number) => held(dots, `${d.id}/${x}/${
 /** The points in a square of the map. Each knows which data set, tile and place in it to look for the rest of its details. */
 async function points({ z, x, y }: { z: number; x: number; y: number }): Promise<ArrayBuffer> {
   const out: Dot[] = [];
-  await Promise.all(visible().filter((d) => d.points !== null && z >= d.points && inside(d.bounds, z, x, y)).map(async (d) => {
+  await had(visible().filter((d) => d.points !== null && z >= d.points && inside(d.bounds, z, x, y)).map(async (d) => {
     const up = z - d.points!, k = 2 ** up, tx = Math.floor(x / k), ty = Math.floor(y / k), t = await pointsOf(d, tx, ty), r = ramps.get(d.id)!;
-    if (!t) return;
+    if (!t) return null;
     for (let i = 0; i < t.count; i++) {
       const px = t.x[i]! * k - (x - tx * k), py = t.y[i]! * k - (y - ty * k);
       if (px < 0 || px >= 1 || py < 0 || py >= 1) continue;
       const v = t.v[i]!, c = colourAt(r, v, d.from, d.to);
       out.push({ id: i + 1, x: px, y: py, props: { s: d.id, x: tx, y: ty, i, c: v === v ? `#${[0, 1, 2].map((q) => r[c + q]!.toString(16).padStart(2, "0")).join("")}` : "#6b7a86" } });
     }
+    return true;
   }));
   return pointTile("points", out).buffer as ArrayBuffer;
 }
@@ -161,7 +176,7 @@ answer({
   },
   points, point,
   /** Null where none of the surveys being shown has a depth. */
-  depths: ({ at }: { at: [number, number][] }) => depthsAt(surveys(), at),
+  depths: ({ at }: { at: [number, number][] }) => depthsAt(PHONE ? surveys().map((s) => ({ ...s, tile: (z: number, x: number, y: number) => s.tile(z, x, y).catch(() => null) })) : surveys(), at),
   forget() {
     for (const l of [grids, dots]) l.clear();
     reset();
