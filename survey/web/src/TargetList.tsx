@@ -9,10 +9,20 @@ import { CategoryPick, mains, RankingSelect, type Place } from "./CategoryPick.t
 import { levelName, NO_FILTER, second, third, type Filter } from "./filter.ts";
 import type { Change, Library } from "./library.ts";
 import { count, Mark1, pathOf } from "./looks.tsx";
-import { VirtualList } from "./VirtualList.tsx";
+import { BY_NAME, downFirst, SORTS, type Key, type Sort } from "./order.ts";
+import { day } from "./looks.tsx";
+import { VirtualList, type Spot } from "./VirtualList.tsx";
 
 export type Act = "move" | "publish" | "export";
+const spot: Spot = { top: null, y: 0 };
+const COLUMNS: [Key, string][] = [["name", "Name"], ["category", "Category"], ["depth", "Depth"], ["source", "Source"], ["ranking", "Ranking"], ["result", "Result"], ["survey", "Survey"], ["changed", "Changed"]];
 interface Props {
+  sort: Sort;
+  onSort: (s: Sort) => void;
+  /** Rows with columns, where there's room. */
+  table: boolean;
+  onTable: (on: boolean) => void;
+  onTidy: () => void;
   library: Library;
   shown: Target[];
   loading: boolean;
@@ -36,7 +46,7 @@ interface Props {
   onChange: (changes: Change[], done: string) => Promise<void>;
 }
 
-export function TargetList({ library, shown, loading, canEdit, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onPublish, onCopy, onChange }: Props) {
+export function TargetList({ sort, onSort, table, onTable, onTidy, library, shown, loading, canEdit, filter, onFilter, onFilters, coords, unit, picked, onPicked, chosen, onOpen, onAdd, onImport, onExport, onPublish, onCopy, onChange }: Props) {
   const hidden = useContext(HiddenContext), away = useMemo(() => (hidden.ids.size ? shown.filter((t) => hidden.ids.has(t.id)).length : 0), [shown, hidden.ids]);
   const { categories, surveys } = library, total = library.targets.length;
   const [asking, setAsking] = useState(false);
@@ -63,9 +73,11 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
     ...(filter.result !== null ? [[filter.result === "cleared" ? "Not a wreck" : OUTCOME_NAMES[filter.result], { result: null }] as [string, Partial<Filter>]] : []),
     ...(filter.survey !== null ? [[filter.survey === "none" ? "Not from a survey" : surveys.get(filter.survey)?.name ?? "Deleted survey", { survey: null }] as [string, Partial<Filter>]] : []),
     ...(filter.source !== null ? [[filter.source || "No source", { source: null }] as [string, Partial<Filter>]] : []),
+    ...(filter.file !== null ? [[filter.file ? `From ${filter.file}` : "Not from a file", { file: null }] as [string, Partial<Filter>]] : []),
     ...(filter.near ? [[`Within ${radiusText(filter.near.km, unit)} of ${formatPosition(filter.near.at[1], filter.near.at[0], coords)}`, { near: null }] as [string, Partial<Filter>]] : []),
     ...(filter.area ? [["Inside the drawn area", { area: null }] as [string, Partial<Filter>]] : []),
   ];
+  if (sort.by !== "name" || sort.down) chips.push([sort.by === "near" ? "Nearest first" : `By ${SORTS[sort.by].toLowerCase()}`, {}]);
   const toggle = (id: number) => {
     const next = new Set(picked);
     if (!next.delete(id)) next.add(id);
@@ -74,11 +86,15 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
   const latest = useRef({ onOpen, toggle });
   latest.current = { onOpen, toggle };
   const row = useCallback((t: Target) => {
+    if (table) {
+      const cells = <><span className="name"><Mark1 target={t} categories={categories} /><b>{t.name}</b></span><span>{pathOf(t, categories)}</span><span className="number">{t.depth === null ? "" : `${t.depth} m`}</span><span>{t.source}</span><span>{t.ranking ? RANKINGS[t.ranking] : ""}</span><span>{t.notWreck ? "Not a wreck" : t.outcome && OUTCOME_NAMES[t.outcome]}</span><span>{surveys.get(t.surveyId ?? 0)?.name}</span><span>{day(t.updatedAt)}</span></>;
+      return <li key={t.id} className={hidden.ids.has(t.id) ? "target hid" : "target"}>{picked ? <label className="item cells"><input type="checkbox" checked={picked.has(t.id)} onChange={() => latest.current.toggle(t.id)} />{cells}</label> : <button type="button" className="item cells" onClick={() => latest.current.onOpen(t)}>{cells}</button>}</li>;
+    }
     const about = <><Mark1 target={t} categories={categories} /><span className="name"><span>{t.name}</span><small>{pathOf(t, categories)}</small></span></>;
     return <li key={t.id} className={hidden.ids.has(t.id) ? "target hid" : "target"}>{picked
       ? <label className="item"><input type="checkbox" checked={picked.has(t.id)} onChange={() => latest.current.toggle(t.id)} />{about}</label>
       : <button type="button" className="item" onClick={() => latest.current.onOpen(t)}>{about}{t.publishedAt && <span className="published" title="In OpenMarks"><Icon name="share" /></span>}</button>}{!picked && <EyeButton marks={[t]} name={t.name} />}</li>;
-  }, [picked, categories, library.version, hidden]);
+  }, [picked, categories, library.version, hidden, table]);
 
   const n = count(chosen.length, "target"), locked = busy || !chosen.length || !canEdit;
   const change = async (set: Change["set"], done: string, copies = false) => {
@@ -110,19 +126,21 @@ export function TargetList({ library, shown, loading, canEdit, filter, onFilter,
             <option value="">{main.third === "ranking" ? "All rankings" : "All kinds"}</option>{thirds.map(([k, name]) => <option key={k} value={k}>{name}</option>)}
           </select>}
         </div>
-        {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => patch(clear)}>{text}<Icon name="close" /></button>)}</div>}
+        {chips.length > 0 && <div className="filter-chips">{chips.map(([text, clear]) => <button type="button" key={text} aria-label={`Clear filter: ${text}`} onClick={() => (Object.keys(clear).length ? patch(clear) : onSort(BY_NAME))}>{text}<Icon name="close" /></button>)}</div>}
         <p className="count">
           <span>{loading ? "Targets" : shown.length === total ? count(total, "target") : `${shown.length.toLocaleString("en-AU")} of ${count(total, "target")}`}{away > 0 && <small>{away.toLocaleString("en-AU")} hidden</small>}</span>
           {!picked && <EyeLinks marks={shown} name="all listed targets" />}
           {total > 0 && <button type="button" className="link" onClick={() => { onPicked(picked ? null : new Set()); setAsking(false); setProblem(null); }}>{picked ? "Done" : "Select"}</button>}
           {!picked && shown.length > 0 && <button type="button" className="link" onClick={() => onExport(shown)}>Export</button>}
+          {total > 0 && <button type="button" className="link table-switch" onClick={() => onTable(!table)}>{table ? "List" : "Table"}</button>}
           {picked && <button type="button" className="link" onClick={() => onPicked(new Set(chosen.length === shown.length ? [] : shown.map((t) => t.id)))}>{chosen.length === shown.length && shown.length ? "Clear" : "Select all"}</button>}
         </p>
       </div>
-      <VirtualList items={shown} row={row} top={filter} empty={loading ? "Loading the targets…" : total ? <>No targets match. <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
-        : canEdit ? "No targets yet. Add one on the map, or import a GPX, KML, KMZ or CSV file." : "No targets yet."} />
+      <VirtualList items={shown} row={row} rows={table ? 2.75 : 3.625} spot={spot} top={`${JSON.stringify(filter)}${JSON.stringify(sort)}${table}`}
+        head={table && <div className={picked ? "cells heads picking" : "cells heads"}>{COLUMNS.map(([k, name]) => { const on = sort.by === k; return <button type="button" key={k} className={on ? (sort.down ? "on down" : "on") : ""} aria-pressed={on} aria-label={`Sort by ${name.toLowerCase()}${on ? `, ${sort.down ? "last" : "first"} first now` : ""}`} onClick={() => onSort({ by: k, down: on ? !sort.down : downFirst(k) })}>{name}</button>; })}</div>} empty={loading ? "Loading the targets…" : total ? <>No targets match. <button type="button" className="link" onClick={() => onFilter(NO_FILTER)}>Clear the filters</button></>
+        : canEdit ? "No targets yet. Add one on the map, or import a file, such as GPX, KML or Excel." : "No targets yet."} />
       {(canEdit || picked) && <footer className={picked ? "view-foot bulk" : "view-foot row"}>
-        {!picked && <><button type="button" className="btn primary" onClick={onAdd}><Icon name="plus" />Add target</button><button type="button" className="btn" onClick={onImport}><Icon name="upload" />Import</button></>}
+        {!picked && <><button type="button" className="btn primary" onClick={onAdd}><Icon name="plus" />Add target</button><button type="button" className="btn" onClick={onImport}><Icon name="upload" />Import</button><button type="button" className="icon-btn" aria-label="Tidy up" title="Recent changes, duplicates and imports" onClick={onTidy}><Icon name="history" /></button></>}
         {picked && !asking && (
           <>
             <p className="count"><strong>{chosen.length.toLocaleString("en-AU")} selected</strong></p>

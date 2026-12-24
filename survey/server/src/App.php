@@ -40,7 +40,7 @@ final class App extends Server
             'GET /api/me' => fn() => ['username' => $this->user['username'], 'admin' => $this->user['admin'], 'canEdit' => $this->store->canEdit($this->id())],
             'PUT /api/people/:id' => $this->personOrRole(...),
             'GET /api/changes' => $this->changes(...),
-            'POST /api/targets' => $edit($this->addTargets(...)), 'PUT /api/targets' => $edit($this->changeTargets(...)), 'POST /api/undo' => $edit($this->undo(...)), 'GET /api/targets/:id/history' => fn() => $this->store->history($this->param()),
+            'POST /api/targets' => $edit($this->addTargets(...)), 'PUT /api/targets' => $edit($this->changeTargets(...)), 'POST /api/undo' => $edit($this->undo(...)), 'GET /api/batches' => fn() => $this->store->batches($this->whole('before') ?? PHP_INT_MAX, 50), 'GET /api/backup' => $this->backup(...), 'GET /api/targets/:id/history' => fn() => $this->store->history($this->param()),
             'POST /api/categories' => $edit($this->addCategory(...)), 'PUT /api/categories/:id' => $edit($this->editCategory(...)), 'DELETE /api/categories/:id' => $edit($this->deleteCategory(...)),
             'POST /api/surveys' => $edit($this->addSurvey(...)), 'PUT /api/surveys/:id' => $edit($this->editSurvey(...)), 'DELETE /api/surveys/:id' => $edit($this->deleteSurvey(...)),
             'POST /api/surveys/:id/datasets' => $edit($this->addDataset(...)), 'POST /api/datasets/:id/tiles' => $edit($this->saveTiles(...)), 'POST /api/datasets/:id/original/:n' => $edit($this->saveOriginal(...)),
@@ -115,6 +115,26 @@ final class App extends Server
         $b = $this->body(self::MANY_BYTES);
         $changes = array_map(fn($c) => ['id' => idList([$c['id'] ?? null])[0], 'set' => readTarget(is_array($c['set'] ?? null) ? $c['set'] : []), 'was' => is_array($c['was'] ?? null) ? $c['was'] : []], $this->many($b, 'changes'));
         return $this->store->change($changes, $this->name(), $this->id(), $this->key($b));
+    }
+    /** The whole database as one file, for the admin to keep somewhere else. The survey files are too big to go with it. */
+    private function backup(): null
+    {
+        $this->adminOnly();
+        set_time_limit(280);
+        $file = tempnam(sys_get_temp_dir(), 'opensurvey');
+        unlink($file);
+        try {
+            $this->store->copyTo($file);
+            header('content-type: application/vnd.sqlite3');
+            header('content-length: ' . filesize($file));
+            header('content-disposition: attachment; filename="opensurvey-' . gmdate('Y-m-d') . '.db"');
+            header('cache-control: no-store');
+            while (ob_get_level()) ob_end_clean();
+            readfile($file);
+        } finally {
+            if (is_file($file)) unlink($file);
+        }
+        return null;
     }
     private function undo(): array
     {

@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { Fragment, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { formatPosition, type CoordFormat } from "../../../shared/coords.ts";
-import { distance } from "../../../shared/geo.ts";
+import { bearing, distance } from "../../../shared/geo.ts";
 import type { DepthSample, MarkDocument } from "../../../shared/types.ts";
 import { utmText } from "../../../shared/utm.ts";
 import { api } from "../../../web/src/api.ts";
@@ -14,11 +14,13 @@ import { day, Mark1, pathOf } from "./looks.tsx";
 import { askJson } from "./net.ts";
 import { MoveDialog } from "./TargetList.tsx";
 
-const metres = (m: number) => (m < 1000 ? `${m < 10 ? m.toFixed(1) : Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
-export function TargetDetail({ target: t, library, canEdit, coords, onCoords, depthName, onBack, onEdit, onExport, onPublish, onSurvey, onLink, onCopy, onChange }: {
+export const metres = (m: number) => (m < 1000 ? `${m < 10 ? m.toFixed(1) : Math.round(m)} m` : `${(m / 1000).toFixed(1)} km`);
+export function TargetDetail({ target: t, library, canEdit, coords, onCoords, depthName, onBack, onEdit, onExport, onPublish, onSurvey, onLink, onCopy, onChange, place, onStep, onTarget }: {
   target: Target; library: Library; canEdit: boolean; coords: CoordFormat; onCoords: (f: CoordFormat) => void; depthName: (source: string | null) => string | undefined; onBack: () => void; onEdit: () => void; onExport: () => void; onPublish: () => void; onSurvey: (id: number) => void; onLink: () => void;
   onCopy: (targets: Target[], set: Change["set"], done: string) => Promise<void>;
   onChange: (changes: Change[], done: string) => Promise<void>;
+  /** Where it is in the list, from 0, and how many there are. */
+  place: { at: number; of: number } | null; onStep: (by: 1 | -1) => void; onTarget: (t: Target) => void;
 }) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
@@ -63,6 +65,7 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
         <button type="button" className="icon-btn" aria-label="Link to this target" title="Link" onClick={onLink}><Icon name="share" /></button>
         {canEdit && <button type="button" className="icon-btn" aria-label="Edit target" onClick={onEdit}><Icon name="edit" /></button>}
       </header>
+      {place && place.of > 1 && <nav className="steps" aria-label="Targets in the list"><button type="button" className="icon-btn" aria-label="Previous target" disabled={place.at < 1} onClick={() => onStep(-1)}><Icon name="back" /></button><span>{(place.at + 1).toLocaleString("en-AU")} of {place.of.toLocaleString("en-AU")}</span><button type="button" className="icon-btn next" aria-label="Next target" disabled={place.at >= place.of - 1} onClick={() => onStep(1)}><Icon name="back" /></button></nav>}
       <div className="scroll detail">
         <p className="kind"><Mark1 target={t} categories={library.categories} />{pathOf(t, library.categories)}<EyeButton marks={[t]} name={t.name} /></p>
         {canEdit ? <fieldset className="field"><legend>What it turned out to be</legend>
@@ -89,6 +92,7 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
         {t.links.length > 0 && <section className="links" aria-label="Web links"><h3>Web links</h3>{t.links.map((l) => <a key={l} href={l} target="_blank" rel="noopener noreferrer">{l}</a>)}</section>}
         <Files on={t} library={library} canEdit={canEdit} addPhoto={(f) => library.addPhoto(t.id, f)} addDocument={(f) => library.addDocument(t.id, f)} />
         <details className="more" open><summary>As first recorded</summary><dl>{then.map(([k, v]) => <Fragment key={k}><dt>{k}</dt><dd>{v}</dd></Fragment>)}</dl></details>
+        <Nearby target={t} library={library} onOpen={onTarget} />
         <History target={t} coords={coords} library={library} />
         <Problem text={problem} />
       </div>
@@ -104,8 +108,25 @@ export function TargetDetail({ target: t, library, canEdit, coords, onCoords, de
   );
 }
 
-const LABELS: Record<string, string> = { name: "Name", depth: "Depth", categoryId: "Category", groupId: "Group", kindId: "Kind", surveyId: "Survey", source: "Source", ranking: "Ranking", outcome: "Result", notWreck: "Not a wreck", description: "Description", notes: "Notes", links: "Web links", extra: "Extra details", deleted: "Deleted" };
-interface Step { at: string; by: string; was: Record<string, unknown> & { names?: Record<string, string> }; now: Record<string, unknown> & { names?: Record<string, string> } }
+const WAYS = ["north", "north-east", "east", "south-east", "south", "south-west", "west", "north-west"];
+/** The closest others, for telling whether it's something already known. */
+function Nearby({ target: t, library, onOpen }: { target: Target; library: Library; onOpen: (t: Target) => void }) {
+  const [open, setOpen] = useState(false);
+  const close = useMemo(() => {
+    if (!open) return [];
+    // About 2 km.
+    const high = 0.018, wide = high / Math.max(0.05, Math.cos((t.lat * Math.PI) / 180));
+    return library.targets.flatMap((o) => { const far = o.id !== t.id && Math.abs(o.lat - t.lat) < high && Math.abs(o.lng - t.lng) < wide ? distance([t.lng, t.lat], [o.lng, o.lat]) : Infinity; return far <= 2000 ? [[far, o] as const] : []; }).sort((a, b) => a[0] - b[0]).slice(0, 12);
+  }, [open, library.version, t]);
+  return (
+    <details className="more" onToggle={(e) => setOpen(e.currentTarget.open)}><summary>Nearby targets</summary>
+      {close.length ? <ul className="tidy">{close.map(([far, o]) => <li key={o.id}><Mark1 target={o} categories={library.categories} /><div><button type="button" className="link plain" onClick={() => onOpen(o)}>{o.name}</button><small>{metres(far)} {far >= 1 && WAYS[Math.round(bearing([t.lng, t.lat], [o.lng, o.lat]) / 45) % 8]}, {pathOf(o, library.categories)}</small></div></li>)}</ul> : <p className="hint">None within 2 km.</p>}
+    </details>
+  );
+}
+
+export const LABELS: Record<string, string> = { name: "Name", depth: "Depth", categoryId: "Category", groupId: "Group", kindId: "Kind", surveyId: "Survey", source: "Source", ranking: "Ranking", outcome: "Result", notWreck: "Not a wreck", description: "Description", notes: "Notes", links: "Web links", extra: "Extra details", deleted: "Deleted" };
+export interface Step { at: string; by: string; was: Record<string, unknown> & { names?: Record<string, string> }; now: Record<string, unknown> & { names?: Record<string, string> } }
 /** Everything that has been changed about it, newest first. */
 function History({ target: t, coords, library }: { target: Target; coords: CoordFormat; library: Library }) {
   const [steps, setSteps] = useState<Step[] | null>(null);

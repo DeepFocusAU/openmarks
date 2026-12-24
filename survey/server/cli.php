@@ -2,14 +2,13 @@
 declare(strict_types=1);
 namespace OpenSurvey;
 
-use function OpenMarks\{connect, hashPassword, passwordProblem, run};
+use function OpenMarks\{hashPassword, passwordProblem};
 
 // Upkeep, run on the server: php cli.php login <username> <password> | backup
 if (PHP_SAPI !== 'cli') exit;
 require __DIR__ . '/start.php';
 $data = getenv('OPENSURVEY_DATA') ?: __DIR__ . '/data';
 if (!is_dir($data)) mkdir($data, 0700, true);
-const KEEP = 10;
 
 switch ($argv[1] ?? '') {
     case 'login':
@@ -23,14 +22,8 @@ switch ($argv[1] ?? '') {
         echo $user ? "The password for $name is changed.\n" : "The login $name is ready.\n";
         break;
     case 'backup':
-        // Copies the records safely while they're in use. The survey files in data/surveys never change once loaded, and are not copied.
-        $dir = "$data/backups";
-        if (!is_dir($dir)) mkdir($dir, 0700, true);
-        $file = "$dir/opensurvey-" . gmdate('Y-m-d\THis') . '.db';
-        run(connect("$data/opensurvey.db"), 'VACUUM INTO ?', [$file]);
-        chmod($file, 0600);
-        foreach (array_slice(array_reverse(glob("$dir/opensurvey-*.db")), KEEP) as $old) unlink($old);
-        echo "Saved $file\n";
+        // The survey files in data/surveys never change once loaded, and are not copied.
+        echo 'Saved ' . (new Records("$data/opensurvey.db"))->backUp($data) . "\n";
         break;
     default:
         fwrite(STDERR, "Usage: php cli.php login <username> <password> | backup\n");

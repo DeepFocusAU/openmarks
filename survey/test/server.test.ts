@@ -82,6 +82,21 @@ describe("targets", () => {
     expect((await row(ids[0]!)).slice(2, 3)).toEqual([-34]);
     expect([(await row(ids[1]!))[2], (await row(ids[1]!))[10]]).toEqual([-32, 0]);
   });
+  test("what was done lately is listed, a batch at a time", async () => {
+    const ids = await add(target("One"), target("Two"));
+    const { batch } = await ask("PUT /api/targets", { key: key(), changes: ids.map((id) => ({ id, set: { ranking: 2 }, was: { ranking: 0 } })) });
+    const list = await ask("GET /api/batches");
+    expect(list[0]).toMatchObject({ batch, by: "admin", count: 2, name: "Two", now: { ranking: 2 } });
+    expect((await ask(`GET /api/batches?before=${batch}`)).every((b: { batch: number }) => b.batch < batch)).toBe(true);
+  });
+  test("the admin can download a copy of the database", async () => {
+    const bytes = await ask("GET /api/backup");
+    const file = join(data, "copy.db");
+    writeFileSync(file, bytes);
+    const db = new DatabaseSync(file);
+    expect((db.prepare("SELECT count(*) AS n FROM targets").get() as { n: number }).n).toBeGreaterThan(1);
+    db.close();
+  });
   test("deleting can be undone, and other copies hear of it", async () => {
     const [t] = await add(target("gone"));
     await news();

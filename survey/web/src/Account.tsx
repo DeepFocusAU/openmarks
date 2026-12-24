@@ -85,6 +85,13 @@ function OpenMarks({ start }: { start: boolean }) {
   );
 }
 
+/** One file with everything typed in, to keep on another disk. */
+const Backup = () => (
+  <section className="form people" aria-label="Backup"><h3>Backup</h3>
+    <small>One file with every target, survey, photo, change and login, but not the depths and pictures loaded into surveys. Keep it private, on another disk.</small>
+    <a className="btn" href="/api/backup" download><Icon name="download" />Download a backup</a></section>
+);
+
 function AndroidApp() {
   const [app, setApp] = useState<Awaited<ReturnType<typeof androidApp>>>(null);
   useEffect(() => { androidApp().then(setApp, () => {}); }, []);
@@ -105,6 +112,7 @@ export function AccountDialog({ username, admin, note, connect, onClose, onSigne
       <Phones />
       <AndroidApp />
       {admin && <People />}
+      {admin && <Backup />}
       <Password username={username} hasPassword={hasPassword} onSet={() => setHas(true)} onSignedOut={onSignedOut} />
     </Dialog>
   );

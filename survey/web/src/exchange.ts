@@ -35,8 +35,8 @@ const HEADS: [keyof Found | "firstLat" | "firstLng" | "firstName", RegExp][] = [
   ["survey", /^survey$/i], ["description", /^(description|desc|comment|comments)$/i], ["notes", /^notes?$/i], ["links", /^(link|links|web links|url)$/i], ["createdAt", /^(created|date|time|added)$/i],
 ];
 const rankOf = (s: string) => Math.max(0, RANKINGS.findIndex((r) => r.toLowerCase() === s.trim().toLowerCase()), /^[0-4]$/.test(s.trim()) ? Number(s) : 0);
-function fromCsv(text: string): { found: Found[]; ignored: number } {
-  const [head, ...rows] = readCsv(text.replace(/^\uFEFF/, "")), at = new Map<string, number>();
+function fromRows([head, ...rows]: string[][]): { found: Found[]; ignored: number } {
+  const at = new Map<string, number>();
   for (const [key, test] of HEADS) {
     const i = head?.findIndex((h, i) => test.test(h) && ![...at.values()].includes(i)) ?? -1;
     if (i >= 0) at.set(key, i);
@@ -55,8 +55,20 @@ function fromCsv(text: string): { found: Found[]; ignored: number } {
   }
   return { found, ignored: rows.length - found.length };
 }
-export function read(name: string, bytes: Uint8Array): { found: Found[]; ignored: number } {
-  if (/\.(csv|tsv|txt)$/i.test(name)) return fromCsv(new TextDecoder().decode(bytes));
+/** Whether a ZIP has a file like this in it. The names in one are written plainly near its end. */
+const holds = (zip: Uint8Array, test: RegExp) => test.test(new TextDecoder("latin1").decode(zip.subarray(-65_536)));
+export async function read(name: string, bytes: Uint8Array): Promise<{ found: Found[]; ignored: number }> {
+  const text = () => new TextDecoder().decode(bytes).replace(/^\uFEFF/, ""), zipped = bytes[0] === 0x50 && bytes[1] === 0x4b;
+  if (/\.xls$/i.test(name) && !zipped) throw new Error("That's an old Excel file. Open it in Excel, save it as an Excel Workbook (.xlsx) or CSV, and import that.");
+  if (/\.(shp|dbf|shx)$/i.test(name)) throw new Error("A shapefile is several files. Put them in one ZIP file (.shp, .dbf and .prj) and import that.");
+  if (/\.wpt$/i.test(name) || /^OziExplorer Waypoint/i.test(text().slice(0, 30)) || (zipped && holds(bytes, /xl\/work|\.shp/i))) {
+    const t = await import("./tables.ts");
+    if (zipped && holds(bytes, /xl\/work/i)) return fromRows(t.readXlsx(bytes));
+    if (!zipped && !/^OziExplorer/i.test(text())) throw new Error("OpenSurvey can't read that kind of .wpt file. Export the waypoints as GPX instead.");
+    const { rows, ignored } = zipped ? t.readShapes(bytes) : t.readOzi(new TextDecoder("windows-1252").decode(bytes));
+    return { ignored, found: rows.map((r) => ({ ...r, notes: "", source: "", links: [], folders: [], photos: [] })) };
+  }
+  if (/\.(csv|tsv|txt)$/i.test(name)) return fromRows(readCsv(text()));
   const { marks, ignored } = parseImport(bytes);
   return { ignored, found: marks.map((m) => ({ name: m.name === "Unnamed mark" ? "Unnamed target" : m.name, lat: m.lat, lng: m.lng, depth: m.depth ?? null, description: m.description, notes: m.notes ?? "", source: m.origin, links: m.links ?? [], extra: m.extra ?? [], folders: m.folders ?? m.collections, photos: m.photos, ...(m.createdAt && { createdAt: m.createdAt }), ...(m.type === "wreck" && m.confirmed && { outcome: "wreck" as const }) })) };
 }

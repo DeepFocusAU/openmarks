@@ -94,7 +94,7 @@ export function ImportDialog({ library, onDone, onClose }: { library: Library; o
     setFile(null);
     setBusy("Reading it…");
     try {
-      const r = read(f.name, new Uint8Array(await f.arrayBuffer()));
+      const r = await read(f.name, new Uint8Array(await f.arrayBuffer()));
       if (!r.found.length) throw new Error("There are no positions in that file.");
       setFile({ name: f.name, ...r, same: duplicates(r.found, library.targets) });
       setPlan(suggest(r.found, library.categories));
@@ -124,9 +124,10 @@ export function ImportDialog({ library, onDone, onClose }: { library: Library; o
     <Dialog title="Import targets" onClose={onClose}>
       <form className="form" onSubmit={go}>
         <label className="drop" onDragOver={(e) => e.preventDefault()} onDrop={(e) => { e.preventDefault(); void choose(e.dataTransfer.files[0]); }}>
-          <input type="file" accept={PHONE ? undefined : ".gpx,.kml,.kmz,.csv,.tsv,.txt"} disabled={!!busy} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
-          {file?.name ?? "Choose a GPX, KML, KMZ or CSV file"}
+          <input type="file" accept={PHONE ? undefined : ".gpx,.kml,.kmz,.csv,.tsv,.txt,.xlsx,.xls,.zip,.wpt,.shp"} disabled={!!busy} onChange={(e) => { void choose(e.target.files?.[0]); e.target.value = ""; }} />
+          {file?.name ?? "Choose a file, or drop it here"}
         </label>
+        {!file && !done && <p className="hint">GPX, KML and KMZ; Excel and CSV with a column each for latitude and longitude; shapefiles as a ZIP; and OziExplorer waypoints.</p>}
         {done && <p role="status"><strong>{done}</strong></p>}
         {file && plan && (
           <>

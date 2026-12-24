@@ -23,6 +23,13 @@ folder and choose to replace the files. Your data is left as it is.
 Everything you add is kept in the "data" folder. To move OpenSurvey to another
 computer, copy this whole folder. To remove it, delete this folder.
 
+A copy of the database is saved in data\backups each day you start OpenSurvey.
+To go back to one, close the black window, rename data\opensurvey.db to keep it,
+then copy the backup into "data" and name it opensurvey.db. If there are files
+named opensurvey.db-wal or opensurvey.db-shm, move them out as well. The depths
+and pictures of surveys, in data\surveys, are not in these copies. Account in
+OpenSurvey can download a copy to keep on another disk.
+
 To try it on a phone or tablet on the same Wi-Fi, use "Start for phone and
 tablet" and open the address it shows. If Windows asks, allow access on private
 networks. Only do this on a Wi-Fi network you trust.

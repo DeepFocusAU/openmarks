@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { formatPosition } from "../../../shared/coords.ts";
 import { circle, inside, type LngLat } from "../../../shared/geo.ts";
 import type { DepthSample, LayerStatus, Mark } from "../../../shared/types.ts";
@@ -22,6 +22,7 @@ import type { Target, TargetFields } from "../../shared/types.ts";
 import { AccountDialog } from "./Account.tsx";
 import { CategoryTree } from "./CategoryTree.tsx";
 import { applyFilter, NO_FILTER, type Filter } from "./filter.ts";
+import { BY_NAME, order, type Sort } from "./order.ts";
 import { FindTargets } from "./FindTargets.tsx";
 import { FilterDialog } from "./FilterDialog.tsx";
 import type { Change } from "./library.ts";
@@ -35,6 +36,7 @@ import type { PointInfo } from "./map/worker.ts";
 import { chartHas, library as kept, useLibrary } from "./store.ts";
 import { colourOfSurvey, dataOf, ringsOf, SurveyDetail, SurveyForm, SurveyList, type Shown } from "./Surveys.tsx";
 import { TargetDetail } from "./TargetDetail.tsx";
+import { TidyDialog } from "./Tidy.tsx";
 import { ExportDialog, ImportDialog, PublishDialog, TargetForm } from "./TargetDialogs.tsx";
 import { TargetList } from "./TargetList.tsx";
 
@@ -43,13 +45,15 @@ export const App = () => <Gate onSignedOut={() => { early = null; }}>{(user, out
 
 type View = { name: "targets" | "surveys" | "categories" } | { name: "target"; id: number } | { name: "form"; id: number | null; position: LngLat; start: Partial<TargetFields> } | { name: "survey"; id: number } | { name: "find"; id: number; data: number } | { name: "survey-form"; id: number | null; drawn: LngLat[] | null };
 type Popup = { at: LngLat; depth: DepthSample | null; surveys: number[]; point: PointInfo | null };
-type Open = { name: "export"; title: string; targets: Target[] } | { name: "publish"; targets: Target[] } | { name: "import" } | { name: "filters" } | { name: "goto" } | { name: "phone" } | { name: "account"; note?: string; connect?: boolean } | { name: "load"; survey: number } | { name: "link"; link: Link; title: string } | { name: "missing"; kind: Link["kind"] } | null;
+type Open = { name: "export"; title: string; targets: Target[] } | { name: "publish"; targets: Target[] } | { name: "import" } | { name: "tidy" } | { name: "filters" } | { name: "goto" } | { name: "phone" } | { name: "account"; note?: string; connect?: boolean } | { name: "load"; survey: number } | { name: "link"; link: Link; title: string } | { name: "missing"; kind: Link["kind"] } | null;
 /** The shape being drawn can also be a survey's boundary. */
 type Drawing = Omit<Draw, "for"> & { for: Draw["for"] | "boundary" };
 interface MapChoices { shown: Shown; points: boolean; outlines: boolean }
 
 const NO_LAYERS: LayerStatus = { layers: [], jobs: [], maxzoom: 15, version: 0 };
-const LAYERS = "opensurvey.layers", VIEW = "opensurvey.view", MAP = "opensurvey.map";
+const LAYERS = "opensurvey.layers", VIEW = "opensurvey.view", MAP = "opensurvey.map", TABLE = "opensurvey.table";
+/** Whether the window has room for a table beside the map. The same width is in survey.css. */
+const ROOM = matchMedia("(min-width: 1000px)"), useRoomy = () => useSyncExternalStore((fn) => { ROOM.addEventListener("change", fn); return () => ROOM.removeEventListener("change", fn); }, () => ROOM.matches);
 /**
  * Someone who has used the map in this browser is most likely still signed in, so everything it needs is asked for along with who they are.
  * Without a sign-in these fail, and are asked for again after one.
@@ -82,6 +86,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   const show = (p: Partial<MapChoices>) => setMapped((old) => { const next = { ...old, ...p }; store(MAP, next); return next; });
   const [view3d, setView3d] = useState(false);
   const [filter, setFilter] = useState<Filter>(NO_FILTER);
+  const [sort, setSort] = useState<Sort>(BY_NAME), [table, setTable] = useState(() => load(TABLE, { on: false }).on), roomy = useRoomy();
   const [view, setView] = useState<View>({ name: "targets" });
   const [open, setOpen] = useState<Open>(() => news() && { name: "account", ...news() });
   useEffect(oldNews, []);
@@ -168,7 +173,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   }, []);
 
   const { targets, categories } = library;
-  const shown = useMemo(() => applyFilter(targets, filter, categories), [library.version, filter]);
+  const shown = useMemo(() => order(applyFilter(targets, filter, categories), sort, library), [library.version, filter, sort]);
   const hidden = useHidden(username, targets, "opensurvey"), visible = useMemo(() => (hidden.ids.size ? shown.filter((t) => !hidden.ids.has(t.id)) : shown), [shown, hidden.ids]);
   const chosen = useMemo(() => (picked ? shown.filter((t) => picked.has(t.id)) : []), [shown, picked]);
   const openTarget = view.name === "target" || (view.name === "form" && view.id !== null) ? library.get(view.id!) ?? null : null;
@@ -300,6 +305,7 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     (made ? library.change(made.map((id) => ({ id, set: { deleted: true } }))) : library.undo(batches)).then(() => setLast({ text: "Put back as it was.", batches: [] }), (e: Error) => setProblem(e.message));
   };
 
+  const place = useMemo(() => { const at = openTarget ? shown.indexOf(openTarget) : -1; return at < 0 ? null : { at, of: shown.length }; }, [shown, openTarget]);
   const go = (t: Target, move = true) => {
     setPopup(null);
     setMeasure(null);
@@ -430,10 +436,11 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
   };
 
   const working = loads.filter((l) => l.state !== "failed"), current = working.find((l) => l.state === "working") ?? working[0], tabs = view.name === "targets" || view.name === "surveys" || view.name === "categories";
+  const tabled = table && roomy && view.name === "targets";
   const pointSet = popup?.point ? library.datasets.get(popup.point.set) : undefined;
   return (
     <HiddenContext value={hidden}>
-    <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
+    <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""} ${tabled ? "tabled" : ""}`}>
       <main className="chart" aria-label="Chart">
         <div ref={container} className="map" />
         <div className="overlay">
@@ -496,11 +503,12 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
             {PHONE ? <SyncButton onOpen={() => setOpen({ name: "phone" })} /> : <button type="button" className="icon-btn" aria-label={`Account: ${username}`} onClick={() => setOpen({ name: "account" })}><Icon name="user" /></button>}
           </header>
         )}
-        {view.name === "targets" && <TargetList library={library} shown={shown} loading={!ready} canEdit={canEdit} filter={filter} onFilter={setFilter} onFilters={() => setOpen({ name: "filters" })} coords={settings.coords} unit={settings.unit} picked={picked} onPicked={(p) => { if (p && !picked && isPhone()) setSheet("full"); select(p); }} chosen={chosen} onOpen={go}
+        {view.name === "targets" && <TargetList sort={sort} onSort={setSort} table={tabled} onTable={(on) => { setTable(on); store(TABLE, { on }); }} onTidy={() => setOpen({ name: "tidy" })} library={library} shown={shown} loading={!ready} canEdit={canEdit} filter={filter} onFilter={setFilter} onFilters={() => setOpen({ name: "filters" })} coords={settings.coords} unit={settings.unit} picked={picked} onPicked={(p) => { if (p && !picked && isPhone()) setSheet("full"); select(p); }} chosen={chosen} onOpen={go}
           onAdd={() => startForm(whereabouts.following && whereabouts.fix ? whereabouts.fix.at : centre(), null, typeof filter.category === "number" ? { categoryId: filter.category, ...(filter.second?.startsWith("g") && { groupId: Number(filter.second.slice(1)) || null }), ...(filter.second?.startsWith("s") && { source: filter.second.slice(1) }) } : {})}
           onImport={() => setOpen({ name: "import" })} onExport={(t) => setOpen({ name: "export", targets: t, title: typeof filter.category === "number" ? categories.get(filter.category)?.name ?? "OpenSurvey" : "OpenSurvey" })} onPublish={(t) => setOpen({ name: "publish", targets: t })} onCopy={copy} onChange={make} />}
         {view.name === "target" && openTarget && <TargetDetail key={openTarget.id} target={openTarget} library={library} canEdit={canEdit} coords={settings.coords} onCoords={(coords) => change({ coords })} depthName={depthName} onBack={() => setView({ name: "targets" })} onEdit={() => startForm([openTarget.lng, openTarget.lat], openTarget.id)}
-          onExport={() => setOpen({ name: "export", targets: [openTarget], title: openTarget.name })} onPublish={() => setOpen({ name: "publish", targets: [openTarget] })} onSurvey={(id) => goSurvey(id, false)} onLink={() => setOpen({ name: "link", link: { kind: "target", id: openTarget.id }, title: openTarget.name })} onCopy={copy} onChange={make} />}
+          onExport={() => setOpen({ name: "export", targets: [openTarget], title: openTarget.name })} onPublish={() => setOpen({ name: "publish", targets: [openTarget] })} onSurvey={(id) => goSurvey(id, false)} onLink={() => setOpen({ name: "link", link: { kind: "target", id: openTarget.id }, title: openTarget.name })} onCopy={copy} onChange={make}
+          place={place} onStep={(by) => { const t = place && shown[place.at + by]; if (t) go(t); }} onTarget={go} />}
         {view.name === "form" && <TargetForm key={view.id ?? "new"} target={openTarget} library={library} start={view.start} coords={settings.coords} position={view.position} onPosition={(position) => setView((v) => (v.name === "form" ? { ...v, position } : v))}
           onSaved={(id, batches) => { if (batches.length) setLast({ text: "Saved.", batches }); setView({ name: "target", id }); }} onCancel={() => setView(view.id ? { name: "target", id: view.id } : { name: "targets" })} />}
         {view.name === "surveys" && <SurveyList library={library} canEdit={canEdit} shown={mapped.shown} onShown={(s) => show({ shown: s })} onOpen={(s) => goSurvey(s.id)} onAdd={() => { setView({ name: "survey-form", id: null, drawn: null }); if (isPhone()) setSheet("full"); }} />}
@@ -517,7 +525,9 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
       {open?.name === "export" && <ExportDialog targets={open.targets} title={open.title} library={library} onClose={() => setOpen(null)} />}
       {open?.name === "publish" && <PublishDialog targets={open.targets} library={library} admin={admin} onConnect={() => setOpen({ name: "account", connect: true })} onClose={() => setOpen(null)} />}
       {open?.name === "import" && <ImportDialog library={library} onDone={(added) => { setFilter(NO_FILTER); chart?.fit(added, padding()); }} onClose={() => setOpen(null)} />}
-      {open?.name === "filters" && <FilterDialog library={library} filter={filter} left={shown.length} coords={settings.coords} unit={settings.unit} centre={chart ? centre() : null} onFilter={setFilter} onDraw={(shape) => startDraw({ shape, for: "filter" })} onClose={() => setOpen(null)} />}
+      {open?.name === "tidy" && <TidyDialog library={library} canEdit={canEdit} onClose={() => setOpen(null)} onOpen={go} onFile={(file) => { setFilter({ ...NO_FILTER, file }); setView({ name: "targets" }); }} onChange={make}
+        onShow={(list) => { setFilter(NO_FILTER); select(new Set(list.map((t) => t.id))); if (isPhone()) setSheet("low"); requestAnimationFrame(() => chart?.fit(list, padding(), 18)); }} />}
+      {open?.name === "filters" && <FilterDialog sort={sort} onSort={(s) => setSort(s.by === "near" && !s.at ? { ...s, at: centre() } : s)} library={library} filter={filter} left={shown.length} coords={settings.coords} unit={settings.unit} centre={chart ? centre() : null} onFilter={setFilter} onDraw={(shape) => startDraw({ shape, for: "filter" })} onClose={() => setOpen(null)} />}
       {open?.name === "load" && library.surveys.has(open.survey) && <LoadDialog survey={library.surveys.get(open.survey)!} near={centre()} onClose={() => setOpen(null)} />}
       {open?.name === "goto" && <GoToDialog marks={targets as unknown as Mark[]} look={(m) => { const t = m as unknown as Target; return { icon: <Mark1 target={t} categories={categories} />, detail: pathOf(t, categories) }; }} coords={settings.coords} onCoords={(coords) => change({ coords })} centre={chart ? centre() : null} onMark={(m) => { const t = library.get(m.id); if (t) go(t); }} onClose={() => setOpen(null)} onGo={(p) => { if (isPhone()) setSheet("low"); chart?.goTo(p, 13, padding()); ask(p); }} />}
       {PHONE && open?.name === "phone" && <PhoneDialog status={status} view={() => chart?.bounds ?? null} onShow={(b) => { if (isPhone()) setSheet("low"); chart?.fitBounds(b, padding()); }} onClose={() => setOpen(null)} onSignedOut={onSignedOut}><p className="muted">To use a survey's depths, picture or points without a connection, open the survey and press <b>Keep on this phone</b>.</p></PhoneDialog>}

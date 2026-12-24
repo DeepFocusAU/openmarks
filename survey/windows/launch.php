@@ -81,6 +81,15 @@ if (!$records->findAdmin()) {
     }
     $records->createUser($name, hashPassword($password));
 }
+// One a day is enough, and it takes about a second.
+$newest = array_reverse(glob("$data/backups/opensurvey-*.db"))[0] ?? null;
+if (!$newest || filemtime($newest) < time() - 20 * 3600) {
+    try {
+        $records->backUp($data);
+    } catch (Throwable $e) {
+        echo "Today's backup couldn't be made: {$e->getMessage()}\n";
+    }
+}
 unset($records);
 
 $ips = $lan ? array_values(array_filter(gethostbynamel(gethostname()) ?: [], fn($ip) => !str_starts_with($ip, '127.') && !str_starts_with($ip, '169.254.'))) : [];

@@ -7,8 +7,8 @@ const kml = (body: string) => new TextEncoder().encode(`<?xml version="1.0"?><km
 const folder = (name: string, body: string) => `<Folder><name>${name}</name>${body}</Folder>`, point = (name: string, at = "151.2,-34,0") => `<Placemark><name>${name}</name><Point><coordinates>${at}</coordinates></Point></Placemark>`;
 
 describe("files", () => {
-  test("folders become a category, a source and kinds", () => {
-    const { found } = read("a.kml", kml(folder("New dive sites, potential", folder("North", folder("Walls", point("5m wall 19m to 25m")) + folder("Isolated rocks", point("Rock"))) + folder("South", folder("Walls", point("8m Wall 22m to 32m"))))));
+  test("folders become a category, a source and kinds", async () => {
+    const { found } = await read("a.kml", kml(folder("New dive sites, potential", folder("North", folder("Walls", point("5m wall 19m to 25m")) + folder("Isolated rocks", point("Rock"))) + folder("South", folder("Walls", point("8m Wall 22m to 32m"))))));
     expect(found[0]!.folders).toEqual(["New dive sites, potential", "North", "Walls"]);
     expect(suggest(found, cats)).toMatchObject({ place: { categoryId: 2, groupId: 4 }, levels: ["none", "source", "kind"], depths: true });
   });
@@ -18,11 +18,11 @@ describe("files", () => {
     expect(depthIn("Big drop 30m deep")?.depth).toBe(30);
     expect(depthIn("4m wall")).toBeNull();
   });
-  test("a spreadsheet survives going out and back", () => {
+  test("a spreadsheet survives going out and back", async () => {
     const t = { id: 1, name: 'The "Big, one"', lat: -33.5, lng: 151.25, depth: 40, categoryId: 2, groupId: 4, kindId: 5, surveyId: null, source: "=Newcastle", ranking: 3, outcome: "rock", notWreck: true, description: "two\nlines", notes: "", links: ["https://a.example/x"], extra: [{ name: "Height", value: "4 m" }], first: { name: "Blip", lat: -33.4, lng: 151.2 }, createdAt: "2020-01-02T03:04:05.000Z", updatedAt: "", createdBy: "", updatedBy: "", photoIds: [], documents: [], publishedAt: null } satisfies Target;
     const text = toCsv([t], { categories: cats, surveys: new Map() });
     expect(readCsv(text)).toHaveLength(2);
-    const [back] = read("x.csv", new TextEncoder().encode(text)).found;
+    const [back] = (await read("x.csv", new TextEncoder().encode(text))).found;
     expect(back).toMatchObject({ name: t.name, source: "=Newcastle", lat: -33.5, lng: 151.25, depth: 40, category: "Dive sites", group: "Potential sites", kind: "Walls", ranking: 3, outcome: "rock", notWreck: true, description: "two\nlines", links: t.links, first: { name: "Blip", lat: -33.4 }, createdAt: t.createdAt });
     expect(back!.extra).toContainEqual({ name: "Height", value: "4 m" });
   });

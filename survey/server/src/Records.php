@@ -431,6 +431,35 @@ SQL;
             return $this->change(array_map(fn($r) => ['id' => $r['target_id'], 'set' => $possible($strip($r['was'])), 'was' => $strip($r['now'])], $rows), $by);
         });
     }
+    /** The latest things people did to targets, each with an example of what it was. Undoing one is another. */
+    public function batches(int $before, int $limit): array
+    {
+        $list = all($this->db, 'SELECT batch, max(at) AS at, max(by) AS by, count(*) AS n, max(id) AS last, sum(now LIKE \'%"deleted":true%\') AS gone FROM changes WHERE batch < ? GROUP BY batch ORDER BY batch DESC LIMIT ?', [$before, $limit]);
+        return array_map(function ($b) {
+            $c = one($this->db, 'SELECT c.was, c.now, t.id, t.name FROM changes c JOIN targets t ON t.id = c.target_id WHERE c.id = ?', [$b['last']]);
+            return ['batch' => $b['batch'], 'at' => $b['at'], 'by' => $b['by'], 'count' => $b['n'], 'gone' => $b['gone'], 'id' => $c['id'], 'name' => $c['name'], 'was' => json_decode($c['was']), 'now' => json_decode($c['now'])];
+        }, $list);
+    }
+    /** Copies everything here to a new file, safely while it's in use. */
+    public function copyTo(string $file): void
+    {
+        run($this->db, 'VACUUM INTO ?', [$file]);
+        chmod($file, 0600);
+    }
+    /** Adds a copy to the folder of backups. The newest ten stay, and so does the last of each of the past fourteen days that had one. */
+    public function backUp(string $data): string
+    {
+        $dir = "$data/backups";
+        if (!is_dir($dir)) mkdir($dir, 0700, true);
+        $this->copyTo($file = "$dir/opensurvey-" . gmdate('Y-m-d\THis') . '.db');
+        $days = [];
+        foreach (array_reverse(glob("$dir/opensurvey-*.db")) as $i => $old) {
+            $day = substr(basename($old), 11, 10);
+            if ($i >= 10 && (isset($days[$day]) || count($days) >= 14)) unlink($old);
+            else $days[$day] = true;
+        }
+        return $file;
+    }
     public function history(int $id): array
     {
         return array_map(fn($c) => ['at' => $c['at'], 'by' => $c['by'], 'was' => json_decode($c['was']), 'now' => json_decode($c['now'])], all($this->db, 'SELECT at, by, was, now FROM changes WHERE target_id = ? ORDER BY id DESC LIMIT 200', [$id]));

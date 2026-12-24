@@ -15,10 +15,12 @@ export interface Filter {
   result: Outcome | "cleared" | null;
   survey: number | "none" | null;
   source: string | null;
+  /** The file they were imported from, or "" for those that weren't. */
+  file: string | null;
   near: { at: LngLat; km: number } | null;
   area: LngLat[] | null;
 }
-export const NO_FILTER: Filter = { text: "", category: null, several: null, second: null, third: null, ranking: null, result: null, survey: null, source: null, near: null, area: null };
+export const NO_FILTER: Filter = { text: "", category: null, several: null, second: null, third: null, ranking: null, result: null, survey: null, source: null, file: null, near: null, area: null };
 
 /** The second level a target is in: one of the category's own groups, or its source. */
 export const second = (t: Target, main: Category | undefined) => (main?.second === "source" ? `s${t.source}` : `g${t.groupId ?? ""}`);
@@ -74,6 +76,7 @@ export function applyFilter(targets: Target[], f: Filter, c: Categories): Target
     if (f.result !== null && (f.result === "cleared" ? !t.notWreck : t.outcome !== f.result)) return false;
     if (f.survey !== null && (f.survey === "none" ? t.surveyId !== null : t.surveyId !== f.survey)) return false;
     if (f.source !== null && t.source !== f.source) return false;
+    if (f.file !== null && (t.first.file ?? "") !== f.file) return false;
     if (f.near && distance([t.lng, t.lat], f.near.at) > f.near.km * 1000) return false;
     if (f.area && !inside([t.lng, t.lat], f.area)) return false;
     if (!words.length) return true;
