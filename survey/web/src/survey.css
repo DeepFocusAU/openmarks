@@ -66,3 +66,4 @@
   .view-foot .row:has(> .icon-btn) .btn .icon, .view-foot.row:has(> .icon-btn) .btn .icon { display: none; }
   .view-foot .row .btn, .view-foot.row .btn { padding-inline: 7px; }
 }
+.keep > .btn { margin-top: 10px; }
