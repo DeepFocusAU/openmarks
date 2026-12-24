@@ -30,7 +30,7 @@ const target = (name: string, more = {}) => ({ name, lat: -34, lng: 151.2, ...mo
 const add = async (...targets: object[]) => (await ask("POST /api/targets", { key: key(), targets })).ids as number[];
 
 describe("categories", () => {
-  test("start as Scotty's list, with colours", async () => {
+  test("start with the usual categories, with colours", async () => {
     const { categories } = await news();
     const main = categories.filter((c: { level: number }) => c.level === 1).map((c: { name: string }) => c.name);
     expect(main).toEqual(["Wrecks", "Dive sites", "Surveys or potential sites", "Fishing and spearing", "Not wrecks or cleared"]);

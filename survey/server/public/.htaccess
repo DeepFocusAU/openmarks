@@ -1,0 +1,60 @@
+Options -Indexes -MultiViews
+DirectoryIndex index.html
+ErrorDocument 404 "Not found."
+
+RewriteEngine On
+RewriteBase /
+# The certificate check has to stay reachable over plain HTTP.
+RewriteCond %{HTTPS} off
+RewriteCond %{REQUEST_URI} !^/\.well-known/
+RewriteRule ^ https://%{HTTP_HOST}%{REQUEST_URI} [R=301,L]
+
+RewriteRule ^ - [E=HTTP_AUTHORIZATION:%{HTTP:Authorization}]
+RewriteRule ^(api|tiles)/ index.php [END]
+
+RewriteRule ^index\.php$ - [R=404,L]
+RewriteRule ^\.(?!well-known/) - [R=404,L]
+
+AddType application/vnd.android.package-archive .apk
+AddType application/manifest+json .webmanifest
+# Phones and the download page look here for the newest version.
+<FilesMatch "^latest\.json$">
+  Header set Cache-Control no-cache
+</FilesMatch>
+
+# A compressed copy sits beside each script and style sheet.
+RewriteCond %{HTTP:Accept-Encoding} \bbr\b
+RewriteCond %{DOCUMENT_ROOT}/$1.br -f
+RewriteRule ^(assets/.+\.(?:m?js|css))$ /$1.br [END]
+<FilesMatch "\.m?js\.br$">
+  ForceType text/javascript
+  Header set Content-Encoding br
+  Header append Vary Accept-Encoding
+  Header unset Content-Language
+  SetEnv no-gzip 1
+  SetEnv no-brotli 1
+</FilesMatch>
+<FilesMatch "\.css\.br$">
+  ForceType text/css
+  Header set Content-Encoding br
+  Header append Vary Accept-Encoding
+  Header unset Content-Language
+  SetEnv no-gzip 1
+  SetEnv no-brotli 1
+</FilesMatch>
+
+# Lets a browser or phone skip a list that hasn't changed, on hosts that take the ETag off.
+Header set ETag "expr=%{resp:X-List-Tag}" "expr=-n resp('X-List-Tag')"
+Header unset X-List-Tag
+
+Header always set Strict-Transport-Security "max-age=31536000"
+<FilesMatch "\.(html|m?js|css|svg|png|ico|webmanifest|woff2?|br)$">
+  Header set X-Content-Type-Options nosniff
+  Header set X-Frame-Options DENY
+  Header set Referrer-Policy strict-origin-when-cross-origin
+  Header set Content-Security-Policy "default-src 'self'; img-src 'self' data: blob: https://tiles.openfreemap.org https://tiles.maps.eox.at https://maps.six.nsw.gov.au https://wms.gebco.net; connect-src 'self' blob: https://tiles.openfreemap.org https://tiles.maps.eox.at https://maps.six.nsw.gov.au https://wms.gebco.net; worker-src 'self' blob:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'"
+  Header set Cache-Control no-cache
+</FilesMatch>
+<If "%{REQUEST_URI} =~ m#^/assets/#">
+  Header set Cache-Control "public, max-age=31536000, immutable"
+</If>
