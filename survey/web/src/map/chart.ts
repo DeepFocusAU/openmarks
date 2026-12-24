@@ -22,7 +22,7 @@ for (const [scheme, method] of [["survey-view", "view"], ["survey-dem", "dem"], 
 /** Reads depths off the surveys being shown. */
 export const surveyDepths = (points: LngLat[]) => worker.ask<DepthSample[]>("depths", { at: points });
 
-export interface Outline { id: number; name: string; color: string; rings: Ring[] }
+export interface Outline { id: number; name: string; color: string; rings: Ring[]; /** Whether its data shows, which a tint would discolour. */ drawn: boolean }
 
 /** The finest squares of the map that anything is drawn at. */
 const FINEST = 20;
@@ -90,11 +90,11 @@ export class SurveyChart extends Chart {
     map.addSource("survey-points", { type: "vector", maxzoom: FINEST, tiles: [this.url("points")] });
     super.addOverlays();
     const under = "measure-casing";
-    map.addLayer({ id: "outline-fill", type: "fill", source: "outlines", paint: { "fill-color": ["get", "color"], "fill-opacity": ["case", ["get", "on"], 0.2, 0.05] } }, under);
+    map.addLayer({ id: "outline-fill", type: "fill", source: "outlines", paint: { "fill-color": ["get", "color"], "fill-opacity": ["get", "fill"] } }, under);
     map.addLayer({ id: "outline-casing", type: "line", source: "outlines", paint: { "line-color": "rgba(255,255,255,.8)", "line-width": ["case", ["get", "on"], 6, 3.5] }, layout: { "line-join": "round" } }, under);
     map.addLayer({ id: "outline", type: "line", source: "outlines", paint: { "line-color": ["get", "color"], "line-width": ["case", ["get", "on"], 3.5, 1.8] }, layout: { "line-join": "round" } }, under);
     map.addLayer({ id: "survey-points", type: "circle", source: "survey-points", "source-layer": "points", paint: {
-      "circle-color": ["get", "c"], "circle-stroke-color": "rgba(8,26,40,.75)",
+      "circle-color": ["get", "c"], "circle-stroke-color": "rgba(255,255,255,.9)",
       "circle-radius": ["interpolate", ["linear"], ["zoom"], 13, 1, 17, 2.2, 20, 4.5], "circle-stroke-width": ["interpolate", ["linear"], ["zoom"], 15, 0.3, 19, 1],
     } }, under);
     map.addLayer({ id: "outline-names", type: "symbol", source: "outline-names", minzoom: 7, layout: { "text-field": ["get", "name"], "text-font": ["Noto Sans Regular"], "text-size": 12, "text-max-width": 12, "text-padding": 6 }, paint: { "text-color": "#0b2233", "text-halo-color": "rgba(255,255,255,.9)", "text-halo-width": 1.6 } }, "marks");
@@ -118,7 +118,7 @@ export class SurveyChart extends Chart {
   /** Draws the edge of each survey. One can stand out. */
   setOutlines(list: Outline[], on: number | null) {
     const { map } = this, data = (features: GeoJSON.Feature[]) => ({ type: "FeatureCollection" as const, features });
-    (map.getSource("outlines") as GeoJSONSource | undefined)?.setData(data(list.map((o) => ({ type: "Feature", properties: { id: o.id, color: o.color, on: o.id === on }, geometry: { type: "MultiPolygon", coordinates: o.rings.map((r) => [[...r, r[0]!]]) } }))));
+    (map.getSource("outlines") as GeoJSONSource | undefined)?.setData(data(list.map((o) => ({ type: "Feature", properties: { id: o.id, color: o.color, on: o.id === on, fill: o.drawn ? 0 : o.id === on ? 0.2 : 0.05 }, geometry: { type: "MultiPolygon", coordinates: o.rings.map((r) => [[...r, r[0]!]]) } }))));
     (map.getSource("outline-names") as GeoJSONSource | undefined)?.setData(data(list.flatMap((o) => {
       const all = o.rings.flat(), xs = all.map((p) => p[0]), ys = all.map((p) => p[1]);
       return all.length ? [Chart.point([(Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2], { name: o.name })] : [];

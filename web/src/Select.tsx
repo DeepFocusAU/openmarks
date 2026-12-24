@@ -21,7 +21,7 @@ interface SelectProps {
 export function SelectBar({ count, moving, moved, problem, onDraw, onMoving, onUndo, onActions, onClear, onDone }: SelectProps) {
   return (
     <section className="card select-bar" aria-label={`Select ${brand.thing}s`}>
-      <header><p><strong>{count} selected</strong><small className={problem || moved ? "news" : undefined}>{problem ?? (moved ? `Moved ${moved}` : moving ? `Drag your own ${brand.thing}s to move them` : `Tap ${brand.thing}s to select them`)}</small></p>
+      <header><p><strong>{count.toLocaleString("en-AU")} selected</strong><small className={problem || moved ? "news" : undefined}>{problem ?? (moved ? `Moved ${moved}` : moving ? `Drag your own ${brand.thing}s to move them` : `Tap ${brand.thing}s to select them`)}</small></p>
         {moved && <button type="button" className="link" onClick={onUndo}>Undo</button>}
         {count > 0 && <button type="button" className="link" onClick={onClear}>Clear</button>}
         <button type="button" className="icon-btn" aria-label="Stop selecting" onClick={onDone}><Icon name="close" /></button></header>

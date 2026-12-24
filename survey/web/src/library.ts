@@ -78,8 +78,24 @@ export class Library {
   };
   private changed(list = false) {
     if (list) this.sorted = null;
+    if (this.holding && Date.now() - this.told < 3000) return;
+    this.told = Date.now();
     this.version++;
     for (const w of this.watchers) w();
+  }
+  private holding = 0;
+  private told = 0;
+  /** Drawing tens of thousands of targets again after every thousand would take longer than the work itself, so it's done now and then, and at the end. */
+  private async many<T>(count: number, work: () => Promise<T>): Promise<T> {
+    if (count <= MANY) return work();
+    this.holding++;
+    this.told = Date.now();
+    try {
+      return await work();
+    } finally {
+      this.holding--;
+      this.changed(true);
+    }
   }
   get targets(): Target[] {
     if (this.sorted) return this.sorted;
@@ -113,7 +129,7 @@ export class Library {
     this.datasets = new Map(r.datasets.map((d) => [d.id, d]));
   }
   private save() {
-    const rest: Rest = { library: this.lib, rev: this.rev, categories: [...this.categories.values()], surveys: [...this.surveys.values()], datasets: [...this.datasets.values()], ops: this.patient ? [...this.ops] : [], ids: [...this.ids], notices: this.notices, count: this.count };
+    const rest: Rest = { library: this.lib, rev: this.rev, categories: [...this.categories.values()], surveys: [...this.surveys.values()], datasets: [...this.datasets.values()], ops: this.patient ? [...this.ops] : [], ids: this.patient ? [...this.ids] : [], notices: this.notices, count: this.count };
     const [dirty, whole] = [this.dirty, this.whole];
     [this.dirty, this.whole] = [new Map(), false];
     // A browser that refuses storage still works. It only has to fetch everything again the next time.
@@ -172,15 +188,17 @@ export class Library {
 
   /** Makes targets. Returns their numbers, which for now are this copy's own. */
   async add(targets: NewTarget[], progress?: (done: number) => void): Promise<number[]> {
-    const all: number[] = [];
-    let done = 0;
-    for (const part of chunks(targets)) {
-      const ids = part.map(() => -++this.count);
-      await this.submit({ op: "add", ids, targets: part }, ids);
-      all.push(...ids);
-      progress?.((done += part.length));
-    }
-    return all.map(this.where);
+    return this.many(targets.length, async () => {
+      const all: number[] = [];
+      let done = 0;
+      for (const part of chunks(targets)) {
+        const ids = part.map(() => -++this.count);
+        await this.submit({ op: "add", ids, targets: part }, ids);
+        all.push(...ids);
+        progress?.((done += part.length));
+      }
+      return all.map(this.where);
+    });
   }
   /** Changes targets. Returns the batches it took, for undoing it. */
   async change(changes: Change[], progress?: (done: number) => void): Promise<number[]> {
@@ -196,16 +214,20 @@ export class Library {
       return Object.keys(set).length ? [{ id: t.id, set, was: was as Partial<TargetFields> }] : [];
     });
     let done = 0;
-    for (const part of chunks(real)) {
-      const r = await this.submit({ op: "change", changes: part }, part.map((c) => c.id));
-      if (r) batches.push(r);
-      progress?.((done += part.length));
-    }
-    return batches;
+    return this.many(real.length, async () => {
+      for (const part of chunks(real)) {
+        const r = await this.submit({ op: "change", changes: part }, part.map((c) => c.id));
+        if (r) batches.push(r);
+        progress?.((done += part.length));
+      }
+      return batches;
+    });
   }
   async undo(batches: number[]) {
-    for (const b of [...batches].reverse()) this.tell(await this.net.json<Sent>("POST", "/api/undo", { batch: b }));
-    await this.sync();
+    await this.many(batches.length * MANY, async () => {
+      for (const b of [...batches].reverse()) this.tell(await this.net.json<Sent>("POST", "/api/undo", { batch: b }));
+      await this.sync();
+    });
   }
   addPhoto = (target: number, file: Blob) => this.submit({ op: "photo", target, file }, []);
   addDocument = (target: number, file: File) => this.submit({ op: "document", target, file, name: file.name }, []);

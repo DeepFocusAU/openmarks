@@ -171,8 +171,8 @@ function Workspace({ username, admin, canEdit, onSignedOut }: { username: string
     return () => clearTimeout(wait);
   }, [chart, data, openSurvey?.id, mapped.shown, settings.relief, settings.reliefStrength, settings.light, ranged, status.version]);
   useEffect(() => {
-    chart?.setOutlines([...library.surveys.values()].map((s) => ({ id: s.id, name: s.name, color: colourOfSurvey(s), rings: ringsOf(library, s) })), view.name === "survey" ? view.id : null);
-  }, [chart, library.version, view]);
+    chart?.setOutlines([...library.surveys.values()].map((s) => ({ id: s.id, name: s.name, color: colourOfSurvey(s), rings: ringsOf(library, s), drawn: data.some((d) => d.surveyId === s.id && (mapped.shown[d.id] ?? 100) > 0) })), view.name === "survey" ? view.id : null);
+  }, [chart, library.version, view, data, mapped.shown]);
 
   useEffect(() => {
     if (!chart) return;
