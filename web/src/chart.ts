@@ -6,6 +6,8 @@ import type { ExpressionSpecification, GeoJSONSource, LayerSpecification, Map as
 import type { LngLat } from "../../shared/geo.ts";
 import { MARK_TYPES, type LayerStatus, type Mark } from "../../shared/types.ts";
 import { contourManager, landStyle, serveTiles, throughPhone } from "./iphone/host.ts";
+import { GROUPS, KINDS, navigation, type Aid, type Group, type Kind, type Navigation } from "./nav/aids.ts";
+import { LIFT, navUrl } from "./nav/symbols.ts";
 import { isLight, symbolUrl } from "./symbols.ts";
 
 maplibregl.setWorkerUrl(workerUrl);
@@ -60,6 +62,8 @@ const BACKDROPS: Record<Exclude<Backdrop, "chart">, Omit<RasterSourceSpecificati
       attribution: 'Imagery reproduced from the <a href="https://www.gebco.net" target="_blank" rel="noopener">GEBCO Grid</a>, GEBCO Compilation Group' },
   ],
 };
+/** Speed limits and other zones, unlike the magenta of a person's own areas. */
+const ZONE_COLOUR: ExpressionSpecification = ["match", ["get", "kind"], "speed4", "#0a62b8", "speed8", "#c2281d", "#b0127b"];
 const isBackdrop = (id: string) => id.startsWith("backdrop-");
 
 export type Density = "off" | "fewer" | "normal" | "more" | "custom";
@@ -78,7 +82,9 @@ function ownSpacing(step: number): Record<number, [number, number]> {
   }));
 }
 
-export interface LayerSettings {
+export interface LayerSettings extends Record<Group, boolean> {
+  /** Buoys, lights, anchorages and zones. Each group of them has its own switch as well. */
+  nav: boolean;
   shading: boolean;
   backdrop: Backdrop;
   relief: boolean;
@@ -104,7 +110,7 @@ const iconId = (m: ChartMark) => `${m.type}-${m.confirmed}${m.color ? `-${m.colo
 
 export interface ChartEvents {
   move: (p: LngLat | null) => void;
-  click: (p: LngLat, markId: number | null, shift: boolean) => void;
+  click: (p: LngLat, markId: number | null, shift: boolean, aid?: Aid) => void;
   view: () => void;
   /** Shift and a drag draws a box around marks. */
   box?: (ring: LngLat[]) => void;
@@ -161,11 +167,12 @@ export class Chart {
 
     map.on("mousemove", (e) => {
       events.move([e.lngLat.lng, e.lngLat.lat]);
-      map.getCanvas().style.cursor = this.markAt(e.point) === null ? "" : "pointer";
+      map.getCanvas().style.cursor = this.markAt(e.point) === null && !this.aidAt(e.point) ? "" : "pointer";
     });
     map.on("mouseout", () => events.move(null));
-    map.on("click", (e) => events.click([e.lngLat.lng, e.lngLat.lat], this.markAt(e.point), false));
+    map.on("click", (e) => events.click([e.lngLat.lng, e.lngLat.lat], this.markAt(e.point), false, this.aidAt(e.point)));
     map.on("moveend", () => events.view());
+    map.on("remove", () => { this.gone = true; });
     // Shows a moving line at the top while part of the chart is still on its way.
     map.on("dataloading", () => container.classList.add("fetching"));
     map.on("idle", () => container.classList.remove("fetching"));
@@ -181,10 +188,15 @@ export class Chart {
     });
   }
 
-  private markAt(point: maplibregl.Point): number | null {
-    if (!this.map.getLayer("marks")) return null;
+  private markAt = (point: maplibregl.Point) => this.nearest("marks", point);
+  private aidAt(point: maplibregl.Point): Aid | undefined {
+    const id = this.nearest("nav", point);
+    return id === null ? undefined : this.nav?.aids[id];
+  }
+  private nearest(layer: "marks" | "nav", point: maplibregl.Point): number | null {
+    if (!this.map.getLayer(layer)) return null;
     const pad = matchMedia("(pointer: coarse)").matches ? 14 : 3;
-    const hits = this.map.queryRenderedFeatures([[point.x - pad, point.y - pad], [point.x + pad, point.y + pad]], { layers: ["marks"] });
+    const hits = this.map.queryRenderedFeatures([[point.x - pad, point.y - pad], [point.x + pad, point.y + pad]], { layers: [layer] });
     let best: number | null = null, bestDistance = Infinity;
     for (const f of hits) {
       const p = this.map.project((f.geometry as GeoJSON.Point).coordinates as LngLat);
@@ -349,6 +361,80 @@ export class Chart {
     map.addLayer({ id: "measure-points", type: "circle", source: "measure-points", paint: { "circle-radius": 5, "circle-color": "#fff", "circle-stroke-color": magenta, "circle-stroke-width": 2.5 } });
     map.addLayer({ id: "draft-ring", type: "circle", source: "draft", paint: { "circle-radius": 15, "circle-color": "rgba(176,18,123,.15)", "circle-stroke-color": magenta, "circle-stroke-width": 2 } });
     map.addLayer({ id: "draft-dot", type: "circle", source: "draft", paint: { "circle-radius": 3.5, "circle-color": magenta, "circle-stroke-color": "#fff", "circle-stroke-width": 1.5 } });
+  }
+
+  private nav: Navigation | null = null;
+  private navWanted: LayerSettings | null = null;
+  private gone = false;
+  private navLayers = ["nav-zones-fill", "nav-zones", "nav-lines", "nav-zone-names", "nav"];
+  /** Shows the navigation overlay, or the groups of it that are wanted. It's fetched the first time. */
+  private setNavigation(s: LayerSettings) {
+    this.navWanted = s;
+    if (!this.nav) {
+      if (s.nav) navigation().then((nav) => {
+        if (this.nav || this.gone) return;
+        this.addNavigation(nav);
+        this.setNavigation(this.navWanted!);
+      }, () => {}); // Without a connection, it's asked for again when a setting changes.
+      return;
+    }
+    const groups = (Object.keys(GROUPS) as Group[]).filter((g) => s[g]);
+    const wanted: ExpressionSpecification = ["in", ["get", "group"], ["literal", groups]];
+    for (const id of this.navLayers) {
+      this.map.setLayoutProperty(id, "visibility", s.nav && groups.length ? "visible" : "none");
+      const own: ExpressionSpecification[] = id === "nav" ? [["<=", ["get", "from"], ["zoom"]]] : id === "nav-lines" ? [["==", ["geometry-type"], "LineString"]] : [["==", ["geometry-type"], "Polygon"]];
+      this.map.setFilter(id, ["all", wanted, ...own]);
+    }
+    const ink = s.night || (s.backdrop === "satellite" && !s.shading);
+    for (const id of ["nav", "nav-zone-names"]) {
+      this.map.setPaintProperty(id, "text-color", ink ? "#ffd9f0" : id === "nav" ? "#7d0b57" : ZONE_COLOUR);
+      this.map.setPaintProperty(id, "text-halo-color", ink ? "rgba(0,0,0,.85)" : "rgba(255,255,255,.9)");
+    }
+  }
+  private addNavigation(nav: Navigation) {
+    const { map } = this;
+    this.nav = nav;
+    // Drawn the first time each is needed, because most of the hundred or so are never seen.
+    map.setMissingStyleImageResolver(async (id) => {
+      if (!id.startsWith("nav/")) return;
+      const img = new Image();
+      img.src = navUrl(id, 2);
+      await img.decode();
+      if (!map.hasImage(id)) map.addImage(id, img, { pixelRatio: 2 });
+    });
+    map.addSource("nav", { type: "geojson", data: nav.points, attribution: `Navigation marks: ${nav.nsw && '© <a href="https://opendata.transport.nsw.gov.au" target="_blank" rel="noopener">Transport for NSW</a> (CC BY), '}© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>` });
+    map.addSource("nav-shapes", { type: "geojson", data: nav.shapes, tolerance: 0.6 });
+    const add = (l: LayerSpecification) => map.addLayer(l, "zones-fill");
+    add({ id: "nav-zones-fill", type: "fill", source: "nav-shapes", minzoom: 10.5, paint: { "fill-color": ZONE_COLOUR, "fill-opacity": ["match", ["get", "kind"], ["speed4", "speed8"], 0.1, 0.05] } });
+    add({ id: "nav-zones", type: "line", source: "nav-shapes", minzoom: 10.5, paint: { "line-color": ZONE_COLOUR, "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.7, 14, 1.6], "line-dasharray": [4, 2.5] } });
+    add({ id: "nav-lines", type: "line", source: "nav-shapes", minzoom: 7, paint: { "line-color": "#b0127b", "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.8, 14, 1.8], "line-dasharray": [2, 1.5] } });
+    add({
+      id: "nav-zone-names", type: "symbol", source: "nav-shapes", minzoom: 11.5,
+      layout: { "text-field": ["get", "label"], "text-font": ["Noto Sans Regular"], "text-size": 11.5, "text-max-width": 9, "text-padding": 12 }, paint: { "text-halo-width": 1.4 },
+    });
+    add({
+      id: "nav", type: "symbol", source: "nav",
+      layout: {
+        "icon-image": ["get", "icon"], "icon-offset": ["case", ["get", "sign"], ["literal", [0, 0]], ["literal", [0, LIFT]]], "symbol-sort-key": ["get", "order"], "icon-padding": 0,
+        "icon-size": ["interpolate", ["linear"], ["zoom"], 5, 0.5, 9, 0.55, 12, 0.72, 15, 0.95],
+        // Crowded symbols give way to each other until there's room for all of them.
+        "icon-overlap": ["step", ["zoom"], "never", 14, "always"],
+        "text-field": ["step", ["zoom"], "", 12.5, ["case", ["!=", ["get", "light"], ""], ["get", "light"], ["get", "name"]]], "text-font": ["Noto Sans Regular"], "text-size": 11, "text-optional": true,
+        "text-anchor": "top", "text-offset": [0, 0.6], "text-max-width": 9,
+      },
+      paint: { "text-halo-width": 1.4 },
+    });
+  }
+  /** Names the zones a place is in, for its popup. */
+  zonesAt(p: LngLat): { name: string; note: string }[] {
+    if (!this.nav || !this.navWanted?.nav) return [];
+    const at = this.map.project(p), near = 6;
+    const hits = [...this.map.queryRenderedFeatures(at, { layers: ["nav-zones-fill"] }), ...this.map.queryRenderedFeatures([[at.x - near, at.y - near], [at.x + near, at.y + near]], { layers: ["nav-lines"] })];
+    const seen = new Map(hits.map(({ properties: f }) => {
+      const [title, , note] = KINDS[f.kind as Kind], name = f.name as string;
+      return [`${f.kind}/${name}`, { name: name ? `${title}: ${name}` : title, note: [note, f.facts as string].filter(Boolean).join(" ") }];
+    }));
+    return [...seen.values()];
   }
 
   private images = new Set<string>();
@@ -540,6 +626,7 @@ export class Chart {
       map.setPaintProperty(id, "text-color", ["coalesce", ["get", "label"], ink]);
       map.setPaintProperty(id, "text-halo-color", ["coalesce", ["get", "halo"], halo]);
     }
+    this.setNavigation(s);
     map.setLayoutProperty("marks", "text-field", s.labels ? ["step", ["zoom"], "", 10, ["get", "name"]] : "");
   }
   setScale(scale: DepthScale) {

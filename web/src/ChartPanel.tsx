@@ -1,6 +1,8 @@
 import { useState } from "react";
 import { MARK_TYPES, type ChartLayer, type LayerStatus } from "../../shared/types.ts";
 import { PALETTES, type DepthScale, type Palette } from "./chart.ts";
+import { AidKey } from "./nav/AidCard.tsx";
+import { GROUPS, type Group } from "./nav/aids.ts";
 import type { Settings } from "./settings.ts";
 import { typeLabel } from "./symbols.ts";
 import { Icon, Problem, Segmented, Slider, Symbol, Toggle } from "./ui.tsx";
@@ -52,6 +54,16 @@ export function ChartPanel({ settings: s, change, scale, status, view3d, admin, 
         <p className="card-label">Background</p>
         <Segmented label="Background" value={s.backdrop} onChange={(backdrop) => change({ backdrop })} options={[["chart", "Chart"], ["satellite", "Satellite"], ["ocean", "Ocean"]]} />
         {s.backdrop !== "chart" && <small>{s.backdrop === "satellite" ? "Needs the internet. NSW is shown in detail when you zoom in." : "Shaded sea floor for the whole world. Needs the internet."}{depth && s.shading && " Turn off Depth colours to see it under your surveys."}</small>}
+      </fieldset>
+      <fieldset>
+        <Toggle label="Navigation marks" checked={s.nav} onChange={(nav) => change({ nav })} />
+        {s.nav && (
+          <>
+            <div className="nav-groups">{(Object.keys(GROUPS) as Group[]).map((g) => <Toggle key={g} label={GROUPS[g]} checked={s[g]} onChange={(on) => change({ [g]: on })} />)}</div>
+            <AidKey />
+            <small>From open data, which can be out of date. Tap a symbol to see its source.</small>
+          </>
+        )}
       </fieldset>
       {depth && (
         <>
