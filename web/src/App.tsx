@@ -18,7 +18,7 @@ import { FilterDialog } from "./Filters.tsx";
 import { MarkList } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
 import { AidCard } from "./nav/AidCard.tsx";
-import type { Aid } from "./nav/aids.ts";
+import { titleOf, type Aid } from "./nav/aids.ts";
 import { watchBrowserSignIn } from "./phone/api.ts";
 import { PhoneDialog, SyncButton, UpdateNotice } from "./phone/Phone.tsx";
 import { DrawBar, SelectBar, type Draw } from "./Select.tsx";
@@ -577,7 +577,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     else return false;
     return true;
   };
-  const zones = useMemo(() => (chart && popup ? chart.zonesAt(popup.at) : []), [chart, popup?.at, settings]);
+  const zones = useMemo(() => (chart && popup ? chart.zonesAt(popup.at).filter((z) => !popup.aid || !z.name.startsWith(titleOf(popup.aid))) : []), [chart, popup?.at, settings]);
   const sharedItem = (() => {
     if (open?.name !== "share") return null;
     const { target } = open, mark = target.kind === "mark" ? marks.find((m) => m.id === target.id) : undefined;
