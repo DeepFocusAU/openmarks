@@ -13,6 +13,7 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 - **Documents:** attach PDFs, Office files, text, pictures, GPX, KML, KMZ or ZIP files to a mark, up to 25 MB each. They are kept in the library and its backups, but not in exports.
 - **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees, and UTM can be typed too.
 - **Chart:** depth colours in six palettes, over all depths, those on screen, or a range you choose. Contours at three densities or your own spacing, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode. The background can be the chart, satellite pictures or a shaded map of the ocean floor.
+- **Navigation marks:** an overlay you can turn on and off, with buoys, beacons, leads, lights, anchorages, moorings, cables, restricted areas, rocks, wrecks, ramps, fuel and pump-outs. Each group has its own switch. Tap a symbol to see what it means, what its light shows and where the information came from. It works offline in the phone apps.
 - **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
 - **Your own surveys:** load GeoTIFF depth grids, or images such as aerial photos and scanned charts, singly or in a ZIP. Where surveys overlap, the finest wins.
 - **Import and export:** GPX, KML and KMZ, with photos in KMZ. Several files can be imported together, each into its own collection. Google Earth files have a folder and pin colour for each collection, and photos and web links can be left out.
@@ -100,6 +101,15 @@ The satellite and ocean backgrounds are fetched from these services as you look 
 - NSW in detail: [NSW Imagery](https://data.nsw.gov.au/data/dataset/nsw-imagery), Spatial Services, CC BY.
 - Everywhere else: [Sentinel-2 cloudless 2016](https://cloudless.eox.at/license-non-commercial), EOX, CC BY 4.0.
 - Ocean: [GEBCO web map service](https://www.gebco.net/data-products/gebco-web-services/web-map-service). Not for navigation.
+
+## Navigation marks
+
+`web/src/nav/navigation.json` is made by `pipeline/navigation.py` from two open sources, and is as old as the dates inside it. Run the script again to bring it up to date.
+
+- NSW Maritime's [aids to navigation](https://opendata.transport.nsw.gov.au/data/dataset/maritime-nsw-aid-navigation), from the Transport for NSW Open Data Hub. © Transport for NSW, [CC BY](https://creativecommons.org/licenses/by/4.0/). Each aid has only a symbol number, so the meanings were read from NSW Maritime's drawings and checked against OpenStreetMap.
+- Sea marks from [OpenStreetMap](https://www.openstreetmap.org/copyright), for light characteristics, anchorages, cables and the rest of Australia.
+
+Unlike the rest of this project, that file is available under the [Open Database License](https://opendatacommons.org/licenses/odbl/1-0/). Marks get moved, and neither source is an official chart.
 
 ## Depth data
 

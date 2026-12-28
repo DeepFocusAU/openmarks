@@ -15,7 +15,8 @@ export interface Settings extends LayerSettings {
 }
 const DEFAULTS: Settings = {
   shading: true, palette: "chart", colours: "all", colourRange: [0, 40], backdrop: "chart", relief: true, reliefStrength: 60, light: 315, contours: "normal", contourStep: 5, labels: true,
-  highlight: false, highlightRange: [0, 10], exaggeration: 4, images: {}, night: false, coords: "ddm", utm: false, unit: "nm",
+  highlight: false, highlightRange: [0, 10], exaggeration: 4, images: {}, night: false,
+  nav: true, navAids: true, navAnchoring: true, navZones: true, navHazards: true, navFacilities: true, coords: "ddm", utm: false, unit: "nm",
 };
 
 export function load<T extends object>(key: string, fallback: T): T {

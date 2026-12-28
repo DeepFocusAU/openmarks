@@ -3,3 +3,4 @@ pillow
 rasterio
 pyarrow
 requests
+osmium

@@ -17,6 +17,8 @@ import { applyFilter, NO_FILTER, oneCollection, type Filter } from "./filter.ts"
 import { FilterDialog } from "./Filters.tsx";
 import { MarkList } from "./MarkList.tsx";
 import { Measure } from "./Measure.tsx";
+import { AidCard } from "./nav/AidCard.tsx";
+import { titleOf, type Aid } from "./nav/aids.ts";
 import { watchBrowserSignIn } from "./phone/api.ts";
 import { PhoneDialog, SyncButton, UpdateNotice } from "./phone/Phone.tsx";
 import { DrawBar, SelectBar, type Draw } from "./Select.tsx";
@@ -227,7 +229,7 @@ function Join({ token, onDone, onSignIn }: { token: string; onDone: () => void; 
 }
 
 type View = { name: "marks" } | { name: "collections" } | { name: "mark"; id: number } | { name: "form"; id: number | null; position: LngLat };
-type Popup = { at: LngLat; depth: DepthSample | null };
+type Popup = { at: LngLat; depth: DepthSample | null; aid?: Aid };
 type Open = { name: "export"; title: string; marks: Mark[] } | { name: "import" } | { name: "filters" } | { name: "goto" } | { name: "account"; note?: string } | { name: "layer" } | { name: "phone" } | { name: "share"; target: Target } | { name: "missing"; kind: Target["kind"] } | null;
 type Sheet = "low" | "half" | "full";
 
@@ -275,7 +277,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   const panel = useRef<HTMLElement>(null);
   const drawn = useRef(0);
   const follow = useRef<(t: Target, all: { marks: Mark[]; collections: Collection[] }) => void>(() => {});
-  const click = useRef<(p: LngLat, id: number | null, shift: boolean) => void>(() => {});
+  const click = useRef<(p: LngLat, id: number | null, shift: boolean, aid?: Aid) => void>(() => {});
 
   const refresh = useCallback(async (from = getLibrary()) => {
     const [m, c, theirs, s] = await from;
@@ -319,7 +321,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
         const saved = load("openmarks.view", { lng: 151.35, lat: -33.75, zoom: 9 });
         made = new Chart(container.current!, style, { center: [saved.lng, saved.lat], zoom: saved.zoom }, found, {
           move: (p) => pointer.current(p),
-          click: (p, id, shift) => click.current(p, id, shift),
+          click: (p, id, shift, aid) => click.current(p, id, shift, aid),
           box: (ring) => boxed.current(ring),
           view: () => {
             const c = made!.map.getCenter();
@@ -532,7 +534,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     setPanelOpen(true);
     if (isPhone()) setSheet("half");
   };
-  click.current = (p, id, shift) => {
+  click.current = (p, id, shift, aid) => {
     const mark = marks.find((m) => m.id === id);
     setLayersOpen(false);
     if (measure) return setMeasure([...measure, mark ? [mark.lng, mark.lat] : p]);
@@ -541,10 +543,11 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     if (mark && (picked || shift)) return toggle(mark.id);
     if (picked) return;
     if (mark) return show(mark, false);
-    if (popup) return setPopup(null);
+    if (popup && (!aid || popup.aid === aid)) return setPopup(null);
     if (isPhone()) setSheet("low");
-    setPopup({ at: p, depth: null });
-    if (sources.length) api.depth([p]).then(([d]) => setPopup((old) => (old && old.at === p ? { at: p, depth: d! } : old)), () => {});
+    const at = aid?.at ?? p;
+    setPopup({ at, depth: null, aid });
+    if (sources.length) api.depth([at]).then(([d]) => setPopup((old) => (old && old.at === at ? { ...old, depth: d! } : old)), () => {});
   };
   const list = (name: "marks" | "collections") => {
     setView(name === "marks" ? { name } : { name });
@@ -574,6 +577,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     else return false;
     return true;
   };
+  const zones = useMemo(() => (chart && popup ? chart.zonesAt(popup.at).filter((z) => !popup.aid || !z.name.startsWith(titleOf(popup.aid))) : []), [chart, popup?.at, settings]);
   const sharedItem = (() => {
     if (open?.name !== "share") return null;
     const { target } = open, mark = target.kind === "mark" ? marks.find((m) => m.id === target.id) : undefined;
@@ -599,6 +603,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
             <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
             <button type="button" className="tool extra" aria-label="Select marks" title="Select marks" aria-pressed={!!picked} onClick={() => { setLayersOpen(false); select(picked ? null : new Set()); }}><Icon name="select" /></button>
             {sources.length > 0 && <button type="button" className="tool extra" aria-label="3D seabed" title="3D seabed" aria-pressed={view3d} onClick={() => setView3d(!view3d)}><Icon name="cube" /></button>}
+            <button type="button" className="tool" aria-label="Navigation marks" title="Navigation marks" aria-pressed={settings.nav} onClick={() => change({ nav: !settings.nav })}><Icon name="buoy" /></button>
             <button type="button" className="tool" aria-label="Chart layers" title="Chart layers" aria-expanded={layersOpen} onClick={() => setLayersOpen(!layersOpen)}><Icon name="layers" /></button>
           </div></div>
           <div className="status">
@@ -613,9 +618,11 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
           </div>
           <div className="dock">
             {popup && !measure && (
-              <section className="card popup" aria-label="Position">
+              <section className="card popup" aria-label={popup.aid ? "Navigation mark" : "Position"}>
+                {popup.aid && <AidCard aid={popup.aid} />}
                 <p className="depth-line"><strong>{sources.length ? (popup.depth ? depthText(popup.depth.elevation) : "…") : "No depth data"}</strong><small>{sources.find((s) => s.id === popup.depth?.source)?.name}</small></p>
                 <p className="mono with-format">{formatPosition(popup.at[1], popup.at[0], settings.coords)}<FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} /></p>
+                {zones.length > 0 && <ul className="zones-here">{zones.map((z) => <li key={z.name}><b>{z.name}</b>{z.note && <small>{z.note}</small>}</li>)}</ul>}
                 <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button><button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
               </section>
             )}
