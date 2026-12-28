@@ -32,9 +32,9 @@ export interface Light {
   along?: number;
 }
 
-export const GROUPS = { navAids: "Buoys, beacons and lights", navAnchoring: "Anchorages and moorings", navZones: "Speed, cable and restricted zones", navHazards: "Rocks, wrecks and obstructions", navFacilities: "Ramps, fuel and pump-outs" } as const;
+export const GROUPS = { navAids: "Buoys, beacons and lights", navAnchoring: "Anchorages and moorings", navZones: "Cables, lanes and restricted zones", navHazards: "Rocks, wrecks and obstructions", navFacilities: "Ramps, fuel and pump-outs" } as const;
 export type Group = keyof typeof GROUPS;
-export type Form = "pile" | "pole" | "light" | "major" | "lead" | "cone" | "can" | "pillar" | "spar" | "ball" | "board" | "post" | "mooring" | "anchor" | "hazard" | "facility";
+export type Form = "pile" | "pole" | "light" | "major" | "lead" | "cone" | "can" | "pillar" | "spar" | "ball" | "board" | "mooring" | "anchor" | "hazard" | "facility";
 
 const port = "Keep it on your left when heading into port or upstream, and on your right when heading out.";
 const stbd = "Keep it on your right when heading into port or upstream, and on your left when heading out.";
@@ -50,14 +50,13 @@ export const KINDS = {
   special: ["Special", "navAids", "Marks something particular here, such as an area, a pipeline or a race course."],
   lead: ["Lead", "navAids", "Line it up with its partner to stay in the channel."],
   light: ["Light", "navAids", ""], sector: ["Sector light", "navAids", "Its colour changes with your direction from it."],
-  unknown: ["Marker", "navAids", "NSW Maritime's data doesn't say what this is."],
+  blue: ["Blue", "navAids", "NSW Maritime's data doesn't say what it marks."],
   anchorage: ["Anchorage", "navAnchoring", ""], berth: ["Anchor berth", "navAnchoring", ""],
   public: ["Public mooring", "navAnchoring", "Pink courtesy mooring, free for up to 24 hours, one boat at a time."],
   emergency: ["Emergency mooring", "navAnchoring", "Kept for police and Transport for NSW. Don't use it."],
   commercial: ["Commercial or club mooring", "navAnchoring", ""], private: ["Private mooring", "navAnchoring", ""], mooring: ["Mooring", "navAnchoring", ""],
   moorings: ["Mooring area", "navAnchoring", "Set aside for moored boats, so not a place to anchor."],
   noanchor: ["No anchoring", "navAnchoring", "Anchoring isn't allowed here."],
-  speed4: ["4 knots maximum", "navZones", ""], speed8: ["8 knots maximum", "navZones", ""],
   cable: ["Submarine cable", "navZones", "Don't anchor or trawl near it."], pipeline: ["Submarine pipeline", "navZones", "Don't anchor or trawl near it."],
   restricted: ["Restricted area", "navZones", ""], caution: ["Caution area", "navZones", ""], military: ["Military practice area", "navZones", ""],
   lane: ["Shipping lane", "navZones", ""], farm: ["Marine farm", "navZones", ""], fairway: ["Fairway", "navZones", "Keep clear of ships, and don't anchor."], dumping: ["Dumping ground", "navZones", ""],
@@ -100,7 +99,7 @@ export interface Aid {
 export const titleOf = ({ form, kind, more }: Pick<Aid, "form" | "kind" | "more">): string => {
   if (kind === "lead") return more.lit !== undefined || more.lights ? "Lead light" : "Lead";
   if (form === "major") return "Major light";
-  const noun = KINDS[kind][1] === "navAids" && kind !== "light" && kind !== "sector" && kind !== "unknown" ? FORMS[form] : undefined;
+  const noun = KINDS[kind][1] === "navAids" && kind !== "light" && kind !== "sector" ? FORMS[form] : undefined;
   return noun ? `${KINDS[kind][0]} ${noun}` : KINDS[kind][0];
 };
 /** Each line that's known about it, as a label and a value. */
@@ -118,13 +117,12 @@ export const sourceOf = (source: 1 | 2 | 3, file: Pick<NavigationFile, "nsw" | "
 /** The zoom level each thing appears from, so that a view of the whole coast shows lighthouses and not every beacon. */
 function zoomOf(form: Form, kind: Kind, more: More): number {
   if (form === "major") return 5;
-  if (kind === "unknown") return 13;
   if (Math.max(0, ...(more.lights ?? []).map((l) => parseFloat(l.range ?? "0") || 0)) >= 10) return 7;
   if (form === "facility") return 11;
   return more.lights || more.lit !== undefined || form === "anchor" ? 9 : 10;
 }
 /** Which of two things that would touch is drawn first. Lower wins. */
-const order = (form: Form, kind: Kind, more: More) => (form === "major" ? 0 : kind === "danger" ? 1 : more.lights ? 2 : more.lit !== undefined ? 3 : form === "facility" ? 7 : kind === "unknown" ? 9 : 5);
+const order = (form: Form, kind: Kind, more: More) => (form === "major" ? 0 : kind === "danger" ? 1 : more.lights ? 2 : more.lit !== undefined ? 3 : form === "facility" ? 7 : 5);
 
 /** The name of a symbol, which says everything needed to draw it: see symbols.ts. */
 export const symbolOf = (form: Form, kind: Kind, more: More): string => {
@@ -150,7 +148,7 @@ export function readNavigation(file: NavigationFile): Navigation {
     for (let i = 0, x = 0, y = 0; i < steps.length; i += 2) line.push([(x += steps[i]!) / 1e5, (y += steps[i + 1]!) / 1e5]);
     return {
       type: "Feature", geometry: closed ? { type: "Polygon", coordinates: [line] } : { type: "LineString", coordinates: line },
-      properties: { kind, group: KINDS[kind][1], source, name: more.name ?? "", facts: (more.facts ?? []).map((f) => f.join(": ")).join(". "), label: kind === "speed4" ? "4 kn" : kind === "speed8" ? "8 kn" : more.name ?? KINDS[kind][0] },
+      properties: { kind, group: KINDS[kind][1], source, name: more.name ?? "", facts: (more.facts ?? []).map((f) => f.join(": ")).join(". "), label: more.name ?? KINDS[kind][0] },
     };
   });
   return { nsw: file.nsw, osm: file.osm, aids, points: { type: "FeatureCollection", features: points }, shapes: { type: "FeatureCollection", features: shapes } };

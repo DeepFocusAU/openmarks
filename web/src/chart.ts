@@ -62,8 +62,7 @@ const BACKDROPS: Record<Exclude<Backdrop, "chart">, Omit<RasterSourceSpecificati
       attribution: 'Imagery reproduced from the <a href="https://www.gebco.net" target="_blank" rel="noopener">GEBCO Grid</a>, GEBCO Compilation Group' },
   ],
 };
-/** Speed limits and other zones, unlike the magenta of a person's own areas. */
-const ZONE_COLOUR: ExpressionSpecification = ["match", ["get", "kind"], "speed4", "#0a62b8", "speed8", "#c2281d", "#b0127b"];
+const ZONE_COLOUR = "#b0127b";
 const isBackdrop = (id: string) => id.startsWith("backdrop-");
 
 export type Density = "off" | "fewer" | "normal" | "more" | "custom";
@@ -405,9 +404,9 @@ export class Chart {
     map.addSource("nav", { type: "geojson", data: nav.points, attribution: `Navigation marks: ${nav.nsw && '© <a href="https://opendata.transport.nsw.gov.au" target="_blank" rel="noopener">Transport for NSW</a> (CC BY), '}© <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>` });
     map.addSource("nav-shapes", { type: "geojson", data: nav.shapes, tolerance: 0.6 });
     const add = (l: LayerSpecification) => map.addLayer(l, "zones-fill");
-    add({ id: "nav-zones-fill", type: "fill", source: "nav-shapes", minzoom: 10.5, paint: { "fill-color": ZONE_COLOUR, "fill-opacity": ["match", ["get", "kind"], ["speed4", "speed8"], 0.1, 0.05] } });
+    add({ id: "nav-zones-fill", type: "fill", source: "nav-shapes", minzoom: 10.5, paint: { "fill-color": ZONE_COLOUR, "fill-opacity": 0.05 } });
     add({ id: "nav-zones", type: "line", source: "nav-shapes", minzoom: 10.5, paint: { "line-color": ZONE_COLOUR, "line-width": ["interpolate", ["linear"], ["zoom"], 10, 0.7, 14, 1.6], "line-dasharray": [4, 2.5] } });
-    add({ id: "nav-lines", type: "line", source: "nav-shapes", minzoom: 7, paint: { "line-color": "#b0127b", "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.8, 14, 1.8], "line-dasharray": [2, 1.5] } });
+    add({ id: "nav-lines", type: "line", source: "nav-shapes", minzoom: 7, paint: { "line-color": ZONE_COLOUR, "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.8, 14, 1.8], "line-dasharray": [2, 1.5] } });
     add({
       id: "nav-zone-names", type: "symbol", source: "nav-shapes", minzoom: 11.5,
       layout: { "text-field": ["get", "label"], "text-font": ["Noto Sans Regular"], "text-size": 11.5, "text-max-width": 9, "text-padding": 12 }, paint: { "text-halo-width": 1.4 },

@@ -8,7 +8,7 @@ const FLARES: Record<string, string> = { r: R, g: "#00a651", y: "#ffc400", b: "#
 /** Bands of colour from the top down. */
 const BANDS: Partial<Record<Kind, string[]>> = {
   port: [R], stbd: [G], pport: [R, G, R], pstbd: [G, R, G], north: [K, Y], south: [Y, K], east: [K, Y, K], west: [Y, K, Y], danger: [K, R, K], safe: [R, W, R, W, R], special: [Y],
-  lead: [W], public: ["#f59ac0"], emergency: ["#2b57c4"], commercial: ["#f07a1c"], private: [Y], mooring: [W], moorings: [W], unknown: [W],
+  lead: [W], public: ["#f59ac0"], emergency: ["#2b57c4"], commercial: ["#f07a1c"], private: [Y], mooring: [W], moorings: [W], blue: ["#2b57c4"],
 };
 const up = (x: number, y: number, s = 5) => `M${x - s} ${y + s * 0.85}h${2 * s}L${x} ${y - s * 0.85}z`;
 const down = (x: number, y: number, s = 5) => `M${x - s} ${y - s * 0.85}h${2 * s}L${x} ${y + s * 0.85}z`;
@@ -39,7 +39,6 @@ const SIGNS: Partial<Record<Kind, string>> = {
   rock: `<circle cx="22" cy="30" r="9" fill="rgba(255,255,255,.75)" stroke="${K}" stroke-width="1.300" stroke-dasharray="1.500 2.200"/><path d="M22 24.500v11M16.500 30h11" stroke="${K}" stroke-width="2"/>`,
   wreck: `<ellipse cx="22" cy="30" rx="12" ry="7.500" fill="rgba(255,255,255,.75)" stroke="${K}" stroke-width="1.300" stroke-dasharray="1.500 2.200"/><path d="M13.500 30h17M17.500 27v6M22 25.500v9M26.500 27v6" stroke="${K}" stroke-width="1.800"/>`,
   obstruction: `<circle cx="22" cy="30" r="8" fill="rgba(255,255,255,.75)" stroke="${K}" stroke-width="1.600" stroke-dasharray="1.500 2.200"/><circle cx="22" cy="30" r="2.200" fill="${K}" stroke="none"/>`,
-  unknown: `<circle cx="22" cy="30" r="5" fill="rgba(255,255,255,.8)" stroke="${INK}" stroke-width="1.400"/><circle cx="22" cy="30" r="1.400" fill="${INK}" stroke="none"/>`,
 };
 SIGNS.berth = SIGNS.anchorage;
 SIGNS.noanchor = `${SIGNS.anchorage}<path d="M12 40 32 20" stroke="${R}" stroke-width="3"/>`;

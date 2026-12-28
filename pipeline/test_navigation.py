@@ -1,3 +1,5 @@
+import json
+
 import navigation as nav
 
 
@@ -8,7 +10,23 @@ def test_nsw_symbols():
     assert nav.decode("564")[:3] == ("can", "west", "")
     assert nav.decode("358") == ("lead", "lead", "b", "down")
     assert nav.decode("482")[:2] == ("mooring", "public")
+    assert nav.decode(153) == ("pile", "lead", None, "square")
+    assert nav.decode(576)[:3] == ("cone", "special", "y")
     assert nav.decode("999") is None
+
+
+def test_build_joins_one_mark_in_both_sources(tmp_path):
+    aid = lambda symbol, x, owner: {"properties": {"TYPE": symbol, "ASSET_OWNER": owner}, "geometry": {"type": "Point", "coordinates": [x, -33.0]}}
+    (tmp_path / "nsw.geojson").write_text(json.dumps({"features": [aid(302, 151.0, "Private"), aid(473, 151.1, "Transport (Maritime)")]}))
+    tags = {"seamark:type": "beacon_lateral", "seamark:beacon_lateral:category": "starboard", "seamark:light:colour": "green", "seamark:light:period": "3", "seamark:information": "On a rock"}
+    (tmp_path / "osm.json").write_text(json.dumps({"source": "planet-261221.osm.pbf", "found": [["n", 1, tags, [151.0002, -33.0]]]}))
+    nav.build(tmp_path, tmp_path / "out.json", tmp_path / "nsw.geojson", "2026-12-26")
+    made = json.loads((tmp_path / "out.json").read_text())
+    assert (made["nsw"], made["osm"]) == ("26 December 2026", "21 December 2026")
+    assert made["points"] == [
+        [151.0, -33.0, "pile", "stbd", 3, {"lights": [{"colour": "green", "period": "3"}], "facts": [["Note", "On a rock"], ["Owner", "Private"]], "top": "top"}],
+        [151.1, -33.0, "pillar", "special", 1],
+    ]
 
 
 def test_several_lights_share_what_is_said_once():

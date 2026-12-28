@@ -1,7 +1,8 @@
 """Builds web/src/nav/navigation.json, the buoys, beacons, lights, anchorages and zones the chart can show.
 
 Two open sources are combined:
-- NSW Maritime's aids to navigation and other maritime files, from Transport for NSW's Open Data Hub (CC BY). They're optional.
+- NSW Maritime's aids to navigation, from Transport for NSW's Open Data Hub (CC BY). Downloading needs a free account:
+  https://opendata.transport.nsw.gov.au/data/dataset/maritime-nsw-aid-navigation
   Don't take them from SIX Maps instead: its copy is older, and its terms don't allow it to be published again.
 - Sea marks from OpenStreetMap (ODbL), which add light characteristics, anchorages, cables and the rest of Australia.
 
@@ -10,7 +11,9 @@ Usage:
                                                  Reads the whole planet file from a web address without storing it. It's about 97 GB,
                                                  so expect half an hour. Run it again to carry on after an interruption.
                                                  Use OpenStreetMap's own copies on AWS: https://registry.opendata.aws/osm/
-  python navigation.py build <folder> <output>   Combines osm.json and any nsw-*.json files in the folder.
+  python navigation.py build <folder> <output> <GeoJSON file> <date>
+                                                 Combines osm.json in the folder with NSW Maritime's file, and the date its page
+                                                 says it was updated, such as 2026-12-26. Without the last two it's OpenStreetMap only.
 """
 import collections
 import datetime
@@ -51,7 +54,7 @@ CARDINALS = {1: "north", 2: "south", 3: "east", 4: "west", 5: "danger"}
 def decode(symbol):
     """What a boating-map symbol number stands for, as (form, kind, lit, detail), or None if it isn't shown.
 
-    The numbers are from NSW Maritime's boating-map symbols, whose key isn't published. They were read from its drawings of them.
+    The meanings were read from NSW Maritime's drawings of the symbols, which are on the same page as the data. There's no key in words.
     The first digit is what the aid stands on, and the rest is what it means.
     """
     n = int(symbol)
@@ -72,8 +75,8 @@ def decode(symbol):
                 return "major", "light", "", None
             if 51 <= rest <= 62:
                 return "lead", "lead", ["g", "r", "b", "y"][(rest - 51) // 3], ["up", "down", "square"][(rest - 51) % 3]
-        elif rest in (51, 52):
-            return form, "lead", None, "up" if rest == 51 else "down"
+        elif rest in (51, 52, 53):
+            return form, "lead", None, ["up", "down", "square"][rest - 51]
     if first in (4, 5):
         lit = "" if first == 5 else None
         if rest in (1, 2, 3, 4):
@@ -82,14 +85,14 @@ def decode(symbol):
             return ("pillar" if rest > 12 else "can"), "port", "r" if first == 5 else None, None
         if rest in (37, 47, 67):
             return "pillar", "safe", lit, None
-        if rest in (26, 36, 46, 71, 72, 73, 74, 75):
-            return ("cone" if rest in (71, 74) else "can" if rest in (72, 75) else "pillar"), "special", "y" if first == 5 else None, None
+        if rest in (26, 36, 46, 70, 71, 72, 73, 74, 75, 76):
+            return ("cone" if rest in (70, 71, 74, 76) else "can" if rest in (72, 75) else "pillar"), "special", "y" if first == 5 else None, None
         if rest in (81, 82, 83, 84, 85, 87, 92, 93):
             return "mooring", {82: "public", 83: "emergency", 84: "commercial", 85: "private", 87: "emergency"}.get(rest, "mooring"), "y" if first == 5 else None, None
         if 21 <= rest <= 65 and rest % 10 in CARDINALS:
             return {2: "pillar", 3: "pillar", 4: "spar", 5: "cone", 6: "can"}[rest // 10], CARDINALS[rest % 10], lit, None
-    return {601: ("board", "stbd", None, None), 602: ("board", "port", None, None), 604: ("pillar", "port", None, None),
-            616: ("board", "special", None, None), 703: ("hazard", "wreck", None, None), 853: ("post", "unknown", None, None)}.get(n)
+    return {601: ("board", "stbd", None, None), 602: ("board", "port", None, None), 603: ("pillar", "stbd", None, None), 604: ("pillar", "port", None, None),
+            608: ("pillar", "special", "y", None), 609: ("pillar", "blue", None, None), 616: ("board", "special", None, None), 703: ("hazard", "wreck", None, None)}.get(n)
 
 
 # --- OpenStreetMap ---
@@ -453,14 +456,14 @@ def same(nsw, osm):
     return nsw[1] in lights and osm[0] in ("pile", "pole")
 
 
-def build(folder, output):
-    def read(name):
-        path = os.path.join(folder, f"{name}.json")
-        return json.load(open(path)) if name == "osm" or os.path.exists(path) else []
-
+def build(folder, output, nsw=None, updated=None):
     points, near, shapes, seen = [], Near(), [], set()
-    for f in read("nsw-aids"):
-        symbol, at = f["attributes"]["SYMBOL"], [round(f["geometry"]["x"], 5), round(f["geometry"]["y"], 5)]
+    aids = []
+    if nsw:
+        with open(nsw) as f:
+            aids = json.load(f)["features"]
+    for f in aids:
+        symbol, at = f["properties"]["TYPE"], [round(v, 5) for v in f["geometry"]["coordinates"][:2]]
         what = decode(symbol)
         if what is None:
             raise SystemExit(f"NSW symbol {symbol} is new. Add it to decode().")
@@ -468,37 +471,17 @@ def build(folder, output):
             continue
         seen.add((symbol, *at))
         form, kind, lit, top = what
-        point = [form, kind, {**({"lit": lit} if lit is not None else {}), **({"top": top} if top else {})}, at, 1]
+        more = {**({"lit": lit} if lit is not None else {}), **({"top": top} if top else {})}
+        # Most are Transport for NSW's own, so only the others say whose they are.
+        owner = f["properties"]["ASSET_OWNER"]
+        if owner not in (None, "Unknown", "Transport (Maritime)"):
+            more["facts"] = [("Owner", owner)]
+        point = [form, kind, more, at, 1]
         points.append(point)
         near.add(at, point)
-    for layer, kind in (("ramps", "ramp"), ("fuel", "fuel"), ("pumpouts", "pumpout")):
-        for f in read(f"nsw-{layer}"):
-            a, at, more, facts = f["attributes"], [round(f["geometry"]["x"], 5), round(f["geometry"]["y"], 5)], {}, []
-            if kind == "ramp":
-                tidy = lambda v: (v or "").strip()
-                more["name"] = tidy(a["NAME"]).rstrip(".")
-                lanes = number(a["SIZE_LANES"])
-                access = [f"{lanes:g} lane{'s' if lanes != 1 else ''}" if lanes else "", tidy(a["CONSTRUCTI"]).lower(), f"{tidy(a['CONDITION']).lower()} condition" if tidy(a["CONDITION"]) else ""]
-                facts.append(("Ramp", ", ".join(v for v in access if v)))
-                if tidy(a["WATERWAY_A"]):
-                    facts.append(("Water", tidy(a["WATERWAY_A"]).capitalize()))
-                has = [name for name, field in (("fuel", "FUEL"), ("toilets", "TOILETS"), ("lighting", "LIGHTING"), ("fish cleaning", "FISH_CLEAN"), ("wash-down", "VESSEL_WAS"), ("kiosk", "KIOSK")) if a[field]]
-                if has:
-                    facts.append(("Has", ", ".join(has)))
-                if a["FEE_PAYABL"]:
-                    facts.append(("Fee", "Yes"))
-                facts = [f for f in facts if f[1]]
-                more = {k: v for k, v in (("name", more["name"]), ("facts", facts)) if v}
-            point = ["facility", kind, more, at, 1]
-            points.append(point)
-            near.add(at, point)
-    for f in read("nsw-speed"):
-        for ring in f["geometry"]["rings"]:
-            line = simplify([tuple(p) for p in ring], 0.00004)
-            if len(line) >= 4:
-                shapes.append([f"speed{f['attributes']['SPEED']}", 1, 1, steps(line), {}])
 
-    osm = read("osm")
+    with open(os.path.join(folder, "osm.json")) as f:
+        osm = json.load(f)
     counts = collections.Counter()
     for sort, _, tags, where in osm["found"]:
         what = from_osm(sort, tags)
@@ -516,20 +499,18 @@ def build(folder, output):
         elif sort == "w":
             where = [sum(p[0] for p in where) / len(where), sum(p[1] for p in where) / len(where)]
         at = [round(where[0], 5), round(where[1], 5)]
-        limit = 150 if form == "facility" else 60
-        twin = next((p for _, p in near.within(at, limit) if p[4] != 2 and same(p, (form, kind, more))), None)
+        twin = next((p for _, p in near.within(at, 60) if p[4] != 2 and same(p, (form, kind, more))), None)
         if twin:
             counts["also in NSW data"] += 1
-            if form != "facility":
-                if form == "major":
-                    twin[0], twin[1] = form, kind
-                twin[2] = {**more, **{k: v for k, v in twin[2].items() if k == "top"}} if more.get("lights") else {**more, **twin[2]}
-                twin[4] = 3
+            if form == "major":
+                twin[0], twin[1] = form, kind
+            facts = [*more.get("facts", []), *twin[2].get("facts", [])]
+            twin[2] = {**more, **{k: v for k, v in twin[2].items() if k == "top" or not more.get("lights")}, **({"facts": facts} if facts else {})}
+            twin[4] = 3
             continue
         points.append([form, kind, more, at, 2])
         counts["only in OpenStreetMap"] += 1
-    today = datetime.date.today()
-    made = {"nsw": f"{today:%-d %B %Y}" if any(p[4] != 2 for p in points) else "", "osm": osm["source"], "points": [[*at, form, kind, source, *([more] if more else [])] for form, kind, more, at, source in points],
+    made = {"nsw": f"{datetime.date.fromisoformat(updated):%-d %B %Y}" if nsw else "", "osm": osm["source"], "points": [[*at, form, kind, source, *([more] if more else [])] for form, kind, more, at, source in points],
             "shapes": [[kind, source, closed, line, *([more] if more else [])] for kind, source, closed, line, more in shapes]}
     digits = "".join(c for c in osm["source"] if c.isdigit())
     if len(digits) == 6:
@@ -543,7 +524,7 @@ if __name__ == "__main__":
     match sys.argv[1:]:
         case ["osm", url, folder]:
             download_osm(url, folder)
-        case ["build", folder, output]:
-            build(folder, output)
+        case ["build", folder, output] | ["build", folder, output, _, _]:
+            build(folder, output, *sys.argv[4:])
         case _:
             raise SystemExit(__doc__)
