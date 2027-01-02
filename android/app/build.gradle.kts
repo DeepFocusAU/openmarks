@@ -14,8 +14,8 @@ android {
         applicationId = "au.openmarks"
         minSdk = 26
         targetSdk = 36
-        versionCode = 8
-        versionName = "1.7"
+        versionCode = 9
+        versionName = "1.8"
     }
     buildFeatures { buildConfig = true }
     sourceSets["main"].assets.srcDir(web)

@@ -121,3 +121,62 @@
 .popup dl > div { display: contents; }
 .zones-here { display: grid; gap: 4px; }
 .zones-here small { display: block; }
+
+/* Steering to a mark. The numbers are large, to be read at arm's length on a moving boat. */
+.guide { pointer-events: auto; width: 100%; max-height: 100%; overflow-y: auto; display: grid; gap: 8px; padding: 8px 12px 10px; background: var(--surface); border-radius: 12px; box-shadow: var(--shadow); border-top: 4px solid var(--accent); }
+.guide.arrived { border-top-color: var(--ok); }
+.guide header { display: flex; align-items: center; gap: 2px; margin-right: -6px; }
+.guide header p { flex: 1; min-width: 0; line-height: 1.2; }
+.guide header b { display: block; font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.guide header small { display: block; }
+.guide header small.warn { color: var(--danger); font-weight: 600; }
+.guide.arrived header small { color: var(--ok); font-weight: 600; }
+.guide .icon-btn[aria-expanded=true] { background: var(--deep); color: #fff; }
+.guide-main { display: flex; align-items: center; gap: 12px; }
+.turn { width: 64px; height: 64px; flex: none; }
+.turn circle { fill: var(--sunk); stroke: var(--field); stroke-width: 1.5; }
+.turn .tick { stroke: var(--ink); stroke-width: 3; }
+.turn .needle { fill: var(--accent); }
+.guide dl { gap: 4px 10px; font-variant-numeric: tabular-nums; }
+.guide dl > div { min-width: 0; }
+.guide dt { font-size: .812rem; line-height: 1.2; }
+.guide dd { font-weight: 600; white-space: nowrap; line-height: 1.15; }
+.guide .big { flex: 1; min-width: 0; grid-template-columns: auto auto; justify-content: space-between; }
+.guide .big dd { font-size: 1.875rem; letter-spacing: -.01em; }
+.guide .cells { grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px 6px; padding-top: 8px; border-top: 1px solid var(--line); }
+.guide .cells dd { font-size: 1.188rem; }
+.guide .cells dd small { margin-left: 3px; font-weight: 500; font-size: .75rem; }
+.guide.no-fix dd { color: var(--muted); }
+.off-track { display: flex; align-items: center; gap: 10px; font-size: .906rem; font-variant-numeric: tabular-nums; }
+.off-track .road { position: relative; flex: 1; height: 14px; border-radius: 7px; background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat var(--sunk); border: 1px solid var(--field); }
+.off-track .road i { position: absolute; top: 50%; width: 12px; height: 12px; border-radius: 50%; background: #1a73e8; border: 2px solid #fff; box-shadow: 0 0 0 1px #1a73e8; translate: -50% -50%; }
+.guide.small .turn { width: 44px; height: 44px; }
+.guide.small .big dd { font-size: 1.438rem; }
+.tool.compass span { display: grid; }
+.tool.compass .icon path { fill: currentColor; }
+.btn.navigate { min-height: 48px; }
+.btn.navigate small { color: inherit; opacity: .85; font-weight: 400; }
+@container chart (max-width: 480px) {
+  .guide { padding-inline: 10px; gap: 6px; }
+  .guide .cells { gap: 6px 4px; }
+  .guide .cells dt { font-size: .75rem; }
+  .guide .cells dd { font-size: 1.062rem; }
+  /* The popup has the same numbers to fit in as the trip does. */
+  .overlay:has(.guide.small) .guide header .icon-btn:not(:last-child) { display: none; }
+}
+@container chart (max-width: 21.25rem) { .guide:not(.small) .big dd { font-size: 1.625rem; } }
+/* On its side, a phone has the numbers at the left and the map beside them. Another tool takes their place while it's open. */
+@container chart (max-height: 420px) {
+  .guide { gap: 5px; padding-block: 2px 8px; }
+  .guide .turn { width: 44px; height: 44px; }
+  .guide .big dd { font-size: 1.312rem; }
+  .guide:not(:only-child) { display: none; }
+  .guide.more-open :is(.guide-main, .off-track) { display: none; }
+}
+@container chart (max-height: 420px) and (min-width: 500px) {
+  .dock:has(> .guide:only-child) { justify-self: start; width: 17rem; }
+  .guide .cells { grid-template-columns: 1fr 1fr; }
+  .guide .cells > div { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; column-gap: 4px; }
+  .guide .cells dt { font-size: .75rem; }
+  .guide .cells dd { font-size: 1rem; }
+}

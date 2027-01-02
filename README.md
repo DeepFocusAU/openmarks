@@ -2,7 +2,7 @@
 
 A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and spearing spots in collections, over real seabed depths, and export them to GPX or Google Earth. It runs in a browser on a computer, tablet or phone, or as an offline app on Android and iPhone, behind a username and password.
 
-**Not for navigation.** OpenMarks is for planning and record keeping. It has no live position, tides or routing, and its depths come from surveys of different ages.
+**Don't rely on it as your only means of navigation.** OpenMarks can guide you to a mark, but in a straight line: it doesn't plan a route around land or shallows, it knows nothing of tides, and its depths come from surveys of different ages. Use official charts, and keep a lookout.
 
 ## What it does
 
@@ -14,6 +14,7 @@ A chart for your own marine GPS marks. Keep dive sites, reefs, wrecks and speari
 - **Go to:** find one of your marks, an Australian place name, or a position typed or pasted in any common format. Place names are searched on your own computer, so nothing is sent anywhere. Positions show as degrees and decimal minutes or decimal degrees, and UTM can be typed too.
 - **Chart:** depth colours in six palettes, over all depths, those on screen, or a range you choose. Contours at three densities or your own spacing, seabed relief with adjustable light, a highlighted depth band, a 3D view and a night mode. The background can be the chart, satellite pictures or a shaded map of the ocean floor.
 - **Navigation marks:** an overlay you can turn on and off, with buoys, beacons, leads, lights, anchorages, moorings, cables, restricted areas, rocks, wrecks, ramps, fuel and pump-outs. Each group has its own switch. Tap a symbol to see what it means, what its light shows and where the information came from. It works offline in the phone apps.
+- **Navigate to a mark:** choose a mark, or any place on the chart, and press Navigate here. It shows the distance, bearing, speed, course, time to go, arrival time, which way to turn, and how far you are off the line, and keeps the screen on. An alarm sounds when you arrive or the GPS signal is lost, and it warns when the line ahead meets the shore or charted shallows. The chart can be north up or turn with the boat, and bearings can be true or magnetic. On the phone apps it works offline. It stops following you while the app is in the background.
 - **Measuring:** distance and bearing over any number of legs, with a depth profile along the line.
 - **Your own surveys:** load GeoTIFF depth grids, or images such as aerial photos and scanned charts, singly or in a ZIP. Where surveys overlap, the finest wins.
 - **Import and export:** GPX, KML and KMZ, with photos in KMZ. Several files can be imported together, each into its own collection. Google Earth files have a folder and pin colour for each collection, and photos and web links can be left out.
