@@ -13,6 +13,7 @@ import { GoToDialog } from "./GoTo.tsx";
 import { MarkDetail } from "./MarkDetail.tsx";
 import { MarkForm } from "./MarkForm.tsx";
 import { LocationButton, movedOn, useLocation } from "./Location.tsx";
+import { CompassButton, GuidePanel, useTrip, type Trip } from "./Guide.tsx";
 import { applyFilter, NO_FILTER, oneCollection, type Filter } from "./filter.ts";
 import { FilterDialog } from "./Filters.tsx";
 import { MarkList } from "./MarkList.tsx";
@@ -288,12 +289,19 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     setLoaded(true);
     return { marks: all, collections: [...c, ...theirs.collections] };
   }, []);
+  const guideBox = useRef<HTMLElement>(null);
+  const [guideMore, setGuideMore] = useState(false);
   const padding = useCallback((): Padding => {
-    const bottom = isPhone() ? Math.min(panel.current?.offsetHeight ?? 0, innerHeight * 0.6) : 0;
-    return { top: 0, left: 0, right: 0, bottom };
+    const sheet = isPhone() ? Math.min(panel.current?.offsetHeight ?? 0, innerHeight * 0.6) : 0, steering = guideBox.current, map = container.current;
+    const free = { top: 0, left: 0, right: 0, bottom: sheet };
+    if (!steering?.offsetHeight || !map) return free;
+    // On a phone on its side the numbers are at the left, and otherwise along the bottom.
+    if (map.clientHeight <= 420 && steering.offsetWidth < map.clientWidth / 2) return { ...free, left: steering.offsetWidth + 16 };
+    return { ...free, bottom: Math.min(sheet + steering.offsetHeight + 34, map.clientHeight * 0.75) };
   }, []);
 
-  const whereabouts = useLocation(chart, padding);
+  const guide = useTrip(username, marks), { trip } = guide;
+  const whereabouts = useLocation(chart, padding, trip && guide.options);
 
   const follows = useRef(false);
   follows.current = settings.colours === "view";
@@ -553,6 +561,38 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     setView(name === "marks" ? { name } : { name });
     if (isPhone() && sheet === "low") setSheet("half");
   };
+  /** Set until the map has shown the whole way to a new destination, which needs a position. */
+  const overview = useRef(false);
+  const showWay = () => {
+    if (!trip || !whereabouts.fix) return;
+    whereabouts.follow(false);
+    const a = whereabouts.fix.at, b = trip.at, p = padding();
+    chart?.fit([{ lng: a[0], lat: a[1] }, { lng: b[0], lat: b[1] }], { ...p, top: p.top + 30, right: p.right + 50 }, 16);
+  };
+  const navigate = (to: Pick<Trip, "mark" | "name" | "at">) => {
+    setPopup(null);
+    setMeasure(null);
+    stopSelecting();
+    setLayersOpen(false);
+    setGuideMore(false);
+    if (isPhone()) {
+      setSheet("low");
+      if (view.name !== "form") setView({ name: "marks" });
+    }
+    // On its side, a phone has no room for the panel as well.
+    else if (innerHeight <= 480 && panelOpen) { setPanelOpen(false); setTimeout(() => chart?.map.resize(), 0); }
+    overview.current = true;
+    whereabouts.begin();
+    guide.start(to);
+  };
+  useEffect(() => {
+    if (!overview.current || !chart || !trip || !whereabouts.fix || whereabouts.stale) return;
+    overview.current = false;
+    // After the panel has finished sliding out of the way.
+    setTimeout(showWay, 300);
+  }, [chart, trip, whereabouts.fix]);
+  // A trip that was under way when the page closed carries on.
+  useEffect(() => { if (trip && !whereabouts.on) whereabouts.begin(); }, []);
   const startMeasure = () => {
     stopSelecting();
     setPopup(null);
@@ -568,6 +608,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
     if (dialog) dialog.close();
     else if (layersOpen) setLayersOpen(false);
     else if (popup) setPopup(null);
+    else if (trip && guideMore) setGuideMore(false);
     else if (draw) setDraw(null);
     else if (picked) stopSelecting();
     else if (measure) setMeasure(null);
@@ -588,7 +629,7 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
   return (
     <CollectionsContext value={collections}>
     <HiddenContext value={hidden}>
-    <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""}`}>
+    <div className={`app ${panelOpen ? "" : "panel-shut"} sheet-${sheet} ${measure ? "measuring" : ""} ${trip ? "guiding" : ""}`}>
       <main className="chart" aria-label="Chart">
         <div ref={container} className="map" />
         {/* One grid holds everything over the map, so that no part can cover another at any size. */}
@@ -597,7 +638,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
           <div className="tools-area"><div className="tools" role="toolbar" aria-label="Chart tools" aria-orientation="vertical">
             <button type="button" className="tool zoom" aria-label="Zoom in" onClick={() => chart?.map.zoomIn()}><Icon name="zoomIn" /></button>
             <button type="button" className="tool zoom" aria-label="Zoom out" onClick={() => chart?.map.zoomOut()}><Icon name="zoomOut" /></button>
-            <LocationButton location={whereabouts} />
+            <LocationButton location={whereabouts} steering={!!trip} />
+            {trip && <CompassButton chart={chart} courseUp={guide.options.courseUp} onPress={() => { const courseUp = !guide.options.courseUp; guide.change({ courseUp }); if (courseUp) whereabouts.follow(true); }} />}
             <button type="button" className="tool extra" aria-label="Show all listed marks" title="Show all listed marks" onClick={() => chart?.fit(visible, padding())}><Icon name="fit" /></button>
             <button type="button" className="tool extra" aria-label="Go to position" title="Go to position" onClick={() => setOpen({ name: "goto" })}><Icon name="target" /></button>
             <button type="button" className="tool" aria-label="Measure distance" title="Measure distance" aria-pressed={!!measure} onClick={startMeasure}><Icon name="ruler" /></button>
@@ -623,9 +665,11 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
                 <p className="depth-line"><strong>{sources.length ? (popup.depth ? depthText(popup.depth.elevation) : "…") : "No depth data"}</strong><small>{sources.find((s) => s.id === popup.depth?.source)?.name}</small></p>
                 <p className="mono with-format">{formatPosition(popup.at[1], popup.at[0], settings.coords)}<FormatToggle coords={settings.coords} onChange={(coords) => change({ coords })} /></p>
                 {zones.length > 0 && <ul className="zones-here">{zones.map((z) => <li key={z.name}><b>{z.name}</b>{z.note && <small>{z.note}</small>}</li>)}</ul>}
-                <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button><button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
+                <div className="row"><button type="button" className="btn primary" onClick={() => startForm(popup.at)}><Icon name="plus" />Add mark here</button>{whereabouts.offered && <button type="button" className="btn" onClick={() => navigate({ mark: null, name: popup.aid ? titleOf(popup.aid) : formatPosition(popup.at[1], popup.at[0], settings.coords), at: popup.at })}><Icon name="locate" />Navigate here</button>}<button type="button" className="btn" onClick={() => setPopup(null)}>Close</button></div>
               </section>
             )}
+            {trip && <GuidePanel key={trip.since} guide={guide} trip={trip} chart={chart} location={whereabouts} below={below?.depth ?? null} hasDepth={sources.length > 0} unit={settings.unit} onUnit={(unit) => change({ unit })}
+              small={!!(popup || measure || draw || picked) || (isPhone() && sheet !== "low")} more={guideMore} onMore={setGuideMore} onOverview={showWay} box={guideBox} />}
             {draw ? <DrawBar draw={draw} onPath={(path) => setDraw({ ...draw, path })} onFinish={() => finish.current(draw.path)} onCancel={() => setDraw(null)} />
               : picked && <SelectBar count={chosen.length} moving={moving} moved={moved?.name ?? null} problem={moveProblem} onDraw={(shape) => startDraw({ shape, for: "select" })} onMoving={setMoving} onUndo={undoMove}
                 onActions={() => { setView({ name: "marks" }); setPanelOpen(true); if (isPhone()) setSheet("full"); }} onClear={() => setPicked(new Set())} onDone={stopSelecting} />}
@@ -662,7 +706,8 @@ function Workspace({ username, admin, onSignedOut }: { username: string; admin: 
             onExport={(c, m) => setOpen({ name: "export", title: c.name, marks: m })} />
         )}
         {view.name === "mark" && openMark && (
-          <MarkDetail key={openMark.id} mark={openMark} collections={collections} sources={sources} coords={settings.coords} onCoords={(coords) => change({ coords })} onChanged={async () => { await refresh(); }}
+          <MarkDetail key={openMark.id} mark={openMark} unit={settings.unit} me={whereabouts.fix?.at ?? null} navigating={trip?.mark === openMark.id ? true : whereabouts.offered ? false : null}
+            onNavigate={() => (trip?.mark === openMark.id ? guide.stop() : navigate({ mark: openMark.id, name: openMark.name, at: [openMark.lng, openMark.lat] }))} collections={collections} sources={sources} coords={settings.coords} onCoords={(coords) => change({ coords })} onChanged={async () => { await refresh(); }}
             sharedWith={openMark.owner ? [] : markSharedWith(openMark, collections, sharing)} onShare={() => setOpen({ name: "share", target: { kind: "mark", id: openMark.id } })}
             onCopied={async (id) => { const made = (await refresh()).marks.find((m) => m.id === id); if (made) show(made, false); }}
             onBack={() => setView({ name: "marks" })} onEdit={() => startForm([openMark.lng, openMark.lat], openMark.id)}

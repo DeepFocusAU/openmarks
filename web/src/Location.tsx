@@ -1,15 +1,16 @@
 import { Marker } from "maplibre-gl";
 import { useEffect, useRef, useState } from "react";
 import { distance, type LngLat } from "../../shared/geo.ts";
+import { turnBetween } from "../../shared/steer.ts";
 import type { Chart, Padding } from "./chart.ts";
 import { load, store } from "./settings.ts";
 import { Icon } from "./ui.tsx";
 
-export interface Fix { at: LngLat; accuracy: number; heading: number | null; time: number }
-export interface Location { on: boolean; following: boolean; fix: Fix | null; stale: boolean; problem: string | null; /** False hides the button: this browser can't say where it is. */ offered: boolean; press: () => void }
+export interface Fix { at: LngLat; accuracy: number; /** Degrees true. Null unless moving. */ heading: number | null; /** Metres a second, where the device gives it. */ speed: number | null; time: number }
+export interface Location { on: boolean; following: boolean; fix: Fix | null; stale: boolean; problem: string | null; /** False hides the button: this browser can't say where it is. */ offered: boolean; press: () => void; /** Turns it on, and leaves the map where it is. */ begin: () => void; follow: (yes: boolean) => void }
 
 const KEY = "openmarks.location";
-const LOST_AFTER = 30_000;
+const LOST_AFTER = 30_000, LOST_WHILE_STEERING = 10_000;
 /** A website is given whatever the browser can work out. Beyond this many metres it's a guess at the town, not a position. */
 const TOO_ROUGH = 1000;
 const GIVE_UP_AFTER = 45_000;
@@ -39,7 +40,8 @@ function usePermission() {
 }
 
 /** Where the person is, on the chart. It comes from the device itself, so on a phone it works without a connection. */
-export function useLocation(chart: Chart | null, padding: () => Padding): Location {
+export function useLocation(chart: Chart | null, padding: () => Padding, guiding: { courseUp: boolean } | null = null): Location {
+  const steering = !!guiding, courseUp = !!guiding?.courseUp;
   const [on, setOn] = useState(() => SUPPORTED && load(KEY, { on: false }).on);
   const permission = usePermission(), known = useRef(permission);
   known.current = permission;
@@ -82,13 +84,13 @@ export function useLocation(chart: Chart | null, padding: () => Padding): Locati
         setStale(false);
         // The direction means something only while moving.
         const moving = c.heading !== null && !Number.isNaN(c.heading) && (c.speed ?? 0) > 0.7;
-        setFix({ at: [c.longitude, c.latitude], accuracy: c.accuracy, heading: moving ? c.heading : null, time: Date.now() });
+        setFix({ at: [c.longitude, c.latitude], accuracy: c.accuracy, heading: moving ? c.heading : null, speed: c.speed === null || Number.isNaN(c.speed) ? null : c.speed, time: Date.now() });
       }, (e) => {
         if (e.code !== e.PERMISSION_DENIED) return PHONE || found ? setProblem("Can't find your location. Check that Location is turned on.") : giveUp();
         // Closing the question without answering isn't a refusal, and then the browser will ask again.
         if (known.current === "unknown") setNone(true);
         off(DENIED);
-      }, { enableHighAccuracy: true, maximumAge: 5000 });
+      }, { enableHighAccuracy: true, maximumAge: 1000 });
     };
     // The satellite receiver uses a lot of battery, so it's off while nobody is looking.
     const look = () => (document.visibilityState === "visible" ? start() : stop());
@@ -99,10 +101,11 @@ export function useLocation(chart: Chart | null, padding: () => Padding): Locati
 
   // A browser on a computer reports only changes. A phone reports all the time, so silence there means the signal is gone.
   useEffect(() => {
-    if (!PHONE || !fix) return;
-    const wait = setTimeout(() => setStale(true), LOST_AFTER);
+    if (!fix || !(PHONE || (steering && matchMedia("(pointer: coarse)").matches))) return;
+    // Counted from the position itself, because it may be an old one by the time steering starts.
+    const wait = setTimeout(() => setStale(true), Math.max(0, fix.time + (steering ? LOST_WHILE_STEERING : LOST_AFTER) - Date.now()));
     return () => clearTimeout(wait);
-  }, [fix]);
+  }, [fix, steering]);
   useEffect(() => {
     if (!problem) return;
     const wait = setTimeout(() => setProblem(null), 9000);
@@ -145,32 +148,49 @@ export function useLocation(chart: Chart | null, padding: () => Padding): Locati
   }, [chart, following]);
   useEffect(() => {
     if (!chart || !fix || !following) return;
-    const p = padding();
+    const { clientWidth: w, clientHeight: h } = chart.map.getContainer(), p = padding();
+    const up = courseUp ? fix.heading ?? chart.map.getBearing() : undefined;
+    // With the way ahead at the top, more of it shows if the boat is lower down.
+    if (courseUp) p.top += (h - p.top - p.bottom) * 0.35;
     if (jump.current) {
       jump.current = false;
-      return chart.goTo(fix.at, 13, p);
+      return chart.goTo(fix.at, 13, p, up);
     }
     if (chart.map.isMoving()) return;
     // Small steps are left alone, so that the chart isn't redrawn every second.
-    const { clientWidth: w, clientHeight: h } = chart.map.getContainer(), spot = chart.map.project(fix.at);
-    if (Math.hypot(spot.x - w / 2, spot.y - (h - p.bottom) / 2) > 30) chart.goTo(fix.at, 0, p);
-  }, [chart, fix, following]);
+    const spot = chart.map.project(fix.at), turned = up !== undefined && Math.abs(turnBetween(chart.map.getBearing(), up)) > 6;
+    if (turned || Math.hypot(spot.x - (w + p.left - p.right) / 2, spot.y - (h + p.top - p.bottom) / 2) > 30) chart.goTo(fix.at, 0, p, up);
+  }, [chart, fix, following, courseUp]);
+  // Back to north up once the chart no longer has to turn with the boat.
+  useEffect(() => {
+    if (chart && courseUp) return () => void chart.north();
+  }, [chart, courseUp]);
 
   const press = () => {
     setProblem(null);
-    const next = !(on && following);
+    // Someone steering by the map needs the position, so then this only centres it.
+    const next = steering || !(on && following);
     jump.current = next;
     setFollowing(next);
     setOn(next);
     store(KEY, { on: next });
   };
   const offered = PHONE || (SUPPORTED && permission !== null && permission !== "denied" && !none);
-  return { on, following, fix, stale, problem, offered, press };
+  const begin = () => {
+    setProblem(null);
+    setOn(true);
+    store(KEY, { on: true });
+  };
+  const follow = (yes: boolean) => {
+    jump.current = yes;
+    setFollowing(yes);
+  };
+  return { on, following, fix, stale, problem, offered, press, begin, follow };
 }
 
-export function LocationButton({ location: l }: { location: Location }) {
+export function LocationButton({ location: l, steering }: { location: Location; steering: boolean }) {
   if (!l.offered) return null;
-  const label = !l.on ? "Show my location" : l.following ? "Hide my location" : "Centre on my location";
+  const label = !l.on ? "Show my location" : l.following && !steering ? "Hide my location" : "Centre on my location";
   return <button type="button" className={`tool locate ${l.on ? (l.fix ? "on" : "looking") : ""}`} aria-label={label} title={label} aria-pressed={l.following} onClick={l.press}><Icon name="locate" /></button>;
 }
 

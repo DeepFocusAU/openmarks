@@ -101,6 +101,7 @@ class Bridge(private val activity: MainActivity, private val web: WebView) {
         "layers" -> { app.charts.setLayers(a.getJSONArray("layers")); app.event("maps", app.downloads.list()) }
         "depth" -> app.charts.depths(a.getJSONArray("points"))
         "files" -> { app.files.keep(listOf("photos", "documents").associateWith(a::getJSONArray)); app.downloads.nudge() }
+        "screen.awake" -> activity.keepAwake(a.getBoolean("on"))
         "open" -> open(a.getLong("id"), a.getString("name"), a.getString("mime"))
         "update.check" -> app.updates.check()
         // False if Android's switch for it is off.

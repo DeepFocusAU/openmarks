@@ -339,10 +339,16 @@ export class Chart {
 
   private addOverlays() {
     const { map } = this;
-    for (const id of ["marks", "zones", "picked", "selected", "measure", "measure-points", "draft"]) map.addSource(id, { type: "geojson", data: EMPTY });
+    for (const id of ["marks", "zones", "picked", "course", "selected", "measure", "measure-points", "draft"]) map.addSource(id, { type: "geojson", data: EMPTY });
     const magenta = "#b0127b";
     map.addLayer({ id: "zones-fill", type: "fill", source: "zones", paint: { "fill-color": magenta, "fill-opacity": 0.06 } });
     map.addLayer({ id: "zones", type: "line", source: "zones", paint: { "line-color": magenta, "line-width": 2, "line-dasharray": [3, 2] } });
+    const of = (kind: string): ExpressionSpecification => ["==", ["get", "kind"], kind], round = { "line-cap": "round", "line-join": "round" } as const;
+    map.addLayer({ id: "course-goal", type: "line", source: "course", filter: of("goal"), paint: { "line-color": magenta, "line-width": 1.5, "line-dasharray": [2, 2] } });
+    map.addLayer({ id: "course-casing", type: "line", source: "course", filter: ["in", ["get", "kind"], ["literal", ["leg", "ahead"]]], paint: { "line-color": "#fff", "line-width": 5, "line-opacity": 0.8 }, layout: round });
+    map.addLayer({ id: "course-leg", type: "line", source: "course", filter: of("leg"), paint: { "line-color": magenta, "line-width": 2.5 }, layout: round });
+    map.addLayer({ id: "course-direct", type: "line", source: "course", filter: of("direct"), paint: { "line-color": magenta, "line-width": 2, "line-dasharray": [1.5, 2] } });
+    map.addLayer({ id: "course-ahead", type: "line", source: "course", filter: of("ahead"), paint: { "line-color": "#1a73e8", "line-width": 2.5 }, layout: round });
     map.addLayer({ id: "measure-casing", type: "line", source: "measure", paint: { "line-color": "#fff", "line-width": 5, "line-opacity": 0.85 }, layout: { "line-cap": "round", "line-join": "round" } });
     map.addLayer({ id: "measure", type: "line", source: "measure", paint: { "line-color": magenta, "line-width": 2.5 }, layout: { "line-cap": "round", "line-join": "round" } });
     map.addLayer({ id: "selected", type: "circle", source: "selected", paint: { "circle-radius": 22, "circle-color": "rgba(176,18,123,.18)", "circle-stroke-color": magenta, "circle-stroke-width": 2.5 } });
@@ -587,6 +593,12 @@ export class Chart {
   setDraft(p: LngLat | null) {
     this.set("draft", p ? [Chart.point(p)] : []);
   }
+  /** What's drawn while navigating: the line from the start, the way from here to the mark, where the boat is heading, and the circle that counts as arriving. */
+  setCourse(c: { leg: LngLat[] | null; direct: LngLat[] | null; from: LngLat | null; ahead: LngLat | null; goal: LngLat[] | null } | null) {
+    if (this.gone) return;
+    const line = (kind: string, path: LngLat[] | null): GeoJSON.Feature[] => (path ? [{ type: "Feature", properties: { kind }, geometry: { type: "LineString", coordinates: path } }] : []);
+    this.set("course", c ? [...line("goal", c.goal && [...c.goal, c.goal[0]!]), ...line("leg", c.leg), ...line("direct", c.direct), ...line("ahead", c.ahead && c.from && [c.from, c.ahead])] : []);
+  }
   setMeasure(path: LngLat[], hover?: LngLat | null) {
     this.set("measure", path.length > 1 ? [{ type: "Feature", properties: {}, geometry: { type: "LineString", coordinates: path } }] : []);
     this.set("measure-points", [...path, ...(hover ? [hover] : [])].map((p) => Chart.point(p)));
@@ -633,10 +645,13 @@ export class Chart {
   }
 
   /** Moves to a point, keeping it clear of the panel that covers part of the map. */
-  goTo(p: LngLat, zoom: number, padding: Padding) {
+  goTo(p: LngLat, zoom: number, padding: Padding, bearing = this.tilted ? this.map.getBearing() : 0) {
     // An offset, because the map would keep padding and add it to every later move.
     const offset: [number, number] = [(padding.left - padding.right) / 2, (padding.top - padding.bottom) / 2];
-    this.map.flyTo({ center: p, zoom: Math.max(this.map.getZoom(), zoom), offset, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900 });
+    this.map.flyTo({ center: p, bearing, zoom: Math.max(this.map.getZoom(), zoom), offset, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 900 });
+  }
+  north() {
+    if (!this.gone && this.map.getBearing()) this.map.easeTo({ bearing: 0, duration: matchMedia("(prefers-reduced-motion: reduce)").matches ? 0 : 500 });
   }
   /** What the map shows now. */
   get bounds(): [number, number, number, number] {

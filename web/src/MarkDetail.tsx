@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useRef, useState } from "react";
 import { formatPosition, type CoordFormat } from "../../shared/coords.ts";
+import { bearing, distance, formatBearing, formatDistance, type DistanceUnit, type LngLat } from "../../shared/geo.ts";
 import { utmText } from "../../shared/utm.ts";
 import type { Collection, DepthSample, ChartLayer, Mark } from "../../shared/types.ts";
 import { api } from "./api.ts";
@@ -14,6 +15,12 @@ interface Props {
   sources: ChartLayer[];
   coords: CoordFormat;
   onCoords: (f: CoordFormat) => void;
+  unit: DistanceUnit;
+  /** Where the person is, if that's known. */
+  me: LngLat | null;
+  /** Whether they're being guided to this mark. Null if this browser can't say where they are. */
+  navigating: boolean | null;
+  onNavigate: () => void;
   onBack: () => void;
   onEdit: () => void;
   onExport: () => void;
@@ -28,7 +35,7 @@ const day = (iso: string) => new Date(iso).toLocaleDateString("en-AU", { day: "n
 
 export const fileSize = (n: number) => (n < 1 << 20 ? `${Math.max(1, Math.round(n / 1024))} KB` : `${(n / (1 << 20)).toFixed(1)} MB`);
 
-export function MarkDetail({ mark, collections, sources, coords, onCoords, onBack, onEdit, onExport, onShare, onCopied, sharedWith, onChanged, onDeleted }: Props) {
+export function MarkDetail({ mark, collections, sources, coords, onCoords, unit, me, navigating, onNavigate, onBack, onEdit, onExport, onShare, onCopied, sharedWith, onChanged, onDeleted }: Props) {
   const [depth, setDepth] = useState<DepthSample | null>(null);
   const [problem, setProblem] = useState<string | null>(null);
   const [asking, setAsking] = useState(false);
@@ -92,6 +99,11 @@ export function MarkDetail({ mark, collections, sources, coords, onCoords, onBac
       </header>
       <div className="scroll detail">
         <p className="kind"><MarkSymbol mark={mark} />{typeLabel(mark.type)}<span className={mark.confirmed ? "tag yes" : "tag"}>{mark.confirmed ? "Confirmed" : "Not confirmed"}</span><EyeButton marks={[mark]} name={mark.name} /></p>
+        {navigating !== null && (
+          <button type="button" className={navigating ? "btn navigate" : "btn primary navigate"} onClick={onNavigate}>
+            <Icon name={navigating ? "close" : "locate"} />{navigating ? "Stop navigating" : "Navigate here"}{!navigating && me && <small>{formatDistance(distance(me, [mark.lng, mark.lat]), unit)}, {formatBearing(bearing(me, [mark.lng, mark.lat]))}</small>}
+          </button>
+        )}
         <div className="position-row">
           <button type="button" className="position mono" aria-label={`Copy position ${position}`} onClick={() => navigator.clipboard?.writeText(position).then(() => { setCopied(true); setTimeout(() => setCopied(false), 1500); })}>
             {position}<small>{copied ? "Copied" : "Copy"}</small>
